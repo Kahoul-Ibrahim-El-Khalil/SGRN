@@ -39,7 +39,6 @@
 #define ERROR_LOG(...) ((void)0)
 #endif
 
-
 #include "debug-http-request.hpp"
 #include "debug-pretty-json.hpp"
 #include "storage-shared.hpp"
@@ -349,7 +348,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleUploadChunk(HttpRequestPtr tsp_re
 
             int32_t seg_idx = state->next_seg_idx++;
             // Temporarily swap into the flushSegment-friendly overwrite
-            auto flush_res = co_await flushSegment(s3, db, bucket, upload_id, seg_idx, seg_data, mime_type);
+            auto flush_res = co_await flushSegment(s3, db, bucket, upload_id, seg_idx, seg_data, mime_type, state->server_compressed);
             if (flush_res.hasError()) {
                 co_return createTypedResponse(BackendErrorResponse{
                     fmt::format("Failed to store segment {}: {}", seg_idx, flush_res.error().message), k500InternalServerError});

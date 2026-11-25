@@ -3,6 +3,7 @@
 import React, { useRef, useState } from "react";
 import {
     Archive,
+    DatabaseZap,
     Download,
     Edit3,
     Eye,
@@ -56,6 +57,7 @@ export interface FileGridProps {
     onToggleSelection: (item: DriveMoveItem) => void;
     onMoveItems?: (items: DriveMoveItem[], targetId: number) => void;
     onUploadNewVersion?: UploadNewVersionHandler;
+    onIndexFile?: (file: DriveFile) => void;
     searchQuery?: string;
     /** Grid tiles have no column headers; sorting is driven from the DriveBar dropdown. */
     sortBy?: DriveSortKey;
@@ -435,6 +437,7 @@ interface FileCardProps {
     onToggleSelection: (item: DriveMoveItem) => void;
     onDownloadDecompressed?: (file: DriveFile) => void;
     onUploadNewVersion?: UploadNewVersionHandler;
+    onIndexFile?: (file: DriveFile) => void;
     onDragStart: (event: React.DragEvent<HTMLDivElement>, file: DriveFile) => void;
 }
 
@@ -450,6 +453,7 @@ function FileCard({
     onToggleSelection,
     onDownloadDecompressed,
     onUploadNewVersion,
+    onIndexFile,
     onDragStart,
 }: FileCardProps): React.ReactElement {
     const moveItem = toFileMoveItem(file);
@@ -499,6 +503,7 @@ function FileCard({
                 {onInfo && <CardActionButton icon={Info} label="File information" onClick={() => onInfo(file, "file")} />}
                 {onRename && <CardActionButton icon={Edit3} label="Rename file" onClick={() => onRename(file, "file")} />}
                 {onUploadNewVersion && <UploadVersionButton file={file} onUploadNewVersion={onUploadNewVersion} />}
+                {onIndexFile && <CardActionButton icon={DatabaseZap} label="Index file" onClick={() => onIndexFile(file)} />}
                 <FileDownloadAction file={file} onFileClick={onFileClick} onDownloadDecompressed={onDownloadDecompressed} />
                 {onDelete && <CardActionButton icon={Trash2} label="Delete file" danger onClick={() => onDelete(file, "file")} />}
             </div>
@@ -521,6 +526,7 @@ export function FileGrid({
     onToggleSelection,
     onMoveItems,
     onUploadNewVersion,
+    onIndexFile,
     searchQuery = "",
 }: FileGridProps): React.ReactElement {
     const [dragOverPath, setDragOverPath] = useState<DriveFolder["path"] | null>(null);
@@ -596,6 +602,7 @@ export function FileGrid({
                         onToggleSelection={onToggleSelection}
                         onDownloadDecompressed={onDownloadDecompressed}
                         onUploadNewVersion={onUploadNewVersion}
+                        onIndexFile={onIndexFile}
                         onDragStart={(event, draggedFile) => {
                             handleDragStart(event, toFileMoveItem(draggedFile));
                         }}

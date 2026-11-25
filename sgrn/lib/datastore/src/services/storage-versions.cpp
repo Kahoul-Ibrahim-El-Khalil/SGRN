@@ -246,6 +246,8 @@ Task<Result<versioning::DeltaStorageStatus, BackendError>> compactVersion(
         if (!meta[0]["key_id"].isNull()) {
             key_id = meta[0]["key_id"].as<std::string>();
         }
+        CO_RETURN_ERROR_IF(enc && (!key_id || key_id->empty()),
+            BackendError(BackendErrorKind::Runtime, "Encrypted version has no key; refusing delta compaction"));
 
         auto keep_full = [&]() -> Task<void> {
             co_await t_db->execSqlCoro("UPDATE storage.file_versions SET is_checkpoint = true WHERE id = $1", t_target_id);

@@ -92,6 +92,10 @@ struct BackendErrorResponse {
                 return drogon::k401Unauthorized;
             case BackendErrorKind::Network:
                 return drogon::k503ServiceUnavailable;
+            case BackendErrorKind::Validation:
+                return drogon::k400BadRequest;
+            case BackendErrorKind::NotFound:
+                return drogon::k404NotFound;
         }
         return drogon::k500InternalServerError;
     }

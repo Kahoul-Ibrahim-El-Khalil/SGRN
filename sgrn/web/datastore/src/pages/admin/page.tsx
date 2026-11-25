@@ -28,6 +28,7 @@ import AnalyticsPanel from "@/pages/admin/analytics";
 import { FormatsPanel, QuotasPanel, EncryptionPoliciesPanel } from "@/pages/admin/storage_governance";
 import { UserConfigPanel, DomainConfigPanel } from "@/pages/admin/accounts";
 import { OrganisationsPanel } from "@/pages/admin/organisations";
+import { fetchIndexingQueue, type IndexingJob } from "@/backend/api/indexing";
 
 import type { IdNamePair } from "@/types/IdNamePair";
 import { AdminBackendApiEndpoints } from "@/backend/endpoints";
@@ -71,7 +72,16 @@ function useOrgDependencies(t_selected_org: string | null) {
 }
 
 type RegistrationMode =
-    "user" | "domains" | "organisations" | "automated_service" | "query_builder" | "storage" | "system" | "permissions" | "analytics";
+    | "user"
+    | "domains"
+    | "organisations"
+    | "automated_service"
+    | "query_builder"
+    | "storage"
+    | "system"
+    | "permissions"
+    | "analytics"
+    | "indexing";
 
 interface AutomatedServiceListEntry {
     id: number;
@@ -92,6 +102,38 @@ export default function AdminTab() {
     const isPlatformAdmin = user?.is_platform_admin === true || user?.admin_level === 3;
     // Bumped after a registration so the UserConfigPanel remounts and refetches.
     const [userRefreshKey, setUserRefreshKey] = useState(0);
+    const [indexingJobs, setIndexingJobs] = useState<IndexingJob[]>([]);
+    const [indexingStatusFilter, setIndexingStatusFilter] = useState<string>("all");
+    const [loadingIndexingJobs, setLoadingIndexingJobs] = useState(false);
+    const [indexingJobsError, setIndexingJobsError] = useState<string | null>(null);
+
+    const refreshIndexingJobs = useCallback(async () => {
+        setLoadingIndexingJobs(true);
+        setIndexingJobsError(null);
+        const result = await fetchIndexingQueue({ status: indexingStatusFilter, limit: 100 });
+        if (result.data) {
+            setIndexingJobs(result.data.jobs);
+        } else if (result.error) {
+            setIndexingJobsError(result.error);
+        }
+        setLoadingIndexingJobs(false);
+    }, [indexingStatusFilter]);
+
+    useEffect(() => {
+        if (mode !== "indexing") return;
+        let active = true;
+        const refresh = () => {
+            if (!active) return;
+            void refreshIndexingJobs();
+        };
+        refresh();
+        const events = new EventSource(AdminBackendApiEndpoints.INDEXING_EVENTS, { withCredentials: true });
+        events.addEventListener("indexing", refresh);
+        return () => {
+            active = false;
+            events.close();
+        };
+    }, [mode, refreshIndexingJobs]);
 
     // User State
     const [organisations, setOrganisations] = useState<IdNamePair[]>([]);
@@ -706,6 +748,12 @@ export default function AdminTab() {
                         >
                             <Database size={16} /> <span>Storage Admin</span>
                         </button>
+                        <button
+                            className={`admin-mode-btn ${mode === "indexing" ? "admin-mode-btn-active" : ""}`}
+                            onClick={() => setMode("indexing")}
+                        >
+                            <RefreshCw size={16} /> <span>Jobs &amp; Tasks</span>
+                        </button>
                         {isPlatformAdmin && (
                             <button
                                 className={`admin-mode-btn ${mode === "system" ? "admin-mode-btn-active" : ""}`}
@@ -735,6 +783,7 @@ export default function AdminTab() {
                         {mode === "automated_service" && <Shield size={20} className="text-primary" />}
                         {mode === "query_builder" && <Search size={20} className="text-primary" />}
                         {mode === "storage" && <Database size={20} className="text-primary" />}
+                        {mode === "indexing" && <RefreshCw size={20} className="text-primary" />}
                         {mode === "system" && <SlidersHorizontal size={20} className="text-primary" />}
                         {mode === "permissions" && <KeyRound size={20} className="text-primary" />}
                         {mode === "analytics" && <BarChart3 size={20} className="text-primary" />}
@@ -745,6 +794,7 @@ export default function AdminTab() {
                             {mode === "automated_service" && "Register Service"}
                             {mode === "query_builder" && "Data Explorer"}
                             {mode === "storage" && "Garage Storage Admin"}
+                            {mode === "indexing" && "Jobs & Tasks"}
                             {mode === "system" && "System Configuration"}
                             {mode === "permissions" && "Domain Permissions"}
                             {mode === "analytics" && "Analytics"}
@@ -1357,6 +1407,77 @@ export default function AdminTab() {
                     {mode === "permissions" && <PermissionsPanel />}
 
                     {mode === "analytics" && <AnalyticsPanel />}
+                    {mode === "indexing" && (
+                        <div className="roster-container">
+                            <div className="roster-toolbar flex items-center justify-between gap-2 flex-wrap">
+                                <div className="flex items-center gap-2">
+                                    <select
+                                        className="input-desktop"
+                                        value={indexingStatusFilter}
+                                        onChange={(e) => setIndexingStatusFilter(e.target.value)}
+                                        aria-label="Filter jobs by status"
+                                    >
+                                        <option value="all">All statuses</option>
+                                        <option value="pending">Pending</option>
+                                        <option value="running">Running</option>
+                                        <option value="completed">Completed</option>
+                                        <option value="failed">Failed</option>
+                                    </select>
+                                    <span className="text-xs text-muted-foreground">
+                                        {indexingJobs.length} job{indexingJobs.length === 1 ? "" : "s"}
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="btn-secondary-desktop flex items-center gap-1"
+                                    onClick={() => void refreshIndexingJobs()}
+                                    disabled={loadingIndexingJobs}
+                                >
+                                    {loadingIndexingJobs ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                                    <span>Refresh</span>
+                                </button>
+                            </div>
+                            {indexingJobsError && <div className="p-3 text-sm text-destructive">{indexingJobsError}</div>}
+                            <div className="panel overflow-x-auto">
+                                <table className="datagrid-industrial w-full">
+                                    <thead>
+                                        <tr>
+                                            <th>ID</th>
+                                            <th>File</th>
+                                            <th>Domain</th>
+                                            <th>Status</th>
+                                            <th>Attempts</th>
+                                            <th>Created</th>
+                                            <th>Completed</th>
+                                            <th>Error</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {indexingJobs.length === 0 ? (
+                                            <tr>
+                                                <td colSpan={8} className="text-center text-muted-foreground">
+                                                    {loadingIndexingJobs ? "Loading jobs..." : "No indexing jobs found."}
+                                                </td>
+                                            </tr>
+                                        ) : (
+                                            indexingJobs.map((j) => (
+                                                <tr key={j.id}>
+                                                    <td>{j.id}</td>
+                                                    <td>{j.full_path ? `${j.full_path} (#${j.file_id})` : `#${j.file_id}`}</td>
+                                                    <td>{j.domain || "-"}</td>
+                                                    <td>{j.status}</td>
+                                                    <td>{j.attempts}</td>
+                                                    <td>{j.created_at || "-"}</td>
+                                                    <td>{j.completed_at || "-"}</td>
+                                                    <td>{j.last_error || "-"}</td>
+                                                </tr>
+                                            ))
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
 
                     <p className="reg-footer">* Required fields</p>
                 </div>

@@ -778,7 +778,10 @@ Task<Result<std::string, BackendError>> S3Client::generatePresignedUrl(
             t_expiry_seconds = t_expiry_seconds, t_method = t_method](NativeS3Client& t_client) -> Result<std::string, BackendError> {
             try {
                 NativeS3Client* client_to_use = sp_pub_client ? sp_pub_client.get() : &t_client;
-                return client_to_use->generatePresignedUrl(t_method, t_bucket, t_key, t_expiry_seconds);
+                auto res = client_to_use->generatePresignedUrl(t_method, t_bucket, t_key, t_expiry_seconds);
+                if (res.hasError())
+                    return toBackendError(S3Error::RequestFailed, "Generate presigned URL failed");
+                return *res;
             } catch (const std::exception& ex) {
                 std::string error = "Generate presigned URL failed: " + std::string(ex.what());
                 ERROR_LOG("{}", error);

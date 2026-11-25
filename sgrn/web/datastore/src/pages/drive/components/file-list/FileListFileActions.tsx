@@ -1,4 +1,4 @@
-import { Download, Edit3, Eye, Info, Trash2 } from "lucide-react";
+import { DatabaseZap, Download, Edit3, Eye, Info, Trash2 } from "lucide-react";
 import type { DriveFile } from "@sgrn/types";
 import type { DriveItem } from "@/pages/drive/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -12,6 +12,7 @@ interface FileListFileActionsProps {
     onDelete?: (item: DriveItem, type: "file" | "folder") => void;
     onRename?: (item: DriveItem, type: "file" | "folder") => void;
     onInfo?: (item: DriveItem, type: "file" | "folder") => void;
+    onIndexFile?: (file: DriveFile) => void;
 }
 
 export function FileListFileActions({
@@ -22,6 +23,7 @@ export function FileListFileActions({
     onDelete,
     onRename,
     onInfo,
+    onIndexFile,
 }: FileListFileActionsProps) {
     const hasDecompressedDownload = file.name.endsWith(".zst") && onDownloadDecompressed !== undefined;
 
@@ -32,6 +34,7 @@ export function FileListFileActions({
                 <FileListRowActionButton icon={Info} label={`File information for ${file.name}`} onClick={() => onInfo(file, "file")} />
             )}
             {onRename && <FileListRowActionButton icon={Edit3} label={`Rename ${file.name}`} onClick={() => onRename(file, "file")} />}
+            {onIndexFile && <FileListRowActionButton icon={DatabaseZap} label={`Index ${file.name}`} onClick={() => onIndexFile(file)} />}
 
             {hasDecompressedDownload ? (
                 <div onClick={(event) => event.stopPropagation()}>

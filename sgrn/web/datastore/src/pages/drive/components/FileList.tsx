@@ -19,6 +19,7 @@ interface FileListProps {
     onDelete?: (item: DriveItem, type: "file" | "folder") => void;
     onRename?: (item: DriveItem, type: "file" | "folder") => void;
     onInfo?: (item: DriveItem, type: "file" | "folder") => void;
+    onIndexFile?: (file: DriveFile) => void;
     isSelected: (item: DriveMoveItem) => boolean;
     onToggleSelection: (item: DriveMoveItem) => void;
     onMoveItems?: (items: DriveMoveItem[], targetId: number) => void;
@@ -39,6 +40,7 @@ export const FileList = memo(function FileList({
     onDelete,
     onRename,
     onInfo,
+    onIndexFile,
     isSelected,
     onToggleSelection,
     onMoveItems,
@@ -105,6 +107,7 @@ export const FileList = memo(function FileList({
                             onDelete={onDelete}
                             onRename={onRename}
                             onInfo={onInfo}
+                            onIndexFile={onIndexFile}
                             canMove={canMove}
                             onDragStart={handleDragStart}
                             onDragEnd={handleDragEnd}

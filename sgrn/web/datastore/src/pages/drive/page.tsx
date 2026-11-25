@@ -54,6 +54,7 @@ import type { DriveFolder, DriveFile } from "@sgrn/types";
 import { isError } from "@sgrn/types";
 import type { DriveListing, DriveMoveItem } from "@/pages/drive/types";
 import { uploadDriveFileVersion } from "@/pages/drive/versioning";
+import { indexFile } from "@/backend/api/indexing";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -987,6 +988,19 @@ export default function DrivePage() {
     const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
 
     const isAdmin = isAdminRole(user?.role);
+    const adminLevel = user?.is_platform_admin ? 3 : (user?.admin_level ?? 0);
+    const canIndex = isAdmin || adminLevel >= 2 || user?.can_index === true || user?.can_write_personal === true;
+    const handleIndexFile = useCallback(
+        async (file: DriveFile) => {
+            const result = await indexFile(file.id, true);
+            if (result.error) {
+                showEvent("error", result.error);
+                return;
+            }
+            showEvent("success", `Indexed ${file.name}`);
+        },
+        [showEvent],
+    );
     const [previewFile, setPreviewFile] = useState<DriveFile | null>(null);
 
     // hooks
@@ -1142,6 +1156,7 @@ export default function DrivePage() {
                                 onPageChange={listing.setCurrentPage}
                                 onMoveItems={actions.handleMoveItems}
                                 onUploadNewVersion={actions.handleUploadNewVersion}
+                                onIndexFile={canIndex ? handleIndexFile : undefined}
                             />
                         ) : null}
                     </div>

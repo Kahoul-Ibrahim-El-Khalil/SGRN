@@ -57,6 +57,19 @@ jobs:
       - name: Install Bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Install Rust toolchain (Docling FFI)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Docling models and Rust build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/docling/.models
+            third_party/docling/target
+          key: docling-${{ runner.os }}-${{ hashFiles('xmake/packages/sgrn_docling.lua') }}
+          restore-keys: |
+            docling-${{ runner.os }}-
+
       - name: Restore Xmake package cache
         uses: actions/cache@v4
         with:
@@ -71,7 +84,8 @@ jobs:
           if [ -n "${{ matrix.sanitizer }}" ]; then
             EXTRA_ARGS="--sanitize=${{ matrix.sanitizer }}"
           fi
-          xmake f -p linux -m "${{ matrix.mode }}" --tests=y --torch=n --pch=n --auto_codegen=n -y $EXTRA_ARGS
+          xmake f -p linux -m "${{ matrix.mode }}" --tests=y --torch=n --pch=n --auto_codegen=n \
+            --docling=y --docling_fetch=y --docling_download_models=y -y $EXTRA_ARGS
 
       - name: Build SGRN (web SPAs, embedded assets, C++ targets)
         run: xmake -j"$(nproc)"

@@ -5,5 +5,6 @@ create schema if not exists storage;
 \ir roles.sql
 \ir storage.sql
 \ir upload_sessions.sql
+\ir indexing.sql
 
 

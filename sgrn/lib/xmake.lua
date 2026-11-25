@@ -323,6 +323,55 @@ if has_config("torch") then
         set_values("sgrn.pch", "third")
 end
 
+-- ── 8. docling (document conversion for the storage index) ──────────────────
+-- The Rust FFI library is provided by the `docling_ffi` package
+-- (xmake/packages/sgrn_docling.lua); this target is the C++ glue over it.
+if has_config("docling") then
+    target("sgrn_docling")
+        set_kind("static")
+        add_files("docling/src/**.cpp")
+        add_includedirs("docling/include", {public = true})
+        -- The package supplies the include and library directories.  Do not
+        -- assume a sibling checkout outside this repository.
+        add_packages("docling_ffi", {public = true})
+        -- Static mode injects the absolute archive path. Shared mode uses the
+        -- package's libdocling_ffi.so and a relocatable release RPATH.
+        set_values("kind" , "static")
+        -- xmake does not embed a static library's package link flags in the
+        -- archive. Publish the concrete archive path so every consumer (the
+        -- datastore and integration tests) links the Rust FFI as well.
+        local ffi_root = get_config("docling_dir")
+        if not ffi_root or ffi_root == "" then ffi_root = path.join(os.projectdir(), "third_party", "docling") end
+        if type(ffi_root) == "string" and not ffi_root:match("^/") then
+            ffi_root = path.join(os.projectdir(), ffi_root)
+        end
+        ffi_root = path.absolute(ffi_root)
+        local ffi_checkout = ffi_root
+        if not os.isfile(path.join(ffi_checkout, "Cargo.toml")) then
+            ffi_checkout = path.join(ffi_root, "third_party", "docling.rs")
+        end
+        if get_config("docling_static") then
+            local ffi_archive = os.isfile(path.join(ffi_checkout, "Cargo.toml"))
+                and path.join(ffi_checkout, "target", "release", "libdocling_ffi.a")
+                or path.join(ffi_root, "lib", "libdocling_ffi.a")
+            add_links(ffi_archive, {force = true})
+        else
+            add_links("docling_ffi", {public = true, force = true})
+            add_rpathdirs("$ORIGIN/../lib", {public = true})
+        end
+        add_syslinks("pthread", "dl", "m", "rt", "util", "gcc_s", "stdc++", {public = true})
+        add_defines("SGRN_HAS_DOCLING", {public = true})
+
+    local docling_models_dir = get_config("docling_models_dir") or ""
+    sgrn_test("docling_integration_test", "docling/tests/docling-integration-test.cpp",
+        {deps = {"sgrn_docling"},
+         packages = {"jsoncpp"},
+         defines = {
+             format('SGRN_TEST_SOURCE_DIR="%s"', os.projectdir()),
+             format('SGRN_DOCLING_MODELS_DIR="%s"', docling_models_dir),
+         }})
+end
+
 -- datastore wire / client / shell (+ backend when enabled)
 includes("datastore")
 

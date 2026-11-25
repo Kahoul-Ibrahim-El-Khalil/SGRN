@@ -55,9 +55,25 @@ end
 -- ── Bun / Vite helpers ────────────────────────────────────────────────────────
 
 local function _bun_run(workdir, args, envs)
-    local bun = find_program("bun")
+    -- xmake may be launched from a non-login environment whose PATH does not
+    -- contain the interactive shell's Bun installation. Honour an explicit
+    -- BUN override, then probe the standard per-user locations before failing.
+    local bun = os.getenv("BUN") or find_program("bun")
+    if not bun then
+        local candidates = {
+            path.join(os.getenv("HOME") or "", ".bun", "bin", "bun"),
+            path.join(os.getenv("HOME") or "", ".local", "bin", "bun"),
+            "/usr/local/bin/bun",
+        }
+        for _, candidate in ipairs(candidates) do
+            if os.isfile(candidate) then
+                bun = candidate
+                break
+            end
+        end
+    end
     assert(bun, "[sgrn/assets] 'bun' was not found in PATH (needed to build the web dashboards). " ..
-                "Install bun, or build with `xmake f --web=n` to reuse an existing build output.")
+                "Set BUN=/path/to/bun, install Bun, or build with `xmake f --web=n` to reuse an existing build output.")
     os.vrunv(bun, args, {curdir = workdir, envs = envs})
 end
 
@@ -71,7 +87,7 @@ local function _bun_install(name, workdir, stamp_dir, lockfiles)
     end)
 end
 
-local function _collect_web_inputs(src_dir, config_files, ts_dirs)
+local function _collect_web_inputs(src_dir, config_files, ts_dirs, lockfiles)
     local inputs = _glob(path.join(src_dir, "src"))
     table.join2(inputs, _glob(path.join(src_dir, "public")))
     local abs_cfg = {}
@@ -79,13 +95,18 @@ local function _collect_web_inputs(src_dir, config_files, ts_dirs)
     table.join2(inputs, _existing(abs_cfg))
 
     for _, pkg_dir in ipairs(ts_dirs or {}) do
-        table.join2(inputs, _glob(path.join(pkg_dir, "src"), "**.ts"))
+        -- Shared packages can contain .tsx, declaration, JSON, or other
+        -- source files that affect the dashboard, not only .ts files.
+        table.join2(inputs, _glob(path.join(pkg_dir, "src")))
         table.join2(inputs, _existing({
             path.join(pkg_dir, "README.md"),
             path.join(pkg_dir, "package.json"),
             path.join(pkg_dir, "tsconfig.json"),
         }))
     end
+    -- A lockfile can change the resolved dependency graph without changing
+    -- source.  It must invalidate the Vite stage as well as bun install.
+    table.join2(inputs, _existing(lockfiles or {}))
     return inputs
 end
 
@@ -117,7 +138,7 @@ local function _web_bundle(name, opt)
     local dist_dir = path.join(opt.web_dir, opt.dist_subdir)
     if config.get("web") ~= false then
         _bun_install(name, opt.web_dir, gendir(opt.out[1]), opt.lockfiles)
-        local inputs = _collect_web_inputs(opt.web_dir, opt.config_files, opt.ts_dirs)
+        local inputs = _collect_web_inputs(opt.web_dir, opt.config_files, opt.ts_dirs, opt.lockfiles)
         local sentinel = path.join(dist_dir, ".build_done")
         _on_changed(name .. "-vite-build", inputs, {path.join(dist_dir, "index.html"), sentinel}, function ()
             cprint("${color.build.object}[web] %s", opt.build_comment)

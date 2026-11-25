@@ -18,6 +18,7 @@ interface FileListFileRowProps {
     onDelete?: (item: DriveItem, type: "file" | "folder") => void;
     onRename?: (item: DriveItem, type: "file" | "folder") => void;
     onInfo?: (item: DriveItem, type: "file" | "folder") => void;
+    onIndexFile?: (file: DriveFile) => void;
     canMove: boolean;
     onDragStart: (event: DragEvent<HTMLTableRowElement>, item: DriveMoveItem) => void;
     onDragEnd: () => void;
@@ -34,6 +35,7 @@ export function FileListFileRow({
     onDelete,
     onRename,
     onInfo,
+    onIndexFile,
     canMove,
     onDragStart,
     onDragEnd,
@@ -99,6 +101,7 @@ export function FileListFileRow({
                     onDelete={onDelete}
                     onRename={onRename}
                     onInfo={onInfo}
+                    onIndexFile={onIndexFile}
                 />
             </td>
         </tr>

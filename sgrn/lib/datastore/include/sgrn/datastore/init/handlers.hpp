@@ -2,7 +2,9 @@
 
 #include <sgrn/datastore/handlers/admin.hpp>
 #include <sgrn/datastore/handlers/auth.hpp>
+#include <sgrn/datastore/handlers/indexing.hpp>
 #include <sgrn/datastore/handlers/query.hpp>
+#include <sgrn/datastore/handlers/search.hpp>
 #include <sgrn/datastore/handlers/storage-admin.hpp>
 #include <sgrn/datastore/handlers/storage.hpp>
 
@@ -23,6 +25,8 @@ inline void initHandlers() {
     static query::QueryApiHandler query_api_handler;
     static storage::StorageApiHandler storage_api_handler;
     static storage_admin::StorageAdminHandler storage_admin_handler;
+    static indexing::IndexingApiHandler indexing_api_handler;
+    static search::SearchApiHandler search_api_handler;
 
     // Compile-time generated CRUD views (one static instance per table;
     // see src/handlers/generated/RegisteredViews.cpp).

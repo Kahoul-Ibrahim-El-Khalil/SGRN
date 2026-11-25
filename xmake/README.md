@@ -11,7 +11,19 @@ CMake has been removed; xmake is the only build system.
 | `*-deps*` workflows          | automatic: `xmake require` builds/caches packages (`xmake/packages/`)         |
 
 Options (`xmake f --name=value`): `datastore`, `torch`, `opc`, `tests`, `pch`, `native`, `ucrt`, `web`,
-`sanitize`, `torch_dir`, `torch_device`, `datastore_release`, `datastore_debug`, `auto_codegen`.
+`sanitize`, `torch_dir`, `torch_device`, `datastore_release`, `datastore_debug`, `auto_codegen`,
+`docling`, `docling_dir`, `docling_models_dir`, `docling_build`, `docling_download_models`.
+
+-- docling=y/n Enable document conversion via docling.rs C FFI (default: auto-detect from
+docling-cpp checkout).
+-- docling_dir=/path Root of a docling-cpp checkout (else $DOCLING_DIR/$DOCLING_ROOT).
+-- docling_models_dir=/path ONNX models directory (default: <docling_dir>/.models).
+-- docling_build=y/n Run cargo to build libdocling_ffi.a when missing (default: true).
+-- docling_download_models=y/n
+Download the ~867 MB ONNX models automatically when missing.
+
+If docling is enabled but cargo is unavailable and no prebuilt libdocling_ffi.a is present,
+the configure step will error. See `xmake/packages/sgrn_docling.lua` for the build logic.
 Tests: compiled by default (`--tests=y`); run with `xmake test -v`. Tasks: `xmake stage`, `xmake generate-views`, `xmake crud-generate`.
 Outputs: compiled binaries & test executables -> `.build/<plat>/<arch>/<mode>/`, generated headers -> `.build/gen/`.
 

@@ -106,7 +106,12 @@ std::function<std::string(std::string)> buildTemplateResolver(const std::string&
     std::string pg_pass = envOrDefault("POSTGRES_PASSWORD", "change_me_secure_db_password");
     std::string jwt_secret = envOrDefault("JWT_SECRET", "change_me_at_least_32_chars_jwt_secret");
     std::string sgrn_data = envOrDefault("SGRN_DATA_DIR", t_base_dir);
-    std::string sgrn_bin = envOrDefault("SGRN_BIN_DIR", "/usr/local/bin");
+    // The binary being used to generate configuration is the authoritative
+    // deployment location. Do not retain a stale .dist path from an older
+    // install when --init is run from .build.
+    std::string sgrn_bin = currentExeDir();
+    if (sgrn_bin.empty())
+        sgrn_bin = envOrDefault("SGRN_BIN_DIR", "/usr/local/bin");
     std::string sgrn_deployment_env = envOrDefault("SGRN_DEPLOYMENT_ENV", "$ENV{SGRN_DEPLOYMENT_ENV}");
     std::string garage_access = envOrDefault("GARAGE_ACCESS_KEY", "change_me_garage_access_key");
     std::string garage_secret = envOrDefault("GARAGE_SECRET_KEY", "change_me_garage_secret_key");
@@ -210,7 +215,15 @@ void initDatabaseOnly(const std::string& t_base_dir, bool t_allow_insecure, bool
     const char* p_su_pass = std::getenv("POSTGRES_SUPERUSER_PASSWORD");
     const bool use_root_peer = (::geteuid() == 0) && (p_su_pass == nullptr || *p_su_pass == '\0') && isLocalPgHost(pg_host);
 
-    std::string bootstrap_conn = fmt::format("host={} port={} dbname=postgres user={}", pg_host, pg_port, pg_superuser);
+    // No password + local host: use the Unix socket (peer auth) so no password
+    // is required. Override the socket dir with POSTGRES_SOCKET_DIR.
+    std::string effective_host = pg_host;
+    if (!use_root_peer && (p_su_pass == nullptr || *p_su_pass == '\0') && isLocalPgHost(pg_host)) {
+        const char* sock_dir = std::getenv("POSTGRES_SOCKET_DIR");
+        effective_host = (sock_dir != nullptr && *sock_dir != '\0') ? sock_dir : "/var/run/postgresql";
+    }
+
+    std::string bootstrap_conn = fmt::format("host={} port={} dbname=postgres user={}", effective_host, pg_port, pg_superuser);
     if (p_su_pass != nullptr && *p_su_pass != '\0')
         bootstrap_conn += fmt::format(" password={}", p_su_pass);
 
@@ -260,7 +273,7 @@ void initDatabaseOnly(const std::string& t_base_dir, bool t_allow_insecure, bool
                 }
             }
         } else {
-            const std::string target_conn = fmt::format("host={} port={} dbname={} user={}", pg_host, pg_port, pg_db, pg_superuser);
+            const std::string target_conn = fmt::format("host={} port={} dbname={} user={}", effective_host, pg_port, pg_db, pg_superuser);
             rows = estimateLiveRows(target_conn);
         }
         if (rows == 0) {
@@ -317,13 +330,13 @@ void initDatabaseOnly(const std::string& t_base_dir, bool t_allow_insecure, bool
 
     if (use_root_peer) {
         SGRN_INFO("DatastoreInit", "Executing flattened schema via psql (postgres peer auth)...");
-        if (runPsqlAsPostgres("postgres", {}, schema_path.string()) != 0) {
+        if (runPsqlAsPostgres(pg_db, {}, schema_path.string()) != 0) {
             SGRN_ERROR("DatastoreInit", "Failed to execute schema via postgres user.");
             std::exit(EXIT_FAILURE);
         }
         SGRN_INFO("DatastoreInit", "Database schema applied.");
     } else {
-        executeSchemaViaPsql(pg_host, pg_port, pg_superuser, schema_path, sgrn_deployment_env);
+        executeSchemaViaPsql(effective_host, pg_port, pg_superuser, schema_path, sgrn_deployment_env);
     }
 
     if (!admin_fragment.empty()) {

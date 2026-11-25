@@ -48,6 +48,46 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetStatus(HttpRequestPtr tsp_req) {
     co_return createTypedResponse(tsp_req, status, k200OK);
 }
 
+Task<HttpResponsePtr> AdminApiHandler::handleGetIndexingJobs(HttpRequestPtr tsp_req) {
+    try {
+        const bool platform = sgrn::datastore::isPlatformAdmin(tsp_req);
+        const std::string org = platform ? "" : sgrn::datastore::getSessionOrganisation(tsp_req);
+        auto db = sgrn::datastore::core::getDbClient();
+        if (db.hasError())
+            co_return createTypedResponse(
+                tsp_req, BackendErrorResponse{db.error().message, k500InternalServerError, "AdminApi"}, k500InternalServerError);
+        auto rows =
+            co_await db.value()->execSqlCoro("SELECT j.id, j.job_type, j.file_id, j.status, j.attempts, j.available_at::text, "
+                                             "j.locked_at::text, j.last_error, j.created_at::text, j.completed_at::text "
+                                             "FROM indexing.jobs j JOIN storage.files f ON f.id = j.file_id "
+                                             "LEFT JOIN core.users u ON u.id = f.user_id "
+                                             "LEFT JOIN core.automated_services a ON a.id = f.automated_service_id "
+                                             "LEFT JOIN core.domains d ON d.id = f.domain_id "
+                                             "WHERE ($1::text = '' OR coalesce(u.organisation,a.organisation,d.organisation) = $1::text) "
+                                             "ORDER BY j.id DESC LIMIT 200",
+                org);
+        Json::Value out(Json::arrayValue);
+        for (const auto& row : rows) {
+            Json::Value item;
+            item["id"] = row["id"].as<int64_t>();
+            item["job_type"] = row["job_type"].as<std::string>();
+            item["file_id"] = row["file_id"].as<int64_t>();
+            item["status"] = row["status"].as<std::string>();
+            item["attempts"] = row["attempts"].as<int>();
+            item["last_error"] = row["last_error"].isNull() ? "" : row["last_error"].as<std::string>();
+            out.append(item);
+        }
+        // Json::Value is already serialized by Drogon; avoid routing this
+        // dynamic admin payload through Glaze's always-inline template path.
+        auto response = drogon::HttpResponse::newHttpJsonResponse(out);
+        response->setStatusCode(k200OK);
+        co_return response;
+    } catch (const std::exception& ex) {
+        co_return createTypedResponse(
+            tsp_req, BackendErrorResponse{ex.what(), k500InternalServerError, "AdminApi"}, k500InternalServerError);
+    }
+}
+
 Task<HttpResponsePtr> AdminApiHandler::handleGetEndpoints(HttpRequestPtr tsp_req) {
     // Basic discovery - could be expanded to list all registered routes
     detail::EndpointsResponse endpoints{{

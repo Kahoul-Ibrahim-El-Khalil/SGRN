@@ -51,6 +51,11 @@ create table if not exists core.domains (
   -- 'required' – server rejects plaintext uploads; all new files must be encrypted
   encryption_policy text not null default 'none'
       check (encryption_policy in ('none', 'optional', 'required')),
+  index_mode text not null default 'opt_in'
+      check (index_mode in ('off', 'opt_in', 'on')),
+  search_mode text not null default 'on'
+      check (search_mode in ('off', 'opt_in', 'on')),
+  index_encrypted boolean not null default false,
   -- WP2: per-domain capacity caps (NULL = unlimited).  Enforced by
   -- storage.enforce_domain_quota (entry counts) and the file_objects byte
   -- gate (storage.apply_object_owner_usage); overrides reported via
@@ -140,11 +145,37 @@ create table if not exists core.user_domain_permissions (
   can_read boolean not null default true,
   can_write boolean not null default true,
   can_delete boolean not null default false,
+  can_index boolean default false,
+  can_search boolean default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint fk_user_domain_permission_org_domain foreign key (organisation, domain) references core.domains (organisation, name) on update cascade on delete cascade,
   constraint uq_user_organisation_domain unique (user_id, organisation, domain)
 );
+
+-- Explicit index/search ACL.  A row is scoped to one organisation and one
+-- target (domain, directory or file).  `can_index`/`can_search` are tri-state:
+--   true  = explicit allow
+--   false = explicit deny
+--   null  = inherit from the next less-specific target / domain mode.
+-- `effect = 'deny'` denies both flags regardless of the boolean values.
+create table if not exists core.index_acl (
+  id bigint generated always as identity primary key,
+  subject_type text not null check (subject_type in ('user', 'role', 'service')),
+  subject_id bigint not null,
+  organisation text not null references core.organisations (name) on update cascade on delete cascade,
+  target_type text not null check (target_type in ('domain', 'directory', 'file')),
+  target_id bigint not null,
+  can_index boolean,
+  can_search boolean,
+  effect text not null default 'grant' check (effect in ('grant', 'deny')),
+  granted_by bigint references core.users (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint uq_index_acl_subject_target unique (subject_type, subject_id, organisation, target_type, target_id)
+);
+create index if not exists idx_index_acl_target on core.index_acl (organisation, target_type, target_id);
+create index if not exists idx_index_acl_subject on core.index_acl (subject_type, subject_id, organisation);
 
 create table if not exists core.admin_assignments (
   id bigserial primary key,

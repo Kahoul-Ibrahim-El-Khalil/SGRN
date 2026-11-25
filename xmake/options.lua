@@ -70,6 +70,45 @@ option("torch_device")
     set_showmenu(true)
     set_description("Default torch device: cpu | gpu")
 
+-- docling.rs document conversion (storage uploads -> text -> search index).
+-- Docling is part of the standard datastore build, just like any other C++
+-- dependency.  `xmake f --docling=n` remains available for intentionally
+-- minimal deployments that do not ship a docling-cpp checkout.
+option("docling")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Build sgrn_docling (docling.rs C FFI): document conversion for the storage index")
+
+option("docling_dir")
+    set_default("third_party/docling")
+    set_showmenu(true)
+    set_description("docling-cpp checkout or installed docling_ffi root (else $DOCLING_DIR/$DOCLING_ROOT)")
+
+option("docling_models_dir")
+    set_default("")
+    set_showmenu(true)
+    set_description("docling ONNX models directory (default: <docling_dir>/.models)")
+
+option("docling_build")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Run cargo to build libdocling_ffi.a when it is missing")
+
+option("docling_static")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Statically embed libdocling_ffi.a (default: true; use n for a bundled shared library)")
+
+option("docling_fetch")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Clone docling.rs into third_party/docling when the dependency is missing")
+
+option("docling_download_models")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Download the docling ONNX models (~867 MB) when missing")
+
 option("datastore_release")
     set_default(false)
     set_showmenu(true)

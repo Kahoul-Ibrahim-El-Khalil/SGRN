@@ -7,7 +7,10 @@ import("core.project.config")
 import("core.project.depend")
 import("lib.detect.find_program")
 
-local DEFAULT_SCHEMAS = {"core", "storage"}
+-- Indexing has first-class ORM models too (documents/content/content_blobs/jobs).
+-- Omitting it meant indexing schema changes were embedded into SQL but never
+-- reflected in generated Drogon models.
+local DEFAULT_SCHEMAS = {"core", "storage", "indexing"}
 local BUILD_DB_NAME = "sgrn_build_orm"
 local TARGET_NS = "sgrn"
 
@@ -276,6 +279,14 @@ local function _format_generated(py, root, ds)
     os.vrunv(py, fmt_args, {curdir = root})
 end
 
+-- Format generated C++ even when incremental code generation has no work to do.
+-- This keeps the build boundary deterministic: generation, formatting, compile.
+function format_generated()
+    local root = os.projectdir()
+    local ds = path.join(root, "sgrn", "lib", "datastore")
+    _format_generated(_python(), root, ds)
+end
+
 local function _run_against_db(py, root, ds, drogon_ctl, host, port, superuser, super_pass)
     local db_cfg = {
         host = host,
@@ -328,5 +339,21 @@ function auto()
     end
     local gen = path.absolute(config.buildir(), root)
     os.mkdir(path.join(gen, "gen"))
-    depend.on_changed(run, {dependfile = path.join(gen, "gen", "sgrn_codegen.d"), files = files})
+    -- `depend.on_changed` only compares inputs.  Also force regeneration when
+    -- generated ORM output was removed or an incomplete checkout has no model
+    -- files yet; otherwise an unchanged SQL tree can leave the build with a
+    -- silently incomplete generated source set.
+    local outputs_missing = false
+    for _, schema in ipairs(DEFAULT_SCHEMAS) do
+        local schema_dir = path.join(ds, "src", "orm", "models", schema)
+        if not _has_existing_models(schema_dir) then
+            outputs_missing = true
+            break
+        end
+    end
+    depend.on_changed(run, {
+        dependfile = path.join(gen, "gen", "sgrn_codegen.d"),
+        files = files,
+        changed = outputs_missing,
+    })
 end

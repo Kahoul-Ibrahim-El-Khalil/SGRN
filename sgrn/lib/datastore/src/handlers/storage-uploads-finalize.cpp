@@ -39,7 +39,6 @@
 #define ERROR_LOG(...) ((void)0)
 #endif
 
-
 #include "debug-http-request.hpp"
 #include "debug-pretty-json.hpp"
 #include "storage-shared.hpp"
@@ -175,7 +174,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
 
         if (!state->seg_buf.empty()) {
             int32_t seg_idx = state->next_seg_idx++;
-            auto flush_res = co_await flushSegment(s3, db, bucket, upload_id, seg_idx, state->seg_buf, mime_type);
+            auto flush_res = co_await flushSegment(s3, db, bucket, upload_id, seg_idx, state->seg_buf, mime_type, state->server_compressed);
             if (flush_res.hasError()) {
                 removeUploadState(upload_id);
                 co_return createTypedResponse(BackendErrorResponse{

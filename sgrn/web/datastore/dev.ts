@@ -36,7 +36,7 @@
  *   SGRN_DEV_GARAGE_DIR        dev Garage data dir            (default: ~/.sgrn/Garage/dev)
  *   SGRN_NO_GARAGE             skip the dev Garage            (default: start one)
  *   SGRN_DEV_S3_PORT           dev Garage base S3 port        (default: 3900; RPC/admin shift up)
- *   POSTGRES_HOST              PostgreSQL host                (default: 127.0.0.1)
+ *   POSTGRES_HOST              PostgreSQL host (empty => local Unix socket/peer auth)
  *   POSTGRES_PORT              PostgreSQL port                (default: 5432)
  *   POSTGRES_SUPERUSER         superuser for DB creation      (default: postgres)
  *   POSTGRES_SUPERUSER_PASSWORD superuser password (optional)
@@ -59,10 +59,7 @@ async function resolveDatastoreBinary(): Promise<string> {
     const exe = process.platform === "win32" ? "sgrn_datastore.exe" : "sgrn_datastore";
     const candidates: string[] = [];
     if (process.env.SGRN_BUILD_DIR) {
-        candidates.push(
-            path.join(process.env.SGRN_BUILD_DIR, exe),
-            path.join(process.env.SGRN_BUILD_DIR, "sgrn/apps/datastore", exe),
-        );
+        candidates.push(path.join(process.env.SGRN_BUILD_DIR, exe), path.join(process.env.SGRN_BUILD_DIR, "sgrn/apps/datastore", exe));
     }
     const arch = process.arch === "arm64" ? "arm64" : "x86_64";
     const plat = process.platform === "darwin" ? "macosx" : process.platform === "win32" ? "windows" : "linux";
@@ -82,7 +79,9 @@ const BINARY = await resolveDatastoreBinary();
 // Superuser: scripts/db.py runs initdb WITHOUT -U, so the cluster superuser is
 // the OS user (e.g. "odahim") — not "postgres". Override with POSTGRES_SUPERUSER
 // for clusters initialized differently.
-const PG_HOST = process.env.POSTGRES_HOST ?? "127.0.0.1";
+// Empty host => local Unix socket (peer auth, no password). Set POSTGRES_HOST
+// to force TCP (e.g. a remote/managed cluster).
+const PG_HOST = process.env.POSTGRES_HOST ?? "";
 const PG_PORT = process.env.POSTGRES_PORT ?? "5432";
 const PG_SUPERUSER = process.env.POSTGRES_SUPERUSER ?? userInfo().username;
 const PG_SU_PASS = process.env.POSTGRES_SUPERUSER_PASSWORD ?? "";
@@ -108,6 +107,11 @@ if (!(await Bun.file(BINARY).exists())) {
 }
 
 // ── DB helpers ────────────────────────────────────────────────────────────────
+function pgConnArgs(): string[] {
+    // No -h => Unix socket + peer auth (no password prompt for the OS user).
+    return PG_HOST ? ["-h", PG_HOST, "-p", PG_PORT] : ["-p", PG_PORT];
+}
+
 function psqlEnv(): Record<string, string> {
     const e: Record<string, string> = { ...(process.env as Record<string, string>) };
     if (PG_SU_PASS) e["PGPASSWORD"] = PG_SU_PASS;
@@ -115,29 +119,19 @@ function psqlEnv(): Record<string, string> {
 }
 
 async function runPsql(sqlFile: string, database = "postgres", cwd?: string): Promise<boolean> {
-    const proc = Bun.spawn(
-        ["psql", "-h", PG_HOST, "-p", PG_PORT, "-U", PG_SUPERUSER, "-d", database, "-v", "ON_ERROR_STOP=1", "-f", sqlFile],
-        { stdout: "inherit", stderr: "inherit", env: psqlEnv(), ...(cwd ? { cwd } : {}) },
-    );
+    const proc = Bun.spawn(["psql", ...pgConnArgs(), "-U", PG_SUPERUSER, "-d", database, "-v", "ON_ERROR_STOP=1", "-f", sqlFile], {
+        stdout: "inherit",
+        stderr: "inherit",
+        env: psqlEnv(),
+        ...(cwd ? { cwd } : {}),
+    });
     const code = await proc.exited;
     return code === 0;
 }
 
 async function dbExists(name: string): Promise<boolean> {
     const proc = Bun.spawn(
-        [
-            "psql",
-            "-h",
-            PG_HOST,
-            "-p",
-            PG_PORT,
-            "-U",
-            PG_SUPERUSER,
-            "-d",
-            "postgres",
-            "-tAc",
-            `SELECT 1 FROM pg_database WHERE datname='${name}'`,
-        ],
+        ["psql", ...pgConnArgs(), "-U", PG_SUPERUSER, "-d", "postgres", "-tAc", `SELECT 1 FROM pg_database WHERE datname='${name}'`],
         { stdout: "pipe", stderr: "pipe", env: psqlEnv() },
     );
     const text = await new Response(proc.stdout).text();
@@ -262,10 +256,7 @@ async function resetDevDatabase(): Promise<void> {
     const proc = Bun.spawn(
         [
             "psql",
-            "-h",
-            PG_HOST,
-            "-p",
-            PG_PORT,
+            ...pgConnArgs(),
             "-U",
             PG_SUPERUSER,
             "-d",

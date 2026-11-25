@@ -15,6 +15,8 @@ const SignInPage = lazy(() => import("@/pages/signin/page"));
 const DrivePage = lazy(() => import("@/pages/drive/page"));
 const AdminPage = lazy(() => import("@/pages/admin/page"));
 const ProfilePage = lazy(() => import("@/pages/profile/page"));
+const SearchPage = lazy(() => import("@/pages/search/page"));
+const IndexingPage = lazy(() => import("@/pages/indexing/page"));
 
 // ============================================================================
 // PAGE LOADER
@@ -91,6 +93,24 @@ function App() {
                             element={
                                 <ProtectedRoute>
                                     <ProfilePage />
+                                </ProtectedRoute>
+                            }
+                        />
+
+                        <Route
+                            path="/search"
+                            element={
+                                <ProtectedRoute adminOnly>
+                                    <SearchPage />
+                                </ProtectedRoute>
+                            }
+                        />
+
+                        <Route
+                            path="/indexing"
+                            element={
+                                <ProtectedRoute adminOnly>
+                                    <IndexingPage />
                                 </ProtectedRoute>
                             }
                         />

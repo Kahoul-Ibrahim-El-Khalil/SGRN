@@ -107,6 +107,22 @@ Coupling SGRN's telemetry with `sgrn.ml` enables unsupervised manifold anomaly d
 
 Both `gateway` and `datastore` embed compiled web dashboards (Svelte/React, compressed with Zstandard, baked into C++ binary headers). Pointing a browser at the gateway gives live visibility without external dependencies or cloud connectivity.
 
+## Optional features
+
+### docling — Document conversion for the storage index
+
+The `--docling=y/n` option enables document conversion via the docling.rs C FFI, allowing PDFs, Office documents, and other formats to be converted to Markdown/text for indexing in the storage layer.
+
+- `--docling=y/n` (default: enabled; the dependency is expected under `third_party/docling` or via an explicit root).
+- `--docling_dir=/path` — Explicit docling-cpp checkout root (else `$DOCLING_DIR`/`$DOCLING_ROOT`).
+- `--docling_models_dir=/path` — ONNX models directory (default: `<docling_dir>/.models`).
+- `--docling_build=y/n` — Build `libdocling_ffi.a` with cargo when missing (default: true).
+- `--docling_static=y/n` — Statically embed Docling (default: true; use `n` for a bundled `libdocling_ffi.so`).
+- `--docling_fetch=y/n` — Clone `docling.rs` into `third_party/docling` when missing (default: true).
+- `--docling_download_models=y/n` — Download the ~867 MB ONNX models automatically (default: true).
+
+If docling is enabled but cargo is unavailable and no prebuilt `libdocling_ffi.a` is present, the configure step will error. The docling-cpp source is at <https://github.com/docling-project/docling.rs>.
+
 ---
 
 ## Building SGRN
@@ -117,6 +133,7 @@ SGRN uses **[xmake](https://xmake.io/)** with automatic dependency resolution (`
 
 - **Linux x86_64** (Debian 12+/13, Ubuntu 22.04+, Fedora, Arch, etc.)
 - **xmake** (`>= 2.8.5`) and a **C++23** compiler (`gcc >= 13` or `clang`)
+- **Rust/Cargo** (stable; xmake builds the Docling FFI automatically)
 - **Python 3**, **`zstd`** CLI (for VFS asset compression), and **[Bun](https://bun.sh/)** (for web dashboards; skip with `--web=n`)
 - **System libraries for native Linux datastore**: `libpq-dev`, `libssl-dev`, `zlib1g-dev`, `libsqlite3-dev`, `uuid-dev`, `libzstd-dev`
 
@@ -130,6 +147,8 @@ cd SGRN
 xmake f -p linux -m release -y
 xmake
 ```
+
+Docling is enabled by default. During the first build, xmake clones `docling.rs` into the Git-ignored `third_party/docling/`, builds its FFI library with Cargo, and downloads the ONNX models. Disable this for a minimal build with `xmake f --docling=n`.
 
 > [!NOTE]
 > For debug/shared builds, cross-compilation (**Windows x64** via MinGW, **Linux ARM64**), build options, and adding new dependencies, see [**`documentation/BUILD.md`**](./documentation/BUILD.md) and [**`xmake/README.md`**](./xmake/README.md).

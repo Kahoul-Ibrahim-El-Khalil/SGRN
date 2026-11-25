@@ -21,6 +21,8 @@ const std::string UserDomainPermissions::Cols::_allowed_subpath = "\"allowed_sub
 const std::string UserDomainPermissions::Cols::_can_read = "\"can_read\"";
 const std::string UserDomainPermissions::Cols::_can_write = "\"can_write\"";
 const std::string UserDomainPermissions::Cols::_can_delete = "\"can_delete\"";
+const std::string UserDomainPermissions::Cols::_can_index = "\"can_index\"";
+const std::string UserDomainPermissions::Cols::_can_search = "\"can_search\"";
 const std::string UserDomainPermissions::Cols::_created_at = "\"created_at\"";
 const std::string UserDomainPermissions::Cols::_updated_at = "\"updated_at\"";
 const std::string UserDomainPermissions::primaryKeyName = "id";
@@ -31,7 +33,8 @@ const std::vector<typename UserDomainPermissions::MetaData> UserDomainPermission
     {"user_id", "int32_t", "integer", 4, 0, 0, 1}, {"organisation", "std::string", "text", 0, 0, 0, 1},
     {"domain", "std::string", "text", 0, 0, 0, 1}, {"allowed_subpath", "std::string", "character varying", 1024, 0, 0, 1},
     {"can_read", "bool", "boolean", 1, 0, 0, 1}, {"can_write", "bool", "boolean", 1, 0, 0, 1},
-    {"can_delete", "bool", "boolean", 1, 0, 0, 1}, {"created_at", "::trantor::Date", "timestamp with time zone", 0, 0, 0, 1},
+    {"can_delete", "bool", "boolean", 1, 0, 0, 1}, {"can_index", "bool", "boolean", 1, 0, 0, 1},
+    {"can_search", "bool", "boolean", 1, 0, 0, 1}, {"created_at", "::trantor::Date", "timestamp with time zone", 0, 0, 0, 1},
     {"updated_at", "::trantor::Date", "timestamp with time zone", 0, 0, 0, 1}};
 const std::string& UserDomainPermissions::getColumnName(size_t index) noexcept(false) {
     assert(index < metaData_.size());
@@ -62,6 +65,12 @@ UserDomainPermissions::UserDomainPermissions(const Row& r, const ssize_t indexOf
         }
         if (!r["can_delete"].isNull()) {
             canDelete_ = std::make_shared<bool>(r["can_delete"].as<bool>());
+        }
+        if (!r["can_index"].isNull()) {
+            canIndex_ = std::make_shared<bool>(r["can_index"].as<bool>());
+        }
+        if (!r["can_search"].isNull()) {
+            canSearch_ = std::make_shared<bool>(r["can_search"].as<bool>());
         }
         if (!r["created_at"].isNull()) {
             auto timeStr = r["created_at"].as<std::string>();
@@ -101,7 +110,7 @@ UserDomainPermissions::UserDomainPermissions(const Row& r, const ssize_t indexOf
         }
     } else {
         size_t offset = (size_t)indexOffset;
-        if (offset + 10 > r.size()) {
+        if (offset + 12 > r.size()) {
             LOG_FATAL << "Invalid SQL result for this model";
             return;
         }
@@ -140,6 +149,14 @@ UserDomainPermissions::UserDomainPermissions(const Row& r, const ssize_t indexOf
         }
         index = offset + 8;
         if (!r[index].isNull()) {
+            canIndex_ = std::make_shared<bool>(r[index].as<bool>());
+        }
+        index = offset + 9;
+        if (!r[index].isNull()) {
+            canSearch_ = std::make_shared<bool>(r[index].as<bool>());
+        }
+        index = offset + 10;
+        if (!r[index].isNull()) {
             auto timeStr = r[index].as<std::string>();
             struct tm stm;
             memset(&stm, 0, sizeof(stm));
@@ -157,7 +174,7 @@ UserDomainPermissions::UserDomainPermissions(const Row& r, const ssize_t indexOf
                 createdAt_ = std::make_shared<::trantor::Date>(t * 1000000 + decimalNum);
             }
         }
-        index = offset + 9;
+        index = offset + 11;
         if (!r[index].isNull()) {
             auto timeStr = r[index].as<std::string>();
             struct tm stm;
@@ -181,7 +198,7 @@ UserDomainPermissions::UserDomainPermissions(const Row& r, const ssize_t indexOf
 
 UserDomainPermissions::UserDomainPermissions(const Json::Value& pJson, const std::vector<std::string>& pMasqueradingVector) noexcept(
     false) {
-    if (pMasqueradingVector.size() != 10) {
+    if (pMasqueradingVector.size() != 12) {
         LOG_ERROR << "Bad masquerading vector";
         return;
     }
@@ -236,7 +253,19 @@ UserDomainPermissions::UserDomainPermissions(const Json::Value& pJson, const std
     if (!pMasqueradingVector[8].empty() && pJson.isMember(pMasqueradingVector[8])) {
         dirtyFlag_[8] = true;
         if (!pJson[pMasqueradingVector[8]].isNull()) {
-            auto timeStr = pJson[pMasqueradingVector[8]].asString();
+            canIndex_ = std::make_shared<bool>(pJson[pMasqueradingVector[8]].asBool());
+        }
+    }
+    if (!pMasqueradingVector[9].empty() && pJson.isMember(pMasqueradingVector[9])) {
+        dirtyFlag_[9] = true;
+        if (!pJson[pMasqueradingVector[9]].isNull()) {
+            canSearch_ = std::make_shared<bool>(pJson[pMasqueradingVector[9]].asBool());
+        }
+    }
+    if (!pMasqueradingVector[10].empty() && pJson.isMember(pMasqueradingVector[10])) {
+        dirtyFlag_[10] = true;
+        if (!pJson[pMasqueradingVector[10]].isNull()) {
+            auto timeStr = pJson[pMasqueradingVector[10]].asString();
             struct tm stm;
             memset(&stm, 0, sizeof(stm));
             auto p = strptime(timeStr.c_str(), "%Y-%m-%d %H:%M:%S", &stm);
@@ -254,10 +283,10 @@ UserDomainPermissions::UserDomainPermissions(const Json::Value& pJson, const std
             }
         }
     }
-    if (!pMasqueradingVector[9].empty() && pJson.isMember(pMasqueradingVector[9])) {
-        dirtyFlag_[9] = true;
-        if (!pJson[pMasqueradingVector[9]].isNull()) {
-            auto timeStr = pJson[pMasqueradingVector[9]].asString();
+    if (!pMasqueradingVector[11].empty() && pJson.isMember(pMasqueradingVector[11])) {
+        dirtyFlag_[11] = true;
+        if (!pJson[pMasqueradingVector[11]].isNull()) {
+            auto timeStr = pJson[pMasqueradingVector[11]].asString();
             struct tm stm;
             memset(&stm, 0, sizeof(stm));
             auto p = strptime(timeStr.c_str(), "%Y-%m-%d %H:%M:%S", &stm);
@@ -326,8 +355,20 @@ UserDomainPermissions::UserDomainPermissions(const Json::Value& pJson) noexcept(
             canDelete_ = std::make_shared<bool>(pJson["can_delete"].asBool());
         }
     }
-    if (pJson.isMember("created_at")) {
+    if (pJson.isMember("can_index")) {
         dirtyFlag_[8] = true;
+        if (!pJson["can_index"].isNull()) {
+            canIndex_ = std::make_shared<bool>(pJson["can_index"].asBool());
+        }
+    }
+    if (pJson.isMember("can_search")) {
+        dirtyFlag_[9] = true;
+        if (!pJson["can_search"].isNull()) {
+            canSearch_ = std::make_shared<bool>(pJson["can_search"].asBool());
+        }
+    }
+    if (pJson.isMember("created_at")) {
+        dirtyFlag_[10] = true;
         if (!pJson["created_at"].isNull()) {
             auto timeStr = pJson["created_at"].asString();
             struct tm stm;
@@ -348,7 +389,7 @@ UserDomainPermissions::UserDomainPermissions(const Json::Value& pJson) noexcept(
         }
     }
     if (pJson.isMember("updated_at")) {
-        dirtyFlag_[9] = true;
+        dirtyFlag_[11] = true;
         if (!pJson["updated_at"].isNull()) {
             auto timeStr = pJson["updated_at"].asString();
             struct tm stm;
@@ -372,7 +413,7 @@ UserDomainPermissions::UserDomainPermissions(const Json::Value& pJson) noexcept(
 
 void UserDomainPermissions::updateByMasqueradedJson(const Json::Value& pJson, const std::vector<std::string>& pMasqueradingVector) noexcept(
     false) {
-    if (pMasqueradingVector.size() != 10) {
+    if (pMasqueradingVector.size() != 12) {
         LOG_ERROR << "Bad masquerading vector";
         return;
     }
@@ -426,7 +467,19 @@ void UserDomainPermissions::updateByMasqueradedJson(const Json::Value& pJson, co
     if (!pMasqueradingVector[8].empty() && pJson.isMember(pMasqueradingVector[8])) {
         dirtyFlag_[8] = true;
         if (!pJson[pMasqueradingVector[8]].isNull()) {
-            auto timeStr = pJson[pMasqueradingVector[8]].asString();
+            canIndex_ = std::make_shared<bool>(pJson[pMasqueradingVector[8]].asBool());
+        }
+    }
+    if (!pMasqueradingVector[9].empty() && pJson.isMember(pMasqueradingVector[9])) {
+        dirtyFlag_[9] = true;
+        if (!pJson[pMasqueradingVector[9]].isNull()) {
+            canSearch_ = std::make_shared<bool>(pJson[pMasqueradingVector[9]].asBool());
+        }
+    }
+    if (!pMasqueradingVector[10].empty() && pJson.isMember(pMasqueradingVector[10])) {
+        dirtyFlag_[10] = true;
+        if (!pJson[pMasqueradingVector[10]].isNull()) {
+            auto timeStr = pJson[pMasqueradingVector[10]].asString();
             struct tm stm;
             memset(&stm, 0, sizeof(stm));
             auto p = strptime(timeStr.c_str(), "%Y-%m-%d %H:%M:%S", &stm);
@@ -444,10 +497,10 @@ void UserDomainPermissions::updateByMasqueradedJson(const Json::Value& pJson, co
             }
         }
     }
-    if (!pMasqueradingVector[9].empty() && pJson.isMember(pMasqueradingVector[9])) {
-        dirtyFlag_[9] = true;
-        if (!pJson[pMasqueradingVector[9]].isNull()) {
-            auto timeStr = pJson[pMasqueradingVector[9]].asString();
+    if (!pMasqueradingVector[11].empty() && pJson.isMember(pMasqueradingVector[11])) {
+        dirtyFlag_[11] = true;
+        if (!pJson[pMasqueradingVector[11]].isNull()) {
+            auto timeStr = pJson[pMasqueradingVector[11]].asString();
             struct tm stm;
             memset(&stm, 0, sizeof(stm));
             auto p = strptime(timeStr.c_str(), "%Y-%m-%d %H:%M:%S", &stm);
@@ -515,8 +568,20 @@ void UserDomainPermissions::updateByJson(const Json::Value& pJson) noexcept(fals
             canDelete_ = std::make_shared<bool>(pJson["can_delete"].asBool());
         }
     }
-    if (pJson.isMember("created_at")) {
+    if (pJson.isMember("can_index")) {
         dirtyFlag_[8] = true;
+        if (!pJson["can_index"].isNull()) {
+            canIndex_ = std::make_shared<bool>(pJson["can_index"].asBool());
+        }
+    }
+    if (pJson.isMember("can_search")) {
+        dirtyFlag_[9] = true;
+        if (!pJson["can_search"].isNull()) {
+            canSearch_ = std::make_shared<bool>(pJson["can_search"].asBool());
+        }
+    }
+    if (pJson.isMember("created_at")) {
+        dirtyFlag_[10] = true;
         if (!pJson["created_at"].isNull()) {
             auto timeStr = pJson["created_at"].asString();
             struct tm stm;
@@ -537,7 +602,7 @@ void UserDomainPermissions::updateByJson(const Json::Value& pJson) noexcept(fals
         }
     }
     if (pJson.isMember("updated_at")) {
-        dirtyFlag_[9] = true;
+        dirtyFlag_[11] = true;
         if (!pJson["updated_at"].isNull()) {
             auto timeStr = pJson["updated_at"].asString();
             struct tm stm;
@@ -687,6 +752,34 @@ void UserDomainPermissions::setCanDelete(const bool& pCanDelete) noexcept {
     dirtyFlag_[7] = true;
 }
 
+const bool& UserDomainPermissions::getValueOfCanIndex() const noexcept {
+    static const bool defaultValue = bool();
+    if (canIndex_)
+        return *canIndex_;
+    return defaultValue;
+}
+const std::shared_ptr<bool>& UserDomainPermissions::getCanIndex() const noexcept {
+    return canIndex_;
+}
+void UserDomainPermissions::setCanIndex(const bool& pCanIndex) noexcept {
+    canIndex_ = std::make_shared<bool>(pCanIndex);
+    dirtyFlag_[8] = true;
+}
+
+const bool& UserDomainPermissions::getValueOfCanSearch() const noexcept {
+    static const bool defaultValue = bool();
+    if (canSearch_)
+        return *canSearch_;
+    return defaultValue;
+}
+const std::shared_ptr<bool>& UserDomainPermissions::getCanSearch() const noexcept {
+    return canSearch_;
+}
+void UserDomainPermissions::setCanSearch(const bool& pCanSearch) noexcept {
+    canSearch_ = std::make_shared<bool>(pCanSearch);
+    dirtyFlag_[9] = true;
+}
+
 const ::trantor::Date& UserDomainPermissions::getValueOfCreatedAt() const noexcept {
     static const ::trantor::Date defaultValue = ::trantor::Date();
     if (createdAt_)
@@ -698,7 +791,7 @@ const std::shared_ptr<::trantor::Date>& UserDomainPermissions::getCreatedAt() co
 }
 void UserDomainPermissions::setCreatedAt(const ::trantor::Date& pCreatedAt) noexcept {
     createdAt_ = std::make_shared<::trantor::Date>(pCreatedAt);
-    dirtyFlag_[8] = true;
+    dirtyFlag_[10] = true;
 }
 
 const ::trantor::Date& UserDomainPermissions::getValueOfUpdatedAt() const noexcept {
@@ -712,15 +805,15 @@ const std::shared_ptr<::trantor::Date>& UserDomainPermissions::getUpdatedAt() co
 }
 void UserDomainPermissions::setUpdatedAt(const ::trantor::Date& pUpdatedAt) noexcept {
     updatedAt_ = std::make_shared<::trantor::Date>(pUpdatedAt);
-    dirtyFlag_[9] = true;
+    dirtyFlag_[11] = true;
 }
 
 void UserDomainPermissions::updateId(const uint64_t id) {
 }
 
 const std::vector<std::string>& UserDomainPermissions::insertColumns() noexcept {
-    static const std::vector<std::string> inCols = {
-        "user_id", "organisation", "domain", "allowed_subpath", "can_read", "can_write", "can_delete", "created_at", "updated_at"};
+    static const std::vector<std::string> inCols = {"user_id", "organisation", "domain", "allowed_subpath", "can_read", "can_write",
+        "can_delete", "can_index", "can_search", "created_at", "updated_at"};
     return inCols;
 }
 
@@ -775,13 +868,27 @@ void UserDomainPermissions::outputArgs(drogon::orm::internal::SqlBinder& binder)
         }
     }
     if (dirtyFlag_[8]) {
+        if (getCanIndex()) {
+            binder << getValueOfCanIndex();
+        } else {
+            binder << nullptr;
+        }
+    }
+    if (dirtyFlag_[9]) {
+        if (getCanSearch()) {
+            binder << getValueOfCanSearch();
+        } else {
+            binder << nullptr;
+        }
+    }
+    if (dirtyFlag_[10]) {
         if (getCreatedAt()) {
             binder << getValueOfCreatedAt();
         } else {
             binder << nullptr;
         }
     }
-    if (dirtyFlag_[9]) {
+    if (dirtyFlag_[11]) {
         if (getUpdatedAt()) {
             binder << getValueOfUpdatedAt();
         } else {
@@ -818,6 +925,12 @@ const std::vector<std::string> UserDomainPermissions::updateColumns() const {
     }
     if (dirtyFlag_[9]) {
         ret.push_back(getColumnName(9));
+    }
+    if (dirtyFlag_[10]) {
+        ret.push_back(getColumnName(10));
+    }
+    if (dirtyFlag_[11]) {
+        ret.push_back(getColumnName(11));
     }
     return ret;
 }
@@ -873,13 +986,27 @@ void UserDomainPermissions::updateArgs(drogon::orm::internal::SqlBinder& binder)
         }
     }
     if (dirtyFlag_[8]) {
+        if (getCanIndex()) {
+            binder << getValueOfCanIndex();
+        } else {
+            binder << nullptr;
+        }
+    }
+    if (dirtyFlag_[9]) {
+        if (getCanSearch()) {
+            binder << getValueOfCanSearch();
+        } else {
+            binder << nullptr;
+        }
+    }
+    if (dirtyFlag_[10]) {
         if (getCreatedAt()) {
             binder << getValueOfCreatedAt();
         } else {
             binder << nullptr;
         }
     }
-    if (dirtyFlag_[9]) {
+    if (dirtyFlag_[11]) {
         if (getUpdatedAt()) {
             binder << getValueOfUpdatedAt();
         } else {
@@ -929,6 +1056,16 @@ Json::Value UserDomainPermissions::toJson() const {
     } else {
         ret["can_delete"] = Json::Value();
     }
+    if (getCanIndex()) {
+        ret["can_index"] = getValueOfCanIndex();
+    } else {
+        ret["can_index"] = Json::Value();
+    }
+    if (getCanSearch()) {
+        ret["can_search"] = getValueOfCanSearch();
+    } else {
+        ret["can_search"] = Json::Value();
+    }
     if (getCreatedAt()) {
         ret["created_at"] = getCreatedAt()->toDbStringLocal();
     } else {
@@ -948,7 +1085,7 @@ std::string UserDomainPermissions::toString() const {
 
 Json::Value UserDomainPermissions::toMasqueradedJson(const std::vector<std::string>& pMasqueradingVector) const {
     Json::Value ret;
-    if (pMasqueradingVector.size() == 10) {
+    if (pMasqueradingVector.size() == 12) {
         if (!pMasqueradingVector[0].empty()) {
             if (getId()) {
                 ret[pMasqueradingVector[0]] = (Json::Int64)getValueOfId();
@@ -1006,17 +1143,31 @@ Json::Value UserDomainPermissions::toMasqueradedJson(const std::vector<std::stri
             }
         }
         if (!pMasqueradingVector[8].empty()) {
-            if (getCreatedAt()) {
-                ret[pMasqueradingVector[8]] = getCreatedAt()->toDbStringLocal();
+            if (getCanIndex()) {
+                ret[pMasqueradingVector[8]] = getValueOfCanIndex();
             } else {
                 ret[pMasqueradingVector[8]] = Json::Value();
             }
         }
         if (!pMasqueradingVector[9].empty()) {
-            if (getUpdatedAt()) {
-                ret[pMasqueradingVector[9]] = getUpdatedAt()->toDbStringLocal();
+            if (getCanSearch()) {
+                ret[pMasqueradingVector[9]] = getValueOfCanSearch();
             } else {
                 ret[pMasqueradingVector[9]] = Json::Value();
+            }
+        }
+        if (!pMasqueradingVector[10].empty()) {
+            if (getCreatedAt()) {
+                ret[pMasqueradingVector[10]] = getCreatedAt()->toDbStringLocal();
+            } else {
+                ret[pMasqueradingVector[10]] = Json::Value();
+            }
+        }
+        if (!pMasqueradingVector[11].empty()) {
+            if (getUpdatedAt()) {
+                ret[pMasqueradingVector[11]] = getUpdatedAt()->toDbStringLocal();
+            } else {
+                ret[pMasqueradingVector[11]] = Json::Value();
             }
         }
         return ret;
@@ -1061,6 +1212,16 @@ Json::Value UserDomainPermissions::toMasqueradedJson(const std::vector<std::stri
         ret["can_delete"] = getValueOfCanDelete();
     } else {
         ret["can_delete"] = Json::Value();
+    }
+    if (getCanIndex()) {
+        ret["can_index"] = getValueOfCanIndex();
+    } else {
+        ret["can_index"] = Json::Value();
+    }
+    if (getCanSearch()) {
+        ret["can_search"] = getValueOfCanSearch();
+    } else {
+        ret["can_search"] = Json::Value();
     }
     if (getCreatedAt()) {
         ret["created_at"] = getCreatedAt()->toDbStringLocal();
@@ -1117,19 +1278,27 @@ bool UserDomainPermissions::validateJsonForCreation(const Json::Value& pJson, st
         if (!validJsonOfField(7, "can_delete", pJson["can_delete"], err, true))
             return false;
     }
+    if (pJson.isMember("can_index")) {
+        if (!validJsonOfField(8, "can_index", pJson["can_index"], err, true))
+            return false;
+    }
+    if (pJson.isMember("can_search")) {
+        if (!validJsonOfField(9, "can_search", pJson["can_search"], err, true))
+            return false;
+    }
     if (pJson.isMember("created_at")) {
-        if (!validJsonOfField(8, "created_at", pJson["created_at"], err, true))
+        if (!validJsonOfField(10, "created_at", pJson["created_at"], err, true))
             return false;
     }
     if (pJson.isMember("updated_at")) {
-        if (!validJsonOfField(9, "updated_at", pJson["updated_at"], err, true))
+        if (!validJsonOfField(11, "updated_at", pJson["updated_at"], err, true))
             return false;
     }
     return true;
 }
 bool UserDomainPermissions::validateMasqueradedJsonForCreation(
     const Json::Value& pJson, const std::vector<std::string>& pMasqueradingVector, std::string& err) {
-    if (pMasqueradingVector.size() != 10) {
+    if (pMasqueradingVector.size() != 12) {
         err = "Bad masquerading vector";
         return false;
     }
@@ -1203,6 +1372,18 @@ bool UserDomainPermissions::validateMasqueradedJsonForCreation(
                     return false;
             }
         }
+        if (!pMasqueradingVector[10].empty()) {
+            if (pJson.isMember(pMasqueradingVector[10])) {
+                if (!validJsonOfField(10, pMasqueradingVector[10], pJson[pMasqueradingVector[10]], err, true))
+                    return false;
+            }
+        }
+        if (!pMasqueradingVector[11].empty()) {
+            if (pJson.isMember(pMasqueradingVector[11])) {
+                if (!validJsonOfField(11, pMasqueradingVector[11], pJson[pMasqueradingVector[11]], err, true))
+                    return false;
+            }
+        }
     } catch (const Json::LogicError& e) {
         err = e.what();
         return false;
@@ -1245,19 +1426,27 @@ bool UserDomainPermissions::validateJsonForUpdate(const Json::Value& pJson, std:
         if (!validJsonOfField(7, "can_delete", pJson["can_delete"], err, false))
             return false;
     }
+    if (pJson.isMember("can_index")) {
+        if (!validJsonOfField(8, "can_index", pJson["can_index"], err, false))
+            return false;
+    }
+    if (pJson.isMember("can_search")) {
+        if (!validJsonOfField(9, "can_search", pJson["can_search"], err, false))
+            return false;
+    }
     if (pJson.isMember("created_at")) {
-        if (!validJsonOfField(8, "created_at", pJson["created_at"], err, false))
+        if (!validJsonOfField(10, "created_at", pJson["created_at"], err, false))
             return false;
     }
     if (pJson.isMember("updated_at")) {
-        if (!validJsonOfField(9, "updated_at", pJson["updated_at"], err, false))
+        if (!validJsonOfField(11, "updated_at", pJson["updated_at"], err, false))
             return false;
     }
     return true;
 }
 bool UserDomainPermissions::validateMasqueradedJsonForUpdate(
     const Json::Value& pJson, const std::vector<std::string>& pMasqueradingVector, std::string& err) {
-    if (pMasqueradingVector.size() != 10) {
+    if (pMasqueradingVector.size() != 12) {
         err = "Bad masquerading vector";
         return false;
     }
@@ -1303,6 +1492,14 @@ bool UserDomainPermissions::validateMasqueradedJsonForUpdate(
         }
         if (!pMasqueradingVector[9].empty() && pJson.isMember(pMasqueradingVector[9])) {
             if (!validJsonOfField(9, pMasqueradingVector[9], pJson[pMasqueradingVector[9]], err, false))
+                return false;
+        }
+        if (!pMasqueradingVector[10].empty() && pJson.isMember(pMasqueradingVector[10])) {
+            if (!validJsonOfField(10, pMasqueradingVector[10], pJson[pMasqueradingVector[10]], err, false))
+                return false;
+        }
+        if (!pMasqueradingVector[11].empty() && pJson.isMember(pMasqueradingVector[11])) {
+            if (!validJsonOfField(11, pMasqueradingVector[11], pJson[pMasqueradingVector[11]], err, false))
                 return false;
         }
     } catch (const Json::LogicError& e) {
@@ -1408,12 +1605,32 @@ bool UserDomainPermissions::validJsonOfField(
                 err = "The " + fieldName + " column cannot be null";
                 return false;
             }
-            if (!pJson.isString()) {
+            if (!pJson.isBool()) {
                 err = "Type error in the " + fieldName + " field";
                 return false;
             }
             break;
         case 9:
+            if (pJson.isNull()) {
+                err = "The " + fieldName + " column cannot be null";
+                return false;
+            }
+            if (!pJson.isBool()) {
+                err = "Type error in the " + fieldName + " field";
+                return false;
+            }
+            break;
+        case 10:
+            if (pJson.isNull()) {
+                err = "The " + fieldName + " column cannot be null";
+                return false;
+            }
+            if (!pJson.isString()) {
+                err = "Type error in the " + fieldName + " field";
+                return false;
+            }
+            break;
+        case 11:
             if (pJson.isNull()) {
                 err = "The " + fieldName + " column cannot be null";
                 return false;

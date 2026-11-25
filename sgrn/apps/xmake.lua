@@ -96,15 +96,26 @@ if has_config("datastore") then
                         "$(projectdir)/$(buildir)/gen/datastore/sql",
                         "$(projectdir)/$(buildir)/gen/datastore/config")
         add_deps("sgrn_datastore_lib")
+        if has_config("docling") then
+            add_deps("sgrn_docling")
+        end
         -- keep Drogon controller/plugin static initializers (former --whole-archive)
         add_linkgroups("sgrn_datastore_lib", {whole = true})
         add_rules("sgrn.datastore", "sgrn.pch")
         set_values("sgrn.pch", "net")
         before_build(function (target)
             import("sgrn.assets")
-            assets.datastore_dashboard()
-            assets.datastore_sql()
-            assets.datastore_config()
+            local outdir = assets.datastore_dashboard()
+            local header = outdir and path.join(outdir, "web_assets.hpp") or nil
+            local bin = target:targetfile()
+            if header and os.isfile(header) and os.isfile(bin) and os.mtime(header) > os.mtime(bin) then
+                local main_cpp = path.join(target:scriptdir(), "datastore/main.cpp")
+                if is_host("windows") then
+                    io.writefile(main_cpp, io.readfile(main_cpp))
+                else
+                    os.execv("touch", {main_cpp})
+                end
+            end
         end)
 
     sgrn_app("datastore_shell")

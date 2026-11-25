@@ -26,6 +26,7 @@ interface DriveContentProps {
     onPageChange: (page: number) => void;
     onMoveItems: (items: DriveMoveItem[], targetId: number) => void;
     onUploadNewVersion?: UploadNewVersionHandler;
+    onIndexFile?: (file: DriveFile) => void;
 }
 
 export function DriveContent({
@@ -49,6 +50,7 @@ export function DriveContent({
     onPageChange,
     onMoveItems,
     onUploadNewVersion,
+    onIndexFile,
 }: DriveContentProps) {
     const canWrite = listing.capabilities?.can_write !== false;
     const canDelete = listing.capabilities?.can_delete !== false;
@@ -75,9 +77,9 @@ export function DriveContent({
     return (
         <>
             {viewMode === "grid" ? (
-                <FileGrid {...sharedProps} onUploadNewVersion={canWrite ? onUploadNewVersion : undefined} />
+                <FileGrid {...sharedProps} onUploadNewVersion={canWrite ? onUploadNewVersion : undefined} onIndexFile={onIndexFile} />
             ) : (
-                <FileList {...sharedProps} />
+                <FileList {...sharedProps} onIndexFile={onIndexFile} />
             )}
 
             {listing.total_pages > 1 && (

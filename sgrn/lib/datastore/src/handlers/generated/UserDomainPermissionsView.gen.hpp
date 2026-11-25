@@ -27,6 +27,8 @@ struct UserDomainPermissionsRow {
     std::optional<bool> can_read;
     std::optional<bool> can_write;
     std::optional<bool> can_delete;
+    std::optional<bool> can_index;
+    std::optional<bool> can_search;
     std::optional<std::string> created_at;
     std::optional<std::string> updated_at;
 };
@@ -37,15 +39,17 @@ public:
     static constexpr char kPrimaryKeyName[] = "id";
 
     static constexpr char kRowProjection[] = "SELECT id, organisation, user_id, domain, allowed_subpath, can_read, can_write, "
-                                             "can_delete, created_at, updated_at FROM core.user_domain_permissions";
+                                             "can_delete, can_index, can_search, created_at, updated_at FROM core.user_domain_permissions";
 
-    static constexpr std::array<Field, 8> kFields = {{
+    static constexpr std::array<Field, 10> kFields = {{
         {"user_id", FieldType::Int, Op::Eq | Op::In, true, true},
         {"domain", FieldType::Text, static_cast<uint8_t>(Op::Eq), true, true},
         {"allowed_subpath", FieldType::Text, 0, true, true},
         {"can_read", FieldType::Bool, 0, true, true},
         {"can_write", FieldType::Bool, 0, true, true},
         {"can_delete", FieldType::Bool, 0, true, true},
+        {"can_index", FieldType::Bool, 0, true, true},
+        {"can_search", FieldType::Bool, 0, true, true},
         {"created_at", FieldType::Timestamp, 0, true, true},
         {"updated_at", FieldType::Timestamp, 0, true, true},
     }};

@@ -501,7 +501,6 @@ Task<HttpResponsePtr> StorageApiHandler::handleFileRequest(HttpRequestPtr tsp_re
     }
 }
 
-
 Task<HttpResponsePtr> StorageApiHandler::handleAutomatedServiceFileRequest(HttpRequestPtr tsp_req) {
     try {
         auto norm = normalizePath(tsp_req->getOptionalParameter<std::string>("path").value_or(""));
@@ -571,7 +570,6 @@ Task<HttpResponsePtr> StorageApiHandler::handleAutomatedServiceFileRequest(HttpR
         co_return createTypedResponse(BackendErrorResponse{GenericApiError::InternalServerError});
     }
 }
-
 
 } // namespace sgrn::datastore::handlers::storage
 

@@ -457,7 +457,6 @@ namespace sgrn::datastore::handlers::storage_admin::detail
 {
 using drogon::Task;
 
-
 // Upstream (Garage) failures surface as 502, distinct from our own 500s.
 struct S3UpstreamError : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -629,6 +628,5 @@ inline Task<GarageScan> scanBucketKeys(
     scan.truncated = true;
     co_return scan;
 }
-
 
 } // namespace sgrn::datastore::handlers::storage_admin::detail

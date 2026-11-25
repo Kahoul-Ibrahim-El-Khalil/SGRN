@@ -112,6 +112,12 @@ template <typename E>
             return ::sgrn::Error(error);                                                                                                   \
     } while (false)
 
+#define IF_HAS_ERROR_RETURN(condition, result)                                                                                             \
+    do {                                                                                                                                   \
+        if (condition.hasError())                                                                                                          \
+            return result;                                                                                                                 \
+    } while (false)
+
 #define RETURN_IF(condition, error)                                                                                                        \
     do {                                                                                                                                   \
         if (condition)                                                                                                                     \

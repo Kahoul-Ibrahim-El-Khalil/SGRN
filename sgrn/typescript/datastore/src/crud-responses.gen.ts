@@ -62,6 +62,8 @@ export interface UserDomainPermissionsRow {
   can_read?: boolean;
   can_write?: boolean;
   can_delete?: boolean;
+  can_index?: boolean;
+  can_search?: boolean;
   created_at?: string;
   updated_at?: string;
 }

@@ -15,7 +15,11 @@ export const TopBar = () => {
     const location = useLocation();
     const { user } = useAuth();
 
-    const isAdmin = user ? (typeof user.role === "string" ? user.role === "admin" : user.role?.name === "admin") : false;
+    const isAdmin = user
+        ? user.is_platform_admin === true ||
+          (user.admin_level ?? 0) >= 2 ||
+          (typeof user.role === "string" ? user.role === "admin" : user.role?.name === "admin")
+        : false;
     const visibleItems = APP_NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
 
     const handleSignOutClick = async () => {

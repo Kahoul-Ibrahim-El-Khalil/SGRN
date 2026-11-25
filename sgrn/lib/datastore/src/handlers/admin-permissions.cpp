@@ -13,12 +13,14 @@ static constexpr char kUserByIdQuery[] = "SELECT email, organisation FROM core.u
 static constexpr char kUserByEmailQuery[] = "SELECT id, organisation FROM core.users WHERE email = $1 AND deleted_at IS NULL";
 static constexpr char kPermissionCountQuery[] = "SELECT COUNT(*) AS count FROM core.user_domain_permissions WHERE user_id = $1";
 static constexpr char kUpsertPermissionQuery[] =
-    "INSERT INTO core.user_domain_permissions (user_id, organisation, domain, allowed_subpath, can_read, can_write, can_delete) "
-    "VALUES ($1, $2, $3, $4, $5, $6, $7) "
+    "INSERT INTO core.user_domain_permissions (user_id, organisation, domain, allowed_subpath, can_read, can_write, can_delete, can_index, "
+    "can_search) "
+    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) "
     "ON CONFLICT (user_id, organisation, domain) DO UPDATE SET allowed_subpath = EXCLUDED.allowed_subpath, "
     "can_read = EXCLUDED.can_read, can_write = EXCLUDED.can_write, can_delete = EXCLUDED.can_delete, "
+    "can_index = EXCLUDED.can_index, can_search = EXCLUDED.can_search, "
     "updated_at = now() "
-    "RETURNING id, allowed_subpath, can_read, can_write, can_delete";
+    "RETURNING id, allowed_subpath, can_read, can_write, can_delete, can_index, can_search";
 
 struct GrantPermissionRequest {
     std::optional<int32_t> user_id;
@@ -29,6 +31,8 @@ struct GrantPermissionRequest {
     bool can_read{true};
     bool can_write{true};
     bool can_delete{false};
+    bool can_index{false};
+    bool can_search{true};
 };
 
 struct PermissionRow {
@@ -41,6 +45,8 @@ struct PermissionRow {
     bool can_read{false};
     bool can_write{false};
     bool can_delete{false};
+    bool can_index{false};
+    bool can_search{false};
 };
 
 struct PermissionListResponse {
@@ -57,6 +63,8 @@ struct PermissionGrantResponse {
     bool can_read{false};
     bool can_write{false};
     bool can_delete{false};
+    bool can_index{false};
+    bool can_search{false};
     std::optional<std::string> note;
 };
 
@@ -66,6 +74,8 @@ struct PermissionGrantRow {
     bool can_read{false};
     bool can_write{false};
     bool can_delete{false};
+    bool can_index{false};
+    bool can_search{false};
 };
 
 struct PermissionRevokeResponse {
@@ -143,15 +153,15 @@ Task<HttpResponsePtr> AdminApiHandler::handleListPermissions(HttpRequestPtr tsp_
 
         // Filters are ANDed; each absent filter matches everything. LIKE
         // patterns go through parameters (no string splicing of values).
-        static constexpr char kQuery[] =
-            "SELECT p.id, p.user_id, u.email, p.organisation, p.domain, p.allowed_subpath, p.can_read, p.can_write, p.can_delete "
-            "FROM core.user_domain_permissions p JOIN core.users u ON u.id = p.user_id "
-            "WHERE u.deleted_at IS NULL "
-            "AND ($1 = 0 OR p.user_id = $1) "
-            "AND ($2 = '' OR u.email ILIKE '%' || $2 || '%') "
-            "AND ($3 = '' OR p.domain = $3) "
-            "AND ($4 = '' OR p.organisation = $4) "
-            "ORDER BY u.email, p.domain LIMIT $5";
+        static constexpr char kQuery[] = "SELECT p.id, p.user_id, u.email, p.organisation, p.domain, p.allowed_subpath, p.can_read, "
+                                         "p.can_write, p.can_delete, p.can_index, p.can_search "
+                                         "FROM core.user_domain_permissions p JOIN core.users u ON u.id = p.user_id "
+                                         "WHERE u.deleted_at IS NULL "
+                                         "AND ($1 = 0 OR p.user_id = $1) "
+                                         "AND ($2 = '' OR u.email ILIKE '%' || $2 || '%') "
+                                         "AND ($3 = '' OR p.domain = $3) "
+                                         "AND ($4 = '' OR p.organisation = $4) "
+                                         "ORDER BY u.email, p.domain LIMIT $5";
 
         auto rows = co_await db->execSqlCoro(kQuery, user_id, email, domain, organisation, static_cast<int64_t>(limit));
 
@@ -281,12 +291,14 @@ Task<HttpResponsePtr> AdminApiHandler::handleGrantPermission(HttpRequestPtr tsp_
         const bool can_read = req.can_read;
         const bool can_write = req.can_write;
         const bool can_delete = req.can_delete;
+        const bool can_index = req.can_index;
+        const bool can_search = req.can_search;
 
         auto before = co_await db->execSqlCoro(kPermissionCountQuery, user_id);
         const bool first_grant = !before.empty() && sgrn::orm::fromRow<CountRow, kPermissionCountQuery>(before[0]).count == "0";
 
-        auto upserted =
-            co_await db->execSqlCoro(kUpsertPermissionQuery, user_id, organisation, domain, subpath, can_read, can_write, can_delete);
+        auto upserted = co_await db->execSqlCoro(
+            kUpsertPermissionQuery, user_id, organisation, domain, subpath, can_read, can_write, can_delete, can_index, can_search);
         const auto row = sgrn::orm::fromRowByName<PermissionGrantRow>(upserted[0]);
         PermissionGrantResponse out{
             .id = row.id,
@@ -298,6 +310,8 @@ Task<HttpResponsePtr> AdminApiHandler::handleGrantPermission(HttpRequestPtr tsp_
             .can_read = row.can_read,
             .can_write = row.can_write,
             .can_delete = row.can_delete,
+            .can_index = row.can_index,
+            .can_search = row.can_search,
             .note = std::nullopt,
         };
         if (first_grant) {

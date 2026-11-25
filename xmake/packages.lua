@@ -12,6 +12,7 @@ includes("packages/libmodbus.lua")
 includes("packages/xml_h.lua")
 includes("packages/reproc.lua")
 includes("packages/sgrn_torch.lua")
+includes("packages/sgrn_docling.lua")
 includes("packages/libpq.lua")
 includes("packages/readline.lua")
 
@@ -69,6 +70,10 @@ end
 
 if has_config("torch") then
     add_requires("sgrn_torch", {system = true})
+end
+
+if has_config("docling") then
+    add_requires("docling_ffi", {system = true})
 end
 
 if has_config("datastore") then

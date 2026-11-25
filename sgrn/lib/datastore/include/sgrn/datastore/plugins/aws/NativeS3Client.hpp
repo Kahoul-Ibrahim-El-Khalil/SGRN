@@ -5,6 +5,7 @@
 #include <drogon/HttpTypes.h>
 #include <sgrn/datastore/plugins/aws/S3Error.hpp>
 #include <sgrn/utils/strings.hpp>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <map>
@@ -15,7 +16,6 @@
 #include <trantor/net/EventLoopThread.h>
 #include <utility>
 #include <vector>
-
 namespace sgrn::datastore::plugins::aws
 {
 
@@ -62,6 +62,18 @@ struct S3Response {
  *   - `sign_only = true` skips creating any EventLoopThread/HttpClient (used
  *     for presign-only public endpoints).
  */
+
+enum class NativeS3ClientError : uint8_t {
+    FailedToGeneratePresignedUrl,
+    FailedToGetPresignedUrl,
+    FailedToBuildCanonicalUri,
+    FailedToBuildCanonicalQuery,
+    SigningKeyDerivationFailed,
+    PayloadHashFailed,
+    CanonicalHashFailed,
+    HmacSignatureFailed
+};
+
 class NativeS3Client {
 public:
     static constexpr double kDefaultDataTimeoutSeconds = 300.0;
@@ -83,7 +95,7 @@ public:
         double timeout_seconds = kDefaultDataTimeoutSeconds);
 
     /// Generate a SigV4 presigned URL (expiry clamped to [1, 604800] seconds).
-    std::string generatePresignedUrl(
+    Result<std::string, NativeS3ClientError> generatePresignedUrl(
         drogon::HttpMethod method, std::string_view bucket, std::string_view key, uint32_t expiry_seconds) const;
 
     size_t ioThreadCount() const noexcept {
@@ -115,13 +127,26 @@ private:
     mutable std::string cached_date_stamp_;
     mutable std::string cached_signing_key_;
 
-    S3Response performRequestOnce(drogon::HttpMethod method, std::string_view bucket, std::string_view key,
-        const std::vector<std::pair<std::string, std::string>>& query_params, const std::map<std::string, std::string>& extra_headers,
-        std::string& body, bool preserve_body_for_retry, double timeout_seconds);
+    using QueryParameters = std::vector<std::pair<std::string, std::string>>;
 
-    std::string getSigningKey(std::string_view date_stamp) const;
-    std::string buildCanonicalUri(std::string_view bucket, std::string_view key) const;
-    static std::string buildCanonicalQuery(const std::vector<std::pair<std::string, std::string>>& query_params);
+    struct S3Request {
+        drogon::HttpMethod method;
+        std::string_view bucket;
+        std::string_view key;
+        const QueryParameters& query_params;
+        std::map<std::string, std::string> extra_headers;
+        std::string body;
+        bool should_preserve_body_for_retry;
+        double timeout;
+    };
+
+    S3Response performRequestOnce(S3Request t_request);
+
+    Result<std::string, NativeS3ClientError> getSigningKey(std::string_view date_stamp) const;
+
+    Result<std::string, NativeS3ClientError> buildCanonicalUri(std::string_view bucket, std::string_view key) const;
+
+    static Result<std::string, NativeS3ClientError> buildCanonicalQuery(const QueryParameters& query_params);
 };
 
 } // namespace sgrn::datastore::plugins::aws

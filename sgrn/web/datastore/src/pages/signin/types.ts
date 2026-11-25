@@ -34,6 +34,9 @@ export interface User {
     admin_level?: number;
     admin_level_name?: string;
     is_platform_admin?: boolean;
+    can_index?: boolean;
+    can_read_personal?: boolean;
+    can_write_personal?: boolean;
 }
 
 export interface LoginResponse {

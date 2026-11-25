@@ -67,9 +67,9 @@ if has_config("datastore") then
         add_packages("drogon", "jsoncpp", "fmt", "openssl", "zstd", "libpq", {public = true})
         add_rules("sgrn.datastore")
         before_build(function (target)
-            if has_config("auto_codegen") then
-                import("sgrn.codegen").auto()
-            end
+            -- ORM/codegen is mandatory for datastore builds.  Do not let a
+            -- stale cached option silently skip schema/model regeneration.
+            import("sgrn.codegen").auto()
         end)
 
     target("sgrn_datastore_lib")
@@ -83,6 +83,18 @@ if has_config("datastore") then
         add_deps("sgrn_core", "sgrn_utils", "sgrn_datastore_orm", "sgrn_datastore_wire")
         add_packages("drogon", "libpq", "jsoncpp", "fmt", "openssl", "zstd",
                      "c-ares", "libuuid", "sqlite3", {public = true})
+        if has_config("docling") then
+            local ffi_root = get_config("docling_dir")
+            if not ffi_root or ffi_root == "" then ffi_root = path.join(os.projectdir(), "third_party", "docling") end
+            if not ffi_root:match("^/") then ffi_root = path.join(os.projectdir(), ffi_root) end
+            local checkout = ffi_root
+            if not os.isfile(path.join(checkout, "Cargo.toml")) then
+                checkout = path.join(ffi_root, "third_party", "docling.rs")
+            end
+            add_includedirs(path.join(checkout, "crates", "docling-ffi", "include"), {public = true})
+            add_includedirs("$(projectdir)/sgrn/lib/docling/include", {public = true})
+            add_defines("SGRN_HAS_DOCLING", {public = true})
+        end
         add_rules("sgrn.datastore")
         before_build(function (target)
             import("sgrn.assets")

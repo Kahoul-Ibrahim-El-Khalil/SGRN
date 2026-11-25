@@ -129,7 +129,9 @@ Task<HttpResponsePtr> StorageApiHandler::handleListVersions(HttpRequestPtr tsp_r
 
     auto existing = co_await db.value()->execSqlCoro("SELECT 1 FROM storage.file_versions WHERE file_id = $1 LIMIT 1", target.file_id);
 
-    if (existing.empty()) {
+    // Listing must remain read-only. Materializing a legacy head as a version
+    // changes history and quota state, so only a write-capable caller may do it.
+    if (existing.empty() && target.scope.can_write) {
         co_await db.value()->execSqlCoro("SELECT storage.snapshot_head_as_version($1, $2, $3)", target.file_id, target.scope.user_id,
             target.scope.t_automated_service_id);
     }
@@ -159,7 +161,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleDownloadVersion(
     auto v = co_await db.value()->execSqlCoro(
         "SELECT id, content_sha512, original_size FROM storage.file_versions WHERE file_id = $1 AND version_no = $2", target.file_id,
         t_version_no);
-    if (v.empty()) {
+    // A read/download must not create version rows as a side effect.
+    if (v.empty() && target.scope.can_write) {
         co_await db.value()->execSqlCoro("SELECT storage.snapshot_head_as_version($1, $2, $3)", target.file_id, target.scope.user_id,
             target.scope.t_automated_service_id);
         v = co_await db.value()->execSqlCoro(

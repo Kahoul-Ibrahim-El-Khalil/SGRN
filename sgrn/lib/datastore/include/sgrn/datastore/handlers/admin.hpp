@@ -22,6 +22,7 @@ public:
     }
 
     drogon::Task<drogon::HttpResponsePtr> handleGetStatus(drogon::HttpRequestPtr tsp_req);
+    drogon::Task<drogon::HttpResponsePtr> handleGetIndexingJobs(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleGetUsers(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleRegisterUser(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleRegisterAutomatedService(drogon::HttpRequestPtr tsp_req);
@@ -79,9 +80,12 @@ public:
 private:
     std::string endpoints_cache_;
 
-    inline static const std::array<::sgrn::IHandler<AdminApiHandler>::RouteConfig, 23> kRoutes = {{
+    inline static const std::array<::sgrn::IHandler<AdminApiHandler>::RouteConfig, 24> kRoutes = {{
 
         {"/api/v1/admin/status", &AdminApiHandler::handleGetStatus, {drogon::Get},
+            {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
+
+        {"/api/v1/admin/indexing/jobs", &AdminApiHandler::handleGetIndexingJobs, {drogon::Get},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
 
         {"/api/v1/admin/users", &AdminApiHandler::handleGetUsers, {drogon::Get},

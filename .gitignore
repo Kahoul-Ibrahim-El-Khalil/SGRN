@@ -33,6 +33,10 @@ build/
 out/
 prefix/
 
+# ── Optional third-party source checkout ─────────────────────────────────────
+# Docling is consumed by xmake from this location but is maintained upstream.
+third_party/docling/
+
 # ── Gateway runtime state (cwd-relative fallback: ./gateway-state) ────────────
 # The gateway default state_dir is "./gateway-state" — if it is ever started
 # from a source tree (e.g. dev misuse), the sqlite/crypto state must not be

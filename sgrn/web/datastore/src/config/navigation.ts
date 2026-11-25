@@ -1,4 +1,4 @@
-import { HardDrive, UserCog, Shield, type LucideIcon } from "lucide-react";
+import { HardDrive, UserCog, Shield, Search, ListTodo, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
     path: string;
@@ -9,6 +9,8 @@ export interface NavItem {
 
 export const APP_NAV_ITEMS: NavItem[] = [
     { path: "/drive", label: "Drive", icon: HardDrive },
+    { path: "/search", label: "Search", icon: Search, adminOnly: true },
+    { path: "/indexing", label: "Indexing", icon: ListTodo, adminOnly: true },
     { path: "/profile", label: "Profile", icon: UserCog },
     { path: "/admin", label: "Admin", icon: Shield, adminOnly: true },
 ];

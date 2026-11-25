@@ -8,19 +8,19 @@ This document explains SGRN's **xmake** build system, dependency management, cro
 
 ## Directory Layout
 
-| Path                  | Purpose                                                                               |
-| :-------------------- | :------------------------------------------------------------------------------------ |
-| `xmake.lua`           | Root build definition (toolchains, C++23 standard, rules, targets)                    |
-| `deps-versions.lua`   | Centralized dependency version pins (`SGRN_DEPS`)                                     |
-| `xmake/options.lua`   | Build options (`xmake f --name=value`)                                                |
-| `xmake/packages.lua`  | Third-party dependency declarations (`xmake-repo` + custom recipes)                   |
-| `xmake/packages/`     | Custom xmake package recipes (`drogon`, `open62541`, `snap7`, `libpq`, etc.)          |
-| `xmake/rules.lua`     | Compiler policy, hardening flags, sanitizers, and PCH                                 |
-| `xmake/tasks.lua`     | Custom tasks (`stage`, `generate-views`, `crud-generate`)                             |
-| `xmake/modules/sgrn/` | Lua modules for VFS asset compression, web bundling, and ORM/CRUD codegen             |
-| `sgrn/`               | SGRN libraries, apps, CRUD manifests, and web dashboards                              |
+| Path                  | Purpose                                                                                          |
+| :-------------------- | :----------------------------------------------------------------------------------------------- |
+| `xmake.lua`           | Root build definition (toolchains, C++23 standard, rules, targets)                               |
+| `deps-versions.lua`   | Centralized dependency version pins (`SGRN_DEPS`)                                                |
+| `xmake/options.lua`   | Build options (`xmake f --name=value`)                                                           |
+| `xmake/packages.lua`  | Third-party dependency declarations (`xmake-repo` + custom recipes)                              |
+| `xmake/packages/`     | Custom xmake package recipes (`drogon`, `open62541`, `snap7`, `libpq`, etc.)                     |
+| `xmake/rules.lua`     | Compiler policy, hardening flags, sanitizers, and PCH                                            |
+| `xmake/tasks.lua`     | Custom tasks (`stage`, `generate-views`, `crud-generate`)                                        |
+| `xmake/modules/sgrn/` | Lua modules for VFS asset compression, web bundling, and ORM/CRUD codegen                        |
+| `sgrn/`               | SGRN libraries, apps, CRUD manifests, and web dashboards                                         |
 | `.build/`             | xmake build artifacts, compiled binaries (`.build/<plat>/<arch>/<mode>/`), and generated headers |
-| `.prefix/`            | Staged public headers (`.prefix/include/sgrn`) and cached LibTorch                    |
+| `.prefix/`            | Staged public headers (`.prefix/include/sgrn`) and cached LibTorch                               |
 
 ---
 
@@ -32,6 +32,7 @@ This document explains SGRN's **xmake** build system, dependency management, cro
 - **C++23 compiler**: `gcc` / `g++` (recommended on Linux; locked by `xmake.lua`) or `clang`
 - **Python 3** (for ORM/CRUD codegen and asset generation)
 - **[Bun](https://bun.sh/)** (builds the React/Svelte web dashboards; pass `--web=n` to reuse existing `dist`/`build` outputs)
+- **Rust/Cargo** (stable toolchain; builds the Docling FFI library automatically)
 - **System dev packages (native Linux — used as prebuilt C libraries by `xmake/packages.lua`)**:
   ```bash
   # Debian / Ubuntu
@@ -55,13 +56,19 @@ On a target machine running `sgrn_datastore`:
 
 ## 2. Building SGRN
 
-All third-party dependencies are resolved and cached automatically by `xmake` on first configure (`xmake/packages.lua`).
+All third-party dependencies are resolved and cached automatically by `xmake` on first configure (`xmake/packages.lua`). Docling is enabled by default: xmake clones `docling.rs` into `third_party/docling`, builds its FFI library with Cargo, and downloads the ONNX models when they are missing. The checkout is Git-ignored. The default release is self-contained with static Docling linkage; use `--docling_static=n` only when intentionally packaging `lib/libdocling_ffi.so` beside the binary.
 
 ### Native Linux (Static Release — Default)
 
 ```bash
 xmake f -p linux -m release -y
 xmake
+```
+
+To disable the optional Docling provisioning for a minimal build:
+
+```bash
+xmake f --docling=n
 ```
 
 Outputs:
@@ -111,7 +118,7 @@ Configure options with `xmake f --<option>=<value>`:
 | `torch`        | `y` (non-Windows)  | Build LibTorch ML targets (`--torch=n` to disable)                                                       |
 | `torch_dir`    | `""`               | Custom LibTorch root (else `$LIBTORCH`, `$TORCH_DIR`, conda, or auto-downloaded to `.prefix/libtorch-*`) |
 | `opc`          | `y`                | Enable OPC UA support in `s7shell`                                                                       |
-| `tests`        | `y`                | Build test executables (compiled by default; run via `xmake test`)                                      |
+| `tests`        | `y`                | Build test executables (compiled by default; run via `xmake test`)                                       |
 | `pch`          | `n`                | Enable precompiled headers (`xmake/pch/`)                                                                |
 | `native`       | `y` (native)       | Pass `-march=native` in release builds                                                                   |
 | `web`          | `y`                | Rebuild web dashboards with Bun (`n` = reuse existing build output)                                      |

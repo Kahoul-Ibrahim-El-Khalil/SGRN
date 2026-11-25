@@ -37,8 +37,8 @@
 #define ERROR_LOG(...) ((void)0)
 #endif
 
-#include "storage-shared.hpp"
 #include "storage-drive-internal.hpp"
+#include "storage-shared.hpp"
 
 namespace sgrn::datastore::handlers::storage
 {

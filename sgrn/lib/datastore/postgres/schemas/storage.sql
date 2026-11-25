@@ -151,6 +151,8 @@ create table if not exists storage.directories (
   path text not null,
   domain text default null,
   domain_id int references core.domains (id) on delete restrict,
+  index_override text check (index_override in ('allow', 'deny')),
+  search_override text check (search_override in ('allow', 'deny')),
   count_sub_directories int not null default 0,
   count_sub_files int not null default 0,
   virtual_size bigint not null default 0,
@@ -214,6 +216,8 @@ create table if not exists storage.files (
   session_id bigint not null references core.sessions (id) on delete cascade,
   domain text default null,
   domain_id int references core.domains (id) on delete restrict,
+  index_override text check (index_override in ('allow', 'deny')),
+  search_override text check (search_override in ('allow', 'deny')),
   directory_id bigint default null references storage.directories (id) on delete cascade,
   check (
     (
@@ -1833,6 +1837,11 @@ begin
   if not exists (select 1 from storage.file_objects  where object_id = p_object_id)
      and not exists (select 1 from storage.version_objects where object_id = p_object_id)
      and not exists (select 1 from storage.file_deltas     where object_id = p_object_id) then
+    -- Extracted indexing blobs are stored in Garage through storage.objects
+    -- but are not file/version objects; preserve them while referenced.
+    if exists (select 1 from indexing.content_blobs where object_id = p_object_id) then
+      return;
+    end if;
     delete from storage.objects where id = p_object_id;
   end if;
 end;

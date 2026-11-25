@@ -32,6 +32,8 @@ enum class BackendErrorKind : uint8_t {
     Compression,   ///< zstd / compression pipeline
     Hashing,       ///< SHA-512 / hash computation
     Runtime,       ///< Unclassified internal errors
+    Validation,    ///< Invalid input / request validation failures
+    NotFound,      ///< Requested entity does not exist
     Generic,       ///< Fallback / unknown domain
 };
 
@@ -55,6 +57,10 @@ constexpr std::string_view kindToScopeString(BackendErrorKind k) noexcept {
             return "Hashing";
         case BackendErrorKind::Runtime:
             return "Runtime";
+        case BackendErrorKind::Validation:
+            return "Validation";
+        case BackendErrorKind::NotFound:
+            return "NotFound";
         case BackendErrorKind::Generic:
             return "Unknown";
     }

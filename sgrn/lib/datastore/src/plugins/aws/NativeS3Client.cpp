@@ -2,12 +2,14 @@
 
 #include <drogon/HttpRequest.h>
 #include <drogon/HttpResponse.h>
+#include <sgrn/http.hpp>
 #include <sgrn/utils/encoding.hpp>
 #include <sgrn/utils/hashing.hpp>
 #include <sgrn/utils/strings.hpp>
+#include <sgrn/utils/time.hpp>
 #include <sgrn/utils/xml.hpp>
-
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <ctime>
 #include <random>
@@ -16,77 +18,62 @@
 
 namespace sgrn::datastore::plugins::aws
 {
-
+using sgrn::utils::computeHmacSha256;
+using sgrn::utils::computeSha256Data;
+using sgrn::utils::HashEncoding;
+using sgrn::utils::encoding::uriEncode;
+using sgrn::utils::time::utcStamp;
 namespace
 {
 
 // Derive the daily SigV4 signing key: HMAC(HMAC(HMAC(HMAC("AWS4"+secret, date), region), "s3"), "aws4_request").
-Result<std::string> deriveSigningKey(std::string_view secret_key, std::string_view date_stamp, std::string_view region) {
-    std::string k_secret = "AWS4" + std::string(secret_key);
-    auto k_date = sgrn::utils::computeHmacSha256(k_secret, date_stamp, sgrn::utils::HashEncoding::raw);
-    RETURN_ERROR_IF(k_date.hasError(), k_date.error());
-    auto k_region = sgrn::utils::computeHmacSha256(*k_date, region, sgrn::utils::HashEncoding::raw);
-    RETURN_ERROR_IF(k_region.hasError(), k_region.error());
-    auto k_service = sgrn::utils::computeHmacSha256(*k_region, "s3", sgrn::utils::HashEncoding::raw);
-    RETURN_ERROR_IF(k_service.hasError(), k_service.error());
-    return sgrn::utils::computeHmacSha256(*k_service, "aws4_request", sgrn::utils::HashEncoding::raw);
+Result<std::string> deriveSigningKey(std::string_view t_secret_key, std::string_view t_date_stamp, std::string_view t_region) {
+
+    std::string k_secret;
+    k_secret.reserve(4 + t_secret_key.size());
+
+    k_secret = "AWS4" + std::string(t_secret_key);
+
+    auto k_date = computeHmacSha256(k_secret, t_date_stamp, HashEncoding::raw);
+
+    IF_ERROR_PROPAGATE(k_date);
+
+    auto k_region = computeHmacSha256(k_date.value(), t_region, HashEncoding::raw);
+
+    IF_ERROR_PROPAGATE(k_region);
+
+    auto k_service = computeHmacSha256(k_region.value(), "s3", HashEncoding::raw);
+
+    IF_ERROR_PROPAGATE(k_service);
+
+    return computeHmacSha256(k_service.value(), "aws4_request", HashEncoding::raw);
 }
 
 std::pair<std::string, std::string> currentUtcTimestamps() {
-    std::time_t now = std::time(nullptr);
-    std::tm utc{};
-#if defined(_WIN32)
-    gmtime_s(&utc, &now);
-#else
-    gmtime_r(&now, &utc);
-#endif
-    char amz_buf[32]{};
-    char date_buf[16]{};
-    std::strftime(amz_buf, sizeof(amz_buf), "%Y%m%dT%H%M%SZ", &utc);
-    std::strftime(date_buf, sizeof(date_buf), "%Y%m%d", &utc);
-    return {std::string(amz_buf), std::string(date_buf)};
-}
-
-std::string httpMethodName(drogon::HttpMethod method) {
-    switch (method) {
-        case drogon::Get:
-            return "GET";
-        case drogon::Post:
-            return "POST";
-        case drogon::Put:
-            return "PUT";
-        case drogon::Delete:
-            return "DELETE";
-        case drogon::Head:
-            return "HEAD";
-        default:
-            return "GET";
-    }
+    return {utcStamp("%Y%m%dT%H%M%SZ"), utcStamp("%Y%m%d")};
 }
 
 // POST is non-idempotent on timeout (e.g. CreateMultipartUpload/CompleteMultipartUpload may have
 // already executed server-side), so POST timeouts are not retried automatically.
 bool isRetryable(drogon::HttpMethod method, const S3Response& r) {
-    if (r.network_error)
-        return !(r.is_timeout && method == drogon::Post);
+
+    RETURN_IF(r.network_error, !(r.is_timeout && method == drogon::Post));
+
     return r.status == 500 || r.status == 502 || r.status == 503 || r.status == 504;
 }
 
 // Strip default ports (:80 for http, :443 for https) so the signed Host header
 // matches what Drogon sends on the wire.
 std::string stripDefaultPort(std::string_view scheme, std::string_view authority) {
-    if (scheme == "http" && authority.ends_with(":80"))
-        return std::string(authority.substr(0, authority.size() - 3));
-    if (scheme == "https" && authority.ends_with(":443"))
-        return std::string(authority.substr(0, authority.size() - 4));
+
+    RETURN_IF(scheme == "http" && authority.ends_with(":80"), std::string(authority.substr(0, authority.size() - 3)));
+
+    RETURN_IF(scheme == "https" && authority.ends_with(":443"), std::string(authority.substr(0, authority.size() - 4)));
     return std::string(authority);
 }
 
 S3Response makeInternalErrorResponse(std::string message) {
-    S3Response out;
-    out.network_error = true;
-    out.error_message = std::move(message);
-    return out;
+    return S3Response{.network_error = true, .error_message = std::move(message)};
 }
 
 } // namespace
@@ -129,8 +116,9 @@ NativeS3Client::NativeS3Client(std::string endpoint, std::string region, std::st
 
 NativeS3Client::~NativeS3Client() {
     // Release HttpClients before stopping their event loops so pending callbacks drain safely.
-    for (auto& w : http_workers_)
+    for (auto& w : http_workers_) {
         w.client.reset();
+    }
     for (auto& w : http_workers_) {
         if (w.loop_thread) {
             w.loop_thread->getLoop()->quit();
@@ -139,48 +127,61 @@ NativeS3Client::~NativeS3Client() {
     }
 }
 
-std::string NativeS3Client::getSigningKey(std::string_view date_stamp) const {
+Result<std::string, NativeS3ClientError> NativeS3Client::getSigningKey(std::string_view date_stamp) const {
     std::lock_guard lock(signing_key_mutex_);
-    if (cached_date_stamp_ == date_stamp && !cached_signing_key_.empty())
-        return cached_signing_key_;
-    auto derived = deriveSigningKey(secret_key_, date_stamp, region_);
-    if (derived.hasError())
-        return {};
+
+    RETURN_IF(cached_date_stamp_ == date_stamp && !cached_signing_key_.empty(), cached_signing_key_);
+
+    const Result<std::string, std::string> derived = deriveSigningKey(secret_key_, date_stamp, region_);
+
+    IF_HAS_ERROR_RETURN(derived, NativeS3ClientError::SigningKeyDerivationFailed);
+
     cached_signing_key_ = std::move(*derived);
+
     cached_date_stamp_.assign(date_stamp);
+
     return cached_signing_key_;
 }
 
-std::string NativeS3Client::buildCanonicalUri(std::string_view bucket, std::string_view key) const {
-    if (bucket.empty())
-        return path_prefix_.empty() ? std::string("/") : path_prefix_;
+Result<std::string, NativeS3ClientError> NativeS3Client::buildCanonicalUri(std::string_view bucket, std::string_view key) const {
+
+    RETURN_IF(bucket.empty(), path_prefix_.empty() ? std::string("/") : path_prefix_);
+
     std::string uri;
+
     uri.reserve(path_prefix_.size() + bucket.size() + key.size() + 16);
     uri += path_prefix_;
     uri.push_back('/');
-    uri += sgrn::utils::encoding::uriEncode(bucket, true);
+    uri += uriEncode(bucket, true);
+
     if (!key.empty()) {
         uri.push_back('/');
-        uri += sgrn::utils::encoding::uriEncode(key, false);
+        uri += uriEncode(key, false);
     }
+
     return uri;
 }
 
-std::string NativeS3Client::buildCanonicalQuery(const std::vector<std::pair<std::string, std::string>>& query_params) {
-    if (query_params.empty())
-        return {};
+Result<std::string, NativeS3ClientError> NativeS3Client::buildCanonicalQuery(const QueryParameters& t_query_params) {
+
+    RETURN_IF(t_query_params.empty(), std::string{});
+
     std::vector<std::pair<std::string, std::string>> encoded;
-    encoded.reserve(query_params.size());
-    size_t total_len = query_params.size() * 2;
-    for (const auto& [k, v] : query_params) {
-        auto ek = sgrn::utils::encoding::uriEncode(k, true);
-        auto ev = sgrn::utils::encoding::uriEncode(v, true);
+    encoded.reserve(t_query_params.size());
+
+    size_t total_len = t_query_params.size() * 2;
+
+    for (const auto& [k, v] : t_query_params) {
+        auto ek = uriEncode(k, true);
+        auto ev = uriEncode(v, true);
         total_len += ek.size() + ev.size();
         encoded.emplace_back(std::move(ek), std::move(ev));
     }
     std::sort(encoded.begin(), encoded.end());
     std::string out;
+
     out.reserve(total_len);
+
     for (size_t i = 0; i < encoded.size(); ++i) {
         if (i > 0)
             out.push_back('&');
@@ -192,8 +193,8 @@ std::string NativeS3Client::buildCanonicalQuery(const std::vector<std::pair<std:
 }
 
 S3Response NativeS3Client::performRequest(drogon::HttpMethod method, std::string_view bucket, std::string_view key,
-    const std::vector<std::pair<std::string, std::string>>& query_params, const std::map<std::string, std::string>& extra_headers,
-    std::string body, double timeout_seconds) {
+    const QueryParameters& query_params, const std::map<std::string, std::string>& extra_headers, std::string body,
+    double timeout_seconds) {
 
     static constexpr int kMaxAttempts = 4;
     static constexpr int kBaseDelayMs = 100;
@@ -202,7 +203,8 @@ S3Response NativeS3Client::performRequest(drogon::HttpMethod method, std::string
     S3Response resp;
     for (int attempt = 1; attempt <= kMaxAttempts; ++attempt) {
         const bool may_retry = (attempt < kMaxAttempts);
-        resp = performRequestOnce(method, bucket, key, query_params, extra_headers, body, may_retry, timeout_seconds);
+        S3Request request{method, bucket, key, query_params, extra_headers, body, may_retry, timeout_seconds};
+        resp = performRequestOnce(std::move(request));
         if (resp.isSuccess() || !may_retry || !isRetryable(method, resp))
             break;
 
@@ -217,34 +219,40 @@ S3Response NativeS3Client::performRequest(drogon::HttpMethod method, std::string
     return resp;
 }
 
-S3Response NativeS3Client::performRequestOnce(drogon::HttpMethod method, std::string_view bucket, std::string_view key,
-    const std::vector<std::pair<std::string, std::string>>& query_params, const std::map<std::string, std::string>& extra_headers,
-    std::string& body, bool preserve_body_for_retry, double timeout_seconds) {
+S3Response NativeS3Client::performRequestOnce(S3Request t_request) {
 
-    if (http_workers_.empty()) {
-        return makeInternalErrorResponse("NativeS3Client initialized in sign-only mode");
-    }
+    RETURN_IF(http_workers_.empty(), makeInternalErrorResponse("NativeS3Client initialized in sign-only mode"));
 
     const auto [amz_date, date_stamp] = currentUtcTimestamps();
-    const std::string method_str = httpMethodName(method);
-    const std::string canonical_uri = buildCanonicalUri(bucket, key);
-    const std::string canonical_query = buildCanonicalQuery(query_params);
+    const std::string method_str = httpMethodName(t_request.method);
+    const Result<std::string, NativeS3ClientError> canonical_uri_res = buildCanonicalUri(t_request.bucket, t_request.key);
+
+    IF_HAS_ERROR_RETURN(canonical_uri_res, makeInternalErrorResponse("build canonical uri failed"));
+
+    const std::string& canonical_uri = canonical_uri_res.value();
+
+    auto canonical_query_res = buildCanonicalQuery(t_request.query_params);
+    if (canonical_query_res.hasError())
+        return makeInternalErrorResponse("build canonical query failed");
+    const std::string& canonical_query = *canonical_query_res;
 
     std::string payload_hash;
     if (unsigned_payload_) {
         payload_hash = "UNSIGNED-PAYLOAD";
     } else {
-        auto payload_hash_res = sgrn::utils::computeSha256Data(body, sgrn::utils::HashEncoding::hex);
-        if (payload_hash_res.hasError())
-            return makeInternalErrorResponse("SigV4 payload hash failed: " + payload_hash_res.error());
-        payload_hash = std::move(*payload_hash_res);
+        auto payload_hash_res = computeSha256Data(t_request.body, HashEncoding::hex);
+
+        IF_HAS_ERROR_RETURN(payload_hash_res, makeInternalErrorResponse("SigV4 payload hash failed: " + payload_hash_res.error()));
+
+        payload_hash = std::move(payload_hash_res.value());
     }
 
     std::map<std::string, std::string> signed_map;
     signed_map["host"] = host_port_;
     signed_map["x-amz-content-sha256"] = payload_hash;
     signed_map["x-amz-date"] = amz_date;
-    for (const auto& [k, v] : extra_headers) {
+
+    for (const auto& [k, v] : t_request.extra_headers) {
         std::string lower_k = sgrn::utils::strings::toLower(k);
         if (lower_k.empty() || lower_k.find_first_of("\r\n:") != std::string::npos)
             continue;
@@ -294,7 +302,7 @@ S3Response NativeS3Client::performRequestOnce(drogon::HttpMethod method, std::st
     scope += region_;
     scope += "/s3/aws4_request";
 
-    auto canonical_hash_res = sgrn::utils::computeSha256Data(canonical_request, sgrn::utils::HashEncoding::hex);
+    auto canonical_hash_res = computeSha256Data(canonical_request, HashEncoding::hex);
     if (canonical_hash_res.hasError())
         return makeInternalErrorResponse("SigV4 canonical hash failed: " + canonical_hash_res.error());
     const std::string& canonical_hash = *canonical_hash_res;
@@ -308,13 +316,15 @@ S3Response NativeS3Client::performRequestOnce(drogon::HttpMethod method, std::st
     string_to_sign.push_back('\n');
     string_to_sign += canonical_hash;
 
-    const std::string signing_key = getSigningKey(date_stamp);
-    if (signing_key.empty())
-        return makeInternalErrorResponse("SigV4 signing key derivation failed");
+    const auto signing_key_res = getSigningKey(date_stamp);
 
-    auto signature_res = sgrn::utils::computeHmacSha256(signing_key, string_to_sign, sgrn::utils::HashEncoding::hex);
-    if (signature_res.hasError())
-        return makeInternalErrorResponse("SigV4 HMAC signature failed: " + signature_res.error());
+    IF_HAS_ERROR_RETURN(signing_key_res, makeInternalErrorResponse("SigV4 signing key derivation failed"));
+    const std::string& signing_key = *signing_key_res;
+
+    auto signature_res = computeHmacSha256(signing_key, string_to_sign, HashEncoding::hex);
+
+    IF_HAS_ERROR_RETURN(signature_res, makeInternalErrorResponse("SigV4 HMAC signature failed: " + signature_res.error()));
+
     const std::string& signature = *signature_res;
 
     std::string authorization;
@@ -329,7 +339,7 @@ S3Response NativeS3Client::performRequestOnce(drogon::HttpMethod method, std::st
     authorization += signature;
 
     auto req = drogon::HttpRequest::newHttpRequest();
-    req->setMethod(method);
+    req->setMethod(t_request.method);
     req->setPathEncode(false);
     if (canonical_query.empty()) {
         req->setPath(canonical_uri);
@@ -355,21 +365,21 @@ S3Response NativeS3Client::performRequestOnce(drogon::HttpMethod method, std::st
 
     // Move payload into Drogon to avoid duplicating multi-MB buffers on the common success path;
     // only restore it from req->body() if a retryable error occurs.
-    const bool had_body = !body.empty();
+    const bool had_body = !t_request.body.empty();
     if (had_body) {
-        req->setBody(std::move(body));
+        req->setBody(std::move(t_request.body));
     }
 
     const size_t idx = next_worker_.fetch_add(1, std::memory_order_relaxed) % http_workers_.size();
-    auto [res_code, resp] = http_workers_[idx].client->sendRequest(req, timeout_seconds);
+    auto [res_code, resp] = http_workers_[idx].client->sendRequest(req, t_request.timeout);
 
     S3Response out;
     if (res_code != drogon::ReqResult::Ok || !resp) {
         out.network_error = true;
         out.is_timeout = (res_code == drogon::ReqResult::Timeout);
         out.error_message = std::string(drogon::to_string_view(res_code));
-        if (had_body && preserve_body_for_retry && isRetryable(method, out)) {
-            body.assign(req->body().data(), req->body().size());
+        if (had_body && t_request.should_preserve_body_for_retry && isRetryable(t_request.method, out)) {
+            t_request.body.assign(req->body().data(), req->body().size());
         }
         return out;
     }
@@ -382,15 +392,15 @@ S3Response NativeS3Client::performRequestOnce(drogon::HttpMethod method, std::st
     }
 
     // S3 can return HTTP 200 OK with an XML <Error> body on CompleteMultipartUpload / CopyObject.
-    if (out.isSuccess() && (method == drogon::Post || method == drogon::Put) && out.hasXmlErrorBody()) {
+    if (out.isSuccess() && (t_request.method == drogon::Post || t_request.method == drogon::Put) && out.hasXmlErrorBody()) {
         auto [err_code, err_msg] = extractXmlError(out.body);
         out.status = 500;
         if (!err_msg.empty())
             out.error_message = err_code.empty() ? err_msg : (err_code + ": " + err_msg);
         else
             out.error_message = "S3 returned 200 OK with XML Error body";
-        if (had_body && preserve_body_for_retry && isRetryable(method, out)) {
-            body.assign(req->body().data(), req->body().size());
+        if (had_body && t_request.should_preserve_body_for_retry && isRetryable(t_request.method, out)) {
+            t_request.body.assign(req->body().data(), req->body().size());
         }
         return out;
     }
@@ -401,39 +411,49 @@ S3Response NativeS3Client::performRequestOnce(drogon::HttpMethod method, std::st
             out.error_message = err_code.empty() ? err_msg : (err_code + ": " + err_msg);
         else
             out.error_message = "HTTP " + std::to_string(out.status);
-        if (had_body && preserve_body_for_retry && isRetryable(method, out)) {
-            body.assign(req->body().data(), req->body().size());
+        if (had_body && t_request.should_preserve_body_for_retry && isRetryable(t_request.method, out)) {
+            t_request.body.assign(req->body().data(), req->body().size());
         }
     }
     return out;
 }
 
-std::string NativeS3Client::generatePresignedUrl(
+Result<std::string, NativeS3ClientError> NativeS3Client::generatePresignedUrl(
     drogon::HttpMethod method, std::string_view bucket, std::string_view key, uint32_t expiry_seconds) const {
 
     const uint32_t clamped_expiry = std::clamp<uint32_t>(expiry_seconds, 1U, kMaxPresignExpirySeconds);
     const auto [amz_date, date_stamp] = currentUtcTimestamps();
     const std::string method_str = httpMethodName(method);
-    const std::string canonical_uri = buildCanonicalUri(bucket, key);
+    auto canonical_uri_res = buildCanonicalUri(bucket, key);
+
+    IF_HAS_ERROR_RETURN(canonical_uri_res, NativeS3ClientError::FailedToBuildCanonicalUri);
+
+    const std::string& canonical_uri = canonical_uri_res.value();
 
     std::string scope;
     scope.reserve(date_stamp.size() + region_.size() + 17);
+
     scope += date_stamp;
     scope.push_back('/');
     scope += region_;
     scope += "/s3/aws4_request";
 
-    std::vector<std::pair<std::string, std::string>> params = {
+    QueryParameters params = {
         {"X-Amz-Algorithm", "AWS4-HMAC-SHA256"},
         {"X-Amz-Credential", access_key_ + "/" + scope},
         {"X-Amz-Date", amz_date},
         {"X-Amz-Expires", std::to_string(clamped_expiry)},
         {"X-Amz-SignedHeaders", "host"},
     };
-    const std::string canonical_query = buildCanonicalQuery(params);
+    auto canonical_query_res = buildCanonicalQuery(params);
+
+    IF_HAS_ERROR_RETURN(canonical_query_res, NativeS3ClientError::FailedToBuildCanonicalUri);
+
+    const std::string& canonical_query = *canonical_query_res;
 
     std::string canonical_request;
     canonical_request.reserve(method_str.size() + canonical_uri.size() + canonical_query.size() + host_port_.size() + 32);
+
     canonical_request += method_str;
     canonical_request.push_back('\n');
     canonical_request += canonical_uri;
@@ -443,9 +463,9 @@ std::string NativeS3Client::generatePresignedUrl(
     canonical_request += host_port_;
     canonical_request += "\n\nhost\nUNSIGNED-PAYLOAD";
 
-    auto canonical_hash_res = sgrn::utils::computeSha256Data(canonical_request, sgrn::utils::HashEncoding::hex);
-    if (canonical_hash_res.hasError())
-        throw std::runtime_error("SigV4 presign hash failed: " + canonical_hash_res.error());
+    const Result<std::string, std::string> canonical_hash_res = computeSha256Data(canonical_request, HashEncoding::hex);
+
+    IF_HAS_ERROR_RETURN(canonical_hash_res, NativeS3ClientError::CanonicalHashFailed);
 
     std::string string_to_sign;
     string_to_sign.reserve(18 + amz_date.size() + scope.size() + canonical_hash_res->size() + 3);
@@ -456,13 +476,13 @@ std::string NativeS3Client::generatePresignedUrl(
     string_to_sign.push_back('\n');
     string_to_sign += *canonical_hash_res;
 
-    const std::string signing_key = getSigningKey(date_stamp);
-    if (signing_key.empty())
-        throw std::runtime_error("SigV4 presign signing key derivation failed");
+    auto signing_key_res = getSigningKey(date_stamp);
+    IF_HAS_ERROR_RETURN(signing_key_res, NativeS3ClientError::SigningKeyDerivationFailed);
 
-    auto signature_res = sgrn::utils::computeHmacSha256(signing_key, string_to_sign, sgrn::utils::HashEncoding::hex);
-    if (signature_res.hasError())
-        throw std::runtime_error("SigV4 presign HMAC failed: " + signature_res.error());
+    const std::string& signing_key = signing_key_res.value();
+
+    auto signature_res = computeHmacSha256(signing_key, string_to_sign, HashEncoding::hex);
+    IF_HAS_ERROR_RETURN(signature_res, NativeS3ClientError::HmacSignatureFailed);
 
     std::string url;
     url.reserve(scheme_host_.size() + canonical_uri.size() + 1 + canonical_query.size() + 17 + signature_res->size());

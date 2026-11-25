@@ -12,6 +12,8 @@ WorkingDirectory=${SGRN_DATA_DIR}
 EnvironmentFile=${SGRN_DATA_DIR}/.env
 Environment="PATH=${SGRN_BIN_DIR}:/usr/bin:/bin"
 Environment="SGRN_CONFIG_PATH=${SGRN_DATA_DIR}/sgrn.json"
+Environment="DOCLING_RS_MODELS_DIR=${SGRN_DATA_DIR}/docling/models"
+Environment="LD_LIBRARY_PATH=${SGRN_BIN_DIR}/../lib"
 # Readiness gate: After= only orders startup, it never waits for Garage to
 # accept traffic — without this the bucket check at boot races Garage's own
 # startup. Address must match api_bind_addr / [admin] in garage.toml.

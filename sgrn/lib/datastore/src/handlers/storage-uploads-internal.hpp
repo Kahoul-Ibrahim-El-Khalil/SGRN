@@ -48,7 +48,6 @@ using sgrn::datastore::services::storage::StorageScope;
 namespace detail
 {
 
-
 struct UploadInitRequest {
     std::string filename;
     std::string target_path{"/"};
@@ -252,7 +251,6 @@ inline const char* scopeName(StorageScope t_scope) {
     }
 }
 
-
 } // namespace detail
 
 // ── Segment size for the streaming upload pipeline ────────────────────────────
@@ -266,7 +264,8 @@ inline constexpr uint8_t kCompressionLevel = 3;
 // ── Flush one full segment from seg_buf to Garage ─────────────────────────
 // Returns the new storage.objects id, or error.
 inline Task<Result<int64_t, BackendError>> flushSegment(sgrn::datastore::plugins::aws::S3Client* s3, const drogon::orm::DbClientPtr& db,
-    const std::string& bucket, const std::string& upload_id, int32_t seg_idx, std::vector<char>& seg_buf, const std::string& mime_type) {
+    const std::string& bucket, const std::string& upload_id, int32_t seg_idx, std::vector<char>& seg_buf, const std::string& mime_type,
+    bool compressed) {
     using namespace sgrn::datastore;
     using namespace sgrn::datastore::services::storage;
 
@@ -285,9 +284,9 @@ inline Task<Result<int64_t, BackendError>> flushSegment(sgrn::datastore::plugins
     // Compute SHA-512 of the compressed segment data as a placeholder.
     auto sha512_res = helpers::computeSha512InMemory(seg_data);
     CO_RETURN_ERROR_IF(sha512_res.hasError(), sha512_res.error());
-    auto obj_res =
-        co_await helpers::insertObject(db, bucket, seg_key, static_cast<size_t>(compressed_size), static_cast<size_t>(compressed_size),
-            *sha512_res, /*is_compressed=*/true, std::string{"zstd"}, static_cast<std::optional<uint8_t>>(kCompressionLevel));
+    auto obj_res = co_await helpers::insertObject(db, bucket, seg_key, static_cast<size_t>(compressed_size),
+        static_cast<size_t>(compressed_size), *sha512_res, compressed, compressed ? std::optional<std::string>{"zstd"} : std::nullopt,
+        compressed ? static_cast<std::optional<uint8_t>>(kCompressionLevel) : std::nullopt);
     co_return obj_res;
 }
 

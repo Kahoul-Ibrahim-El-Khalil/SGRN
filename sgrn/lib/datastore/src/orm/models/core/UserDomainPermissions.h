@@ -52,6 +52,8 @@ public:
         static const std::string _can_read;
         static const std::string _can_write;
         static const std::string _can_delete;
+        static const std::string _can_index;
+        static const std::string _can_search;
         static const std::string _created_at;
         static const std::string _updated_at;
     };
@@ -165,6 +167,22 @@ public:
     /// Set the value of the column can_delete
     void setCanDelete(const bool& pCanDelete) noexcept;
 
+    /**  For column can_index  */
+    /// Get the value of the column can_index, returns the default value if the column is null
+    const bool& getValueOfCanIndex() const noexcept;
+    /// Return a shared_ptr object pointing to the column const value, or an empty shared_ptr object if the column is null
+    const std::shared_ptr<bool>& getCanIndex() const noexcept;
+    /// Set the value of the column can_index
+    void setCanIndex(const bool& pCanIndex) noexcept;
+
+    /**  For column can_search  */
+    /// Get the value of the column can_search, returns the default value if the column is null
+    const bool& getValueOfCanSearch() const noexcept;
+    /// Return a shared_ptr object pointing to the column const value, or an empty shared_ptr object if the column is null
+    const std::shared_ptr<bool>& getCanSearch() const noexcept;
+    /// Set the value of the column can_search
+    void setCanSearch(const bool& pCanSearch) noexcept;
+
     /**  For column created_at  */
     /// Get the value of the column created_at, returns the default value if the column is null
     const ::trantor::Date& getValueOfCreatedAt() const noexcept;
@@ -182,7 +200,7 @@ public:
     void setUpdatedAt(const ::trantor::Date& pUpdatedAt) noexcept;
 
     static size_t getColumnNumber() noexcept {
-        return 10;
+        return 12;
     }
     static const std::string& getColumnName(size_t index) noexcept(false);
 
@@ -213,6 +231,8 @@ private:
     std::shared_ptr<bool> canRead_;
     std::shared_ptr<bool> canWrite_;
     std::shared_ptr<bool> canDelete_;
+    std::shared_ptr<bool> canIndex_;
+    std::shared_ptr<bool> canSearch_;
     std::shared_ptr<::trantor::Date> createdAt_;
     std::shared_ptr<::trantor::Date> updatedAt_;
     struct MetaData {
@@ -225,7 +245,7 @@ private:
         const bool notNull_;
     };
     static const std::vector<MetaData> metaData_;
-    bool dirtyFlag_[10] = {false};
+    bool dirtyFlag_[12] = {false};
 
 public:
     static const std::string& sqlForFindingByPrimaryKey() {
@@ -275,14 +295,24 @@ public:
         if (!dirtyFlag_[7]) {
             needSelection = true;
         }
-        sql += "created_at,";
+        sql += "can_index,";
         ++parametersCount;
         if (!dirtyFlag_[8]) {
             needSelection = true;
         }
-        sql += "updated_at,";
+        sql += "can_search,";
         ++parametersCount;
         if (!dirtyFlag_[9]) {
+            needSelection = true;
+        }
+        sql += "created_at,";
+        ++parametersCount;
+        if (!dirtyFlag_[10]) {
+            needSelection = true;
+        }
+        sql += "updated_at,";
+        ++parametersCount;
+        if (!dirtyFlag_[11]) {
             needSelection = true;
         }
         needSelection = true;
@@ -339,6 +369,18 @@ public:
             sql += "default,";
         }
         if (dirtyFlag_[9]) {
+            n = snprintf(placeholderStr, sizeof(placeholderStr), "$%d,", placeholder++);
+            sql.append(placeholderStr, n);
+        } else {
+            sql += "default,";
+        }
+        if (dirtyFlag_[10]) {
+            n = snprintf(placeholderStr, sizeof(placeholderStr), "$%d,", placeholder++);
+            sql.append(placeholderStr, n);
+        } else {
+            sql += "default,";
+        }
+        if (dirtyFlag_[11]) {
             n = snprintf(placeholderStr, sizeof(placeholderStr), "$%d,", placeholder++);
             sql.append(placeholderStr, n);
         } else {

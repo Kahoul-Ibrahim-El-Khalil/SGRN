@@ -18,15 +18,16 @@
 /* Tab strip ---------------------------------------------------------- */
 .admin-mode-switch {
     display: flex;
+    flex-wrap: wrap;
     gap: 2px;
     margin: 0;
     padding: 0 8px;
     border: 0;
     border-bottom: 1px solid hsl(var(--border));
     background: hsl(var(--card));
-    overflow-x: auto;
 }
 .admin-mode-btn {
+    flex: 0 0 auto;
     min-height: 36px;
     margin: 0 0 -1px;
     padding: 0 12px;

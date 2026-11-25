@@ -158,6 +158,8 @@ export const AdminBackendApiEndpoints = {
   PERMISSIONS: "/api/v1/admin/permissions",
   ANALYTICS_OVERVIEW: "/api/v1/admin/analytics/overview",
   ANALYTICS_BREAKDOWN: "/api/v1/admin/analytics/breakdown",
+  INDEXING_JOBS: "/api/v1/admin/indexing/jobs",
+  INDEXING_EVENTS: "/api/v1/admin/indexing/events",
   METAPROBE_SESSIONS: "/api/v1/admin/metaprobe/sessions",
   METAPROBE_SESSION_ITEM: (token: string) =>
     `/api/v1/admin/metaprobe/sessions/${encodeURIComponent(token)}`,
@@ -199,4 +201,11 @@ export const StorageBackendApiEndpoints = {
   DRIVE_ZIP: "/api/v1/storage/drive/zip",
   DRIVE_BULK: "/api/v1/storage/drive/bulk",
   PATH_BASE: "/api/v1/storage/files",
+  INDEXING_BOOTSTRAP: "/api/v1/indexing/bootstrap",
+  INDEXING_INDEX: "/api/v1/indexing/index",
+  INDEXING_PENDING: "/api/v1/indexing/pending",
+  INDEXING_STATUS: "/api/v1/indexing/status",
+  INDEXING_DOCUMENT: "/api/v1/indexing/document",
+  SEARCH: "/api/v1/search",
+  SEARCH_DOCUMENT: "/api/v1/search/document",
 } as const;
