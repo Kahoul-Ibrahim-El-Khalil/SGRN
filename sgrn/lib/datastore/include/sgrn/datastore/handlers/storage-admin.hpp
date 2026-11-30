@@ -22,6 +22,7 @@ class StorageAdminHandler : public ::sgrn::IHandler<StorageAdminHandler> {
 public:
     StorageAdminHandler()
         : IHandler(this, kRoutes, kItemRoutes) {
+        registerGarageProxy();
     }
 
     // GET /api/v1/admin/storage/overview?max_pages=10
@@ -110,7 +111,12 @@ public:
     // kind. Backs the analytics dashboard tables.
     drogon::Task<drogon::HttpResponsePtr> handleAnalyticsBreakdown(drogon::HttpRequestPtr tsp_req);
 
+    // Reverse proxy to Garage's embedded admin UI (port 3903), gated by
+    // PlatformAdminFilter with GARAGE_ADMIN_TOKEN injected server-side.
+    drogon::Task<drogon::HttpResponsePtr> handleGarageProxy(drogon::HttpRequestPtr tsp_req, std::string t_subpath);
+
 private:
+    void registerGarageProxy();
     inline static const std::array<::sgrn::IHandler<StorageAdminHandler>::RouteConfig, 13> kRoutes = {{
         {"/api/v1/admin/storage/overview", &StorageAdminHandler::handleOverview, {drogon::Get},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},

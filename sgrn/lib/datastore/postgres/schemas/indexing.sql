@@ -38,7 +38,9 @@ create extension if not exists unaccent;
 create table if not exists indexing.documents (
     id                          bigint generated always as identity primary key,
 
-    organisation                text not null,
+    -- Personal files may not have an organisation owner; authorization is based on
+    -- the current storage.files owner and the hydrated session context.
+    organisation                text,
     domain                      text not null default 'default',
     file_id                     bigint not null
         references storage.files (id) on delete cascade,
@@ -85,17 +87,12 @@ create table if not exists indexing.documents (
     constraint idx_doc_org_domain_unique unique (organisation, domain, file_id)
 );
 
--- Personal files may not have an organisation owner; authorization is based on
--- the current storage.files owner and the hydrated session context.
-alter table indexing.documents alter column organisation drop not null;
+-- Idempotent for existing databases where organisation was created NOT NULL.
+do $$ begin
+  alter table indexing.documents alter column organisation drop not null;
+exception when others then null; end $$;
 
--- Helpful indexes for org/domain-scoped searches & lifecycle queries
-create index if not exists idx_doc_org_idx
-    on indexing.documents (organisation);
-
-create index if not exists idx_doc_org_domain_idx
-    on indexing.documents (organisation, domain);
-
+-- Helpful indexes for lifecycle & file lookups
 create index if not exists idx_doc_status_idx
     on indexing.documents (extraction_status);
 
@@ -130,7 +127,6 @@ drop trigger if exists trg_content_blob_fts_update on indexing.content_blobs;
 create trigger trg_content_blob_fts_update before insert or update of content_text
     on indexing.content_blobs for each row execute function indexing.idx_content_blob_fts_update();
 create index if not exists idx_content_blob_fts_gin on indexing.content_blobs using gin (content_tsv);
-create index if not exists idx_content_blob_trgm_gin on indexing.content_blobs using gin (content_text gin_trgm_ops);
 create index if not exists idx_content_blob_search_text_trgm_gin
     on indexing.content_blobs using gin ((left(content_text, 65536)) gin_trgm_ops);
 

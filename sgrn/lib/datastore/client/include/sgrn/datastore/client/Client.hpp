@@ -267,6 +267,9 @@ public:
     bool createDriveDirectory(const std::string& t_path, StorageScope t_scope = StorageScope::Auto);
     bool moveDriveItem(int64_t t_id, DriveItemType t_type, const std::string& t_new_name = "",
         std::optional<int64_t> t_target_parent_id = std::nullopt, StorageScope t_scope = StorageScope::Auto);
+    sgrn::Result<bool, std::string> copyDriveItem(int64_t t_source_id, const std::string& t_new_name = "",
+        std::optional<int64_t> t_target_parent_id = std::nullopt, const std::string& t_target_domain = "",
+        std::optional<int32_t> t_version = std::nullopt, DriveItemType t_type = DriveItemType::File, bool t_recursive = false);
     bool deleteDriveItem(int64_t t_id, DriveItemType t_type, StorageScope t_scope = StorageScope::Auto);
 
     /// File version history. These endpoints (/api/v1/storage/files/versions)

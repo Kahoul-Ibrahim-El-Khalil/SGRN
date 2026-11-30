@@ -144,6 +144,10 @@ static constexpr char kSingleDocQuery[] =
     "LEFT JOIN indexing.content c ON c.document_id = d.id "
     "WHERE d.file_id = $1";
 
+// Status counts & pending job queries below share a 6-branch ACL predicate:
+//   $6 (admin_level): >=3 platform, >=2 org, 1 domain-admin ($11 CSV domain IDs),
+//   or personal owner ($8/$9), service owner ($10), or paired newline-delimited
+//   (domain, allowed_subpath) grants ($12/$13) unpacked via unnest().
 static constexpr char kCountsQuery[] =
     "SELECT "
     "  count(*)::bigint AS total, "
@@ -350,6 +354,7 @@ drogon::Task<Result<void, BackendError>> IndexingService::enqueueFile(
             co_await tsp_db->execSqlCoro("INSERT INTO indexing.jobs (job_type, file_id) VALUES ('index_file', $1) "
                                          "ON CONFLICT (job_type, file_id) WHERE status IN ('pending','running') DO NOTHING",
                 t_file_id);
+            // pg_notify only accepts a single text payload; query paths avoid DB-side JSON.
             co_await tsp_db->execSqlCoro("SELECT pg_notify('sgrn_indexing_jobs', "
                                          "json_build_object('job_type','index_file','file_id',$1::bigint,'status','pending')::text)",
                 t_file_id);

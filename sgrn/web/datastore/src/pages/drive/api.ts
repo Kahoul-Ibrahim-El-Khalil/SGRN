@@ -681,3 +681,27 @@ export async function bulkAction(
         return { error: `Failed to perform bulk action: ${e instanceof Error ? e.message : String(e)}`, scope: ErrorScope.Network };
     }
 }
+
+export async function copyDriveItem(t_params: {
+    source_id: number;
+    type: "file" | "folder";
+    recursive?: boolean;
+    new_name?: string;
+    target_parent_id?: number | null;
+    target_domain?: string;
+    version?: number;
+}): Promise<SgrnResult<{ id: number; name: string }>> {
+    try {
+        const res = await authenticatedFetch("/api/v1/storage/drive/copy", {
+            method: "POST",
+            ...jsonBody(t_params),
+        });
+        const data = await readBody<{ id?: number; name?: string; error?: string; message?: string }>(res, {});
+        if (!res.ok) {
+            return readApiFailure(data, `Failed to copy ${t_params.type}: ${res.status}`);
+        }
+        return { data: { id: Number(data.id) || 0, name: String(data.name || "") } };
+    } catch (e) {
+        return { error: `Failed to copy: ${e instanceof Error ? e.message : String(e)}`, scope: ErrorScope.Network };
+    }
+}

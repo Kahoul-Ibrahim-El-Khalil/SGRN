@@ -80,64 +80,6 @@ create table if not exists storage.objects (
   unique (bucket, key)
 );
 
-alter table if exists storage.objects
-add column if not exists is_compressed boolean not null default false;
-
-alter table if exists storage.objects
-add column if not exists compression_algorithm text;
-
-alter table if exists storage.objects
-add column if not exists compression_level int;
-
-alter table if exists storage.objects
-add column if not exists upload_mode text not null default 'single';
-
-alter table if exists storage.objects
-add column if not exists part_count int;
-
-alter table if exists storage.objects
-add column if not exists part_size_bytes bigint;
-
-alter table if exists storage.objects
-add column if not exists sha512 varchar(88) not null default '';
-
-do $$
-begin
-  if not exists (
-    select 1
-    from pg_constraint
-    where conname = 'chk_objects_compression_level'
-      and connamespace = 'storage'::regnamespace
-  ) then
-    alter table storage.objects
-      add constraint chk_objects_compression_level check (
-        compression_algorithm is null
-        or (
-          (compression_algorithm = 'gzip'   and compression_level between 1  and 9)  or
-          (compression_algorithm = 'zstd'   and compression_level between 1  and 22) or
-          (compression_algorithm = 'brotli' and compression_level between 0  and 11) or
-          (compression_algorithm = 'lz4'    and compression_level between 0  and 16) or
-          (compression_algorithm = 'xz'     and compression_level between 0  and 9)  or
-          (compression_algorithm = 'bzip2'  and compression_level between 1  and 9)
-        )
-      );
-  end if;
-
-  if not exists (
-    select 1
-    from pg_constraint
-    where conname = 'chk_objects_compression_consistency'
-      and connamespace = 'storage'::regnamespace
-  ) then
-    alter table storage.objects
-      add constraint chk_objects_compression_consistency check (
-        (is_compressed = false and compression_algorithm is null and compression_level is null)
-        or (is_compressed = true and compression_algorithm is not null)
-      );
-  end if;
-end
-$$;
-
 -- ============================================================
 -- directories  (self-referencing tree)
 -- ============================================================
@@ -181,12 +123,6 @@ create table if not exists storage.directories (
     )
   )
 );
-
-alter table if exists storage.directories
-add column if not exists virtual_size bigint not null default 0;
-
-alter table if exists storage.directories
-add column if not exists real_size bigint not null default 0;
 
 create unique index if not exists uq_directories_root_user on storage.directories (user_id, path)
 where
@@ -234,9 +170,6 @@ create table if not exists storage.files (
       and automated_service_id is null
     )
   ),
-  -- Legacy 1:1 FK — kept nullable for zero-downtime migration.
-  -- Will be dropped once storage.file_objects is backfilled (see migration below).
-  object_id bigint references storage.objects (id) on delete restrict,
   extension varchar(15) references storage.formats (extension) on update cascade,
   full_path text not null,
   -- Encryption metadata: key_id references keys.db (never Postgres), is_encrypted
@@ -272,115 +205,7 @@ create table if not exists storage.file_objects (
 create index if not exists idx_file_objects_file   on storage.file_objects (file_id);
 create index if not exists idx_file_objects_object on storage.file_objects (object_id);
 
--- ============================================================
--- Migration: backfill file_objects from legacy files.object_id
--- ============================================================
--- Idempotent: ON CONFLICT DO NOTHING. Safe to run repeatedly.
-do $$
-begin
-  if exists (
-    select 1 from information_schema.columns
-    where table_schema = 'storage' and table_name = 'files' and column_name = 'object_id'
-  ) then
-    insert into storage.file_objects (file_id, object_id, part_index, role)
-    select id, object_id, 0, 'primary'
-    from storage.files
-    where object_id is not null
-    on conflict (file_id, part_index) do nothing;
-  end if;
-end;
-$$;
-
--- Drop the now-redundant 1:1 FK column from storage.files.
--- Only runs if file_objects has been backfilled (all non-null object_ids migrated).
-do $$
-declare v_missing bigint;
-begin
-  if exists (
-    select 1 from information_schema.columns
-    where table_schema = 'storage' and table_name = 'files' and column_name = 'object_id'
-  ) then
-    select count(*) into v_missing
-    from storage.files f
-    where f.object_id is not null
-      and not exists (
-        select 1 from storage.file_objects fo
-        where fo.file_id = f.id and fo.part_index = 0
-      );
-    if v_missing = 0 then
-      alter table storage.files drop column if exists object_id;
-    else
-      raise notice 'storage.files.object_id not dropped: % rows still lack file_objects entries', v_missing;
-    end if;
-  end if;
-end;
-$$;
-
-alter table if exists storage.files
-add column if not exists full_path text;
-
-alter table if exists storage.files
-drop column if exists is_compressed;
-
-alter table if exists storage.files
-drop column if exists compression_algorithm;
-
-alter table if exists storage.files
-drop column if exists compression_level;
-
-with recursive
-  dir_tree as (
-    select
-      d.id,
-      d.parent_id,
-      d.name,
-      '/' || d.name as path
-    from
-      storage.directories d
-    where
-      d.parent_id is null
-    union all
-    select
-      child.id,
-      child.parent_id,
-      child.name,
-      dir_tree.path || '/' || child.name
-    from
-      storage.directories child
-      join dir_tree on child.parent_id = dir_tree.id
-  )
-update storage.directories d
-set
-  path = dir_tree.path
-from
-  dir_tree
-where
-  d.id = dir_tree.id;
-
-update storage.files f
-set
-  full_path = case
-    when f.directory_id is null then '/' || f.name
-    else d.path || '/' || f.name
-  end
-from
-  storage.directories d
-where
-  f.directory_id = d.id
-  and f.full_path is null;
-
-update storage.files
-set
-  full_path = '/' || name
-where
-  directory_id is null
-  and full_path is null;
-
-alter table if exists storage.files
-alter column full_path
-set not null;
-
--- unique indexes (path uniqueness — not object-scoped, those are removed)
+-- unique indexes (path uniqueness — not object-scoped)
 create unique index if not exists uq_files_root on storage.files (user_id, name)
 where
   directory_id is null
@@ -404,12 +229,6 @@ where
   directory_id is not null
   and automated_service_id is not null
   and domain is null;
-
--- Legacy object-scoped unique indexes removed (replaced by file_objects).
-drop index if exists uq_files_object_root;
-drop index if exists uq_files_object_directory;
-drop index if exists uq_files_object_root_service;
-drop index if exists uq_files_object_directory_service;
 
 -- Partial unique index: each non-null key_id must map to exactly one file
 create unique index if not exists uq_files_key_id
@@ -456,9 +275,6 @@ where
 create index if not exists idx_files_directory on storage.files (directory_id)
 where
   directory_id is not null;
-
--- Drop legacy object index (now expressed via file_objects)
-drop index if exists idx_files_object;
 
 -- ============================================================
 -- view — full path resolution (joins through file_objects)
@@ -702,53 +518,8 @@ create or replace function storage.ensure_directory_path (
   p_session_id bigint,
   p_path text
 ) returns bigint language plpgsql as $$
-declare
-  v_segments text[];
-  v_seg      text;
-  v_parent_id bigint := null;
-  v_dir_id    bigint;
-  v_built     text := '';
 begin
-  v_segments := string_to_array(trim(both '/' from p_path), '/');
-  foreach v_seg in array v_segments loop
-    v_built := v_built || '/' || v_seg;
-    if p_automated_service_id is not null then
-      if v_parent_id is null then
-        insert into storage.directories (user_id, automated_service_id, session_id, parent_id, name, path)
-        values (null, p_automated_service_id, p_session_id, v_parent_id, v_seg, v_built)
-        on conflict (automated_service_id, path) where automated_service_id is not null do nothing
-        returning id into v_dir_id;
-      else
-        insert into storage.directories (user_id, automated_service_id, session_id, parent_id, name, path)
-        values (null, p_automated_service_id, p_session_id, v_parent_id, v_seg, v_built)
-        on conflict (automated_service_id, parent_id, name) where automated_service_id is not null do nothing
-        returning id into v_dir_id;
-      end if;
-    else
-      if v_parent_id is null then
-        insert into storage.directories (user_id, automated_service_id, session_id, parent_id, name, path)
-        values (p_user_id, null, p_session_id, v_parent_id, v_seg, v_built)
-        on conflict (user_id, path) where user_id is not null do nothing
-        returning id into v_dir_id;
-      else
-        insert into storage.directories (user_id, automated_service_id, session_id, parent_id, name, path)
-        values (p_user_id, null, p_session_id, v_parent_id, v_seg, v_built)
-        on conflict (user_id, parent_id, name) where user_id is not null do nothing
-        returning id into v_dir_id;
-      end if;
-    end if;
-    if v_dir_id is null then
-      if p_automated_service_id is not null then
-        select id into strict v_dir_id from storage.directories
-        where automated_service_id = p_automated_service_id and path = v_built;
-      else
-        select id into strict v_dir_id from storage.directories
-        where user_id = p_user_id and path = v_built;
-      end if;
-    end if;
-    v_parent_id := v_dir_id;
-  end loop;
-  return v_dir_id;
+  return storage.ensure_directory_path(p_user_id, p_automated_service_id, p_session_id, p_path, null::text);
 end;
 $$;
 
@@ -1016,40 +787,13 @@ execute function storage.update_directory_sizes ();
 -- Organisation totals remain sourced from actor totals via
 -- core.sync_org_storage_totals() to avoid double counting.
 -- ============================================================
--- trigger — cleanup orphaned objects after file deletion
--- ============================================================
-create or replace function storage.cleanup_orphan_objects () returns trigger language plpgsql as $$
-begin
-  if old.object_id is not null
-     and not exists (select 1 from storage.file_objects where object_id = old.object_id) then
-    delete from storage.objects where id = old.object_id;
-  end if;
-  if tg_op = 'UPDATE' then
-    return new;
-  end if;
-  return old;
-end;
-$$;
-
-drop trigger if exists trg_cleanup_orphan_objects on storage.file_objects;
-create trigger trg_cleanup_orphan_objects
-after
-update of object_id
-or delete on storage.file_objects for each row
-execute function storage.cleanup_orphan_objects ();
-
--- ============================================================
 -- trigger — maintain total storage usage on users/services
 -- ============================================================
--- WP2 (F11): the INSERT branch is disabled.  At BEFORE INSERT on
--- storage.files the file's storage.file_objects mappings do not exist yet,
--- so `storage.get_file_sizes` returned 0 and the old INSERT branch added
--- +1 entry and +0 bytes per file — byte accounting never advanced and
--- byte-based quotas were never enforceable.  Mapping-level accounting,
--- org refresh and byte quota gates now live in
+-- WP2 (F11): the INSERT branch is a no-op here. At BEFORE INSERT on
+-- storage.files the file_objects mappings do not exist yet, so byte totals
+-- would always be 0. Byte accounting, org refresh and quota gates live in
 -- storage.apply_object_owner_usage (AFTER INSERT on storage.file_objects).
--- The UPDATE (owner move) and DELETE branches stay: mappings are still
--- readable at BEFORE time on those paths.
+-- The UPDATE (owner move) and DELETE branches stay.
 -- ============================================================
 create or replace function storage.update_owner_storage_usage () returns trigger language plpgsql as $$
 declare
@@ -1122,71 +866,11 @@ $$;
 
 drop trigger if exists trg_update_owner_storage_usage on storage.files;
 
-create trigger trg_update_owner_storage_usage before insert
-or
+create trigger trg_update_owner_storage_usage before
 update of user_id,
 automated_service_id
 or delete on storage.files for each row
 execute function storage.update_owner_storage_usage ();
-
--- ============================================================
--- WP2: actor usage recompute + byte-level quota gates
--- ============================================================
--- Recompute one actor's totals from live file_objects mappings and rows.
--- Used as the single accounting point at mapping-change time so byte totals
--- cannot drift (the old delta path computed +0 bytes per insert — F11).
-create or replace function storage.recompute_actor_usage (
-  p_user_id int,
-  p_service_id int
-) returns void language plpgsql as $$
-begin
-  if p_user_id is not null then
-    update core.users
-    set total_virtual_size = (
-          select coalesce(sum(o.original_size), 0)
-          from storage.files f
-          join storage.file_objects fo on fo.file_id = f.id
-          join storage.objects o on o.id = fo.object_id
-          where f.user_id = p_user_id
-        ),
-        total_real_size = (
-          select coalesce(sum(o.size), 0)
-          from storage.files f
-          join storage.file_objects fo on fo.file_id = f.id
-          join storage.objects o on o.id = fo.object_id
-          where f.user_id = p_user_id
-        ),
-        total_entry_count = (
-          select count(*)::bigint from storage.files f where f.user_id = p_user_id
-        ) + (
-          select count(*)::bigint from storage.directories d where d.user_id = p_user_id
-        )
-    where id = p_user_id;
-  elsif p_service_id is not null then
-    update core.automated_services
-    set total_virtual_size = (
-          select coalesce(sum(o.original_size), 0)
-          from storage.files f
-          join storage.file_objects fo on fo.file_id = f.id
-          join storage.objects o on o.id = fo.object_id
-          where f.automated_service_id = p_service_id
-        ),
-        total_real_size = (
-          select coalesce(sum(o.size), 0)
-          from storage.files f
-          join storage.file_objects fo on fo.file_id = f.id
-          join storage.objects o on o.id = fo.object_id
-          where f.automated_service_id = p_service_id
-        ),
-        total_entry_count = (
-          select count(*)::bigint from storage.files f where f.automated_service_id = p_service_id
-        ) + (
-          select count(*)::bigint from storage.directories d where d.automated_service_id = p_service_id
-        )
-    where id = p_service_id;
-  end if;
-end;
-$$;
 
 -- AFTER INSERT / UPDATE OF object_id / DELETE on storage.file_objects:
 --   1. Recompute the owning actor's totals from live mappings (actor-less
@@ -1701,29 +1385,21 @@ $$;
 -- expose it by adding a crud/manifest.json entry.
 -- ============================================================
 
--- Fresh-install equivalent of migration 009_file_versioning.sql.
--- ============================================================================
--- Migration 009: File versioning with reverse deltas
---
--- Model
---   * The HEAD version of a file is always stored in full. storage.file_objects
---     keeps mirroring the head, so downloads, quotas, directory sizes and
---     storage.file_details keep working untouched.
---   * Older versions are reverse deltas stored as Garage blobs:
---       storage.file_deltas.version_id1 = BASE   (the newer version)
---       storage.file_deltas.version_id2 = TARGET (the older version)
---     Applying the delta blob to the content of version_id1 yields version_id2.
---   * Every version that is not the head and not a checkpoint is eventually
---     compacted to 'delta' by a background worker (never on the upload path).
---     Every `snapshot_interval`-th version stays 'full' (checkpoint) so a
---     restore never walks more than snapshot_interval deltas.
---   * Delta contents are computed over LOGICAL bytes: decrypted and
---     decompressed. Ciphertext / compressed streams do not delta.
---
--- Idempotent. No begin/commit (runner conventions: see migrations/README.md).
--- Also fold this file into postgres/schemas/storage.sql AFTER
--- storage.recompute_actor_usage, because --init-db builds from there.
--- ============================================================================
+-- ============================================================
+-- File versioning with reverse deltas
+-- ============================================================
+-- Model:
+--   * HEAD is always stored full; storage.file_objects mirrors the head so
+--     downloads, quotas, directory sizes, and storage.file_details work untouched.
+--   * Older versions are reverse deltas (zstd-prefix) stored as Garage blobs:
+--       file_deltas.version_id1 = BASE   (newer)
+--       file_deltas.version_id2 = TARGET (older)
+--     Applying the delta to version_id1 yields version_id2.
+--   * Non-head, non-checkpoint versions are compacted to 'delta' by a
+--     background worker; every snapshot_interval-th stays 'full' (checkpoint)
+--     so a restore never walks more than snapshot_interval deltas.
+--   * Deltas are computed over LOGICAL bytes (decrypted, decompressed).
+-- ============================================================
 
 -- ----------------------------------------------------------------------------
 -- 1. storage.file_versions
@@ -1856,6 +1532,11 @@ begin
   return old;
 end;
 $$;
+
+drop trigger if exists trg_cleanup_orphan_objects on storage.file_objects;
+create trigger trg_cleanup_orphan_objects
+after update of object_id or delete on storage.file_objects
+for each row execute function storage.cleanup_orphan_objects ();
 
 create or replace function storage.cleanup_orphan_objects_versions () returns trigger language plpgsql as $$
 begin

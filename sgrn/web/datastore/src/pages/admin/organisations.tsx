@@ -54,6 +54,32 @@ function validOrgName(t_name: string): string | null {
     return null;
 }
 
+interface CreateOrgForm {
+    name: string;
+    description: string;
+    domain: string;
+    storageMb: string;
+    entries: string;
+    bootstrapAdmin: boolean;
+    adminEmail: string;
+    adminFirstName: string;
+    adminFamilyName: string;
+    adminPassword: string;
+}
+
+const INITIAL_CREATE_ORG: CreateOrgForm = {
+    name: "",
+    description: "",
+    domain: "",
+    storageMb: "",
+    entries: "",
+    bootstrapAdmin: false,
+    adminEmail: "",
+    adminFirstName: "",
+    adminFamilyName: "",
+    adminPassword: "",
+};
+
 export function OrganisationsPanel() {
     const { showEvent } = useEvent();
     const [orgs, setOrgs] = useState<OrganisationRow[]>([]);
@@ -63,16 +89,8 @@ export function OrganisationsPanel() {
 
     // Create form state
     const [creating, setCreating] = useState(false);
-    const [newName, setNewName] = useState("");
-    const [newDescription, setNewDescription] = useState("");
-    const [newDomain, setNewDomain] = useState("");
-    const [newStorageMb, setNewStorageMb] = useState("");
-    const [newEntries, setNewEntries] = useState("");
-    const [bootstrapAdmin, setBootstrapAdmin] = useState(false);
-    const [adminEmail, setAdminEmail] = useState("");
-    const [adminFirstName, setAdminFirstName] = useState("");
-    const [adminFamilyName, setAdminFamilyName] = useState("");
-    const [adminPassword, setAdminPassword] = useState("");
+    const [createForm, setCreateForm] = useState<CreateOrgForm>(INITIAL_CREATE_ORG);
+    const patchCreateForm = useCallback((t_patch: Partial<CreateOrgForm>) => setCreateForm((prev) => ({ ...prev, ...t_patch })), []);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -112,28 +130,28 @@ export function OrganisationsPanel() {
     };
 
     const handleCreate = useCallback(async () => {
-        const nameError = validOrgName(newName);
+        const nameError = validOrgName(createForm.name);
         if (nameError) {
             showEvent("error", nameError);
             return;
         }
-        if (bootstrapAdmin) {
-            if (!adminEmail.trim() || !adminFirstName.trim() || !adminFamilyName.trim()) {
+        if (createForm.bootstrapAdmin) {
+            if (!createForm.adminEmail.trim() || !createForm.adminFirstName.trim() || !createForm.adminFamilyName.trim()) {
                 showEvent("error", "Initial admin email, first and family name are required");
                 return;
             }
-            if (adminPassword.length < 12) {
+            if (createForm.adminPassword.length < 12) {
                 showEvent("error", "Initial admin password must be at least 12 characters");
                 return;
             }
         }
 
-        const storageBytes = mbToBytes(newStorageMb);
-        if (newStorageMb.trim() && storageBytes === null) {
+        const storageBytes = mbToBytes(createForm.storageMb);
+        if (createForm.storageMb.trim() && storageBytes === null) {
             showEvent("error", "Storage cap must be a non-negative MB value");
             return;
         }
-        const entryLimit = newEntries.trim() === "" ? null : Number(newEntries);
+        const entryLimit = createForm.entries.trim() === "" ? null : Number(createForm.entries);
         if (entryLimit !== null && (!Number.isInteger(entryLimit) || entryLimit < 0)) {
             showEvent("error", "Entry cap must be a non-negative integer");
             return;
@@ -142,18 +160,18 @@ export function OrganisationsPanel() {
         setCreating(true);
         try {
             const body: CreateOrganisationRequest = {
-                name: newName.trim(),
+                name: createForm.name.trim(),
                 storage_limit: storageBytes,
                 entry_count_limit: entryLimit,
             };
-            if (newDescription.trim()) body.description = newDescription.trim();
-            if (newDomain.trim()) body.domain = newDomain.trim().toLowerCase();
-            if (bootstrapAdmin) {
+            if (createForm.description.trim()) body.description = createForm.description.trim();
+            if (createForm.domain.trim()) body.domain = createForm.domain.trim().toLowerCase();
+            if (createForm.bootstrapAdmin) {
                 body.admin = {
-                    email: adminEmail.trim().toLowerCase(),
-                    first_name: adminFirstName.trim(),
-                    family_name: adminFamilyName.trim(),
-                    password: adminPassword,
+                    email: createForm.adminEmail.trim().toLowerCase(),
+                    first_name: createForm.adminFirstName.trim(),
+                    family_name: createForm.adminFamilyName.trim(),
+                    password: createForm.adminPassword,
                 };
             }
             const res = await authenticatedFetch(AdminBackendApiEndpoints.ORGANISATIONS, {
@@ -164,37 +182,15 @@ export function OrganisationsPanel() {
             if (!res.ok) {
                 throw new Error(data.message || data.error || `Failed to create organisation (HTTP ${res.status})`);
             }
-            showEvent("success", `Organisation "${newName.trim()}" created`);
-            setNewName("");
-            setNewDescription("");
-            setNewDomain("");
-            setNewStorageMb("");
-            setNewEntries("");
-            setBootstrapAdmin(false);
-            setAdminEmail("");
-            setAdminFirstName("");
-            setAdminFamilyName("");
-            setAdminPassword("");
+            showEvent("success", `Organisation "${createForm.name.trim()}" created`);
+            setCreateForm(INITIAL_CREATE_ORG);
             await load();
         } catch (err: unknown) {
             showEvent("error", errorMessage(err, "Failed to create organisation"));
         } finally {
             setCreating(false);
         }
-    }, [
-        newName,
-        newDescription,
-        newDomain,
-        newStorageMb,
-        newEntries,
-        bootstrapAdmin,
-        adminEmail,
-        adminFirstName,
-        adminFamilyName,
-        adminPassword,
-        load,
-        showEvent,
-    ]);
+    }, [createForm, load, showEvent]);
 
     const handleSave = useCallback(
         async (t_org: OrganisationRow) => {
@@ -244,22 +240,22 @@ export function OrganisationsPanel() {
                     <input
                         className="input-desktop w-64"
                         placeholder="NAME (no spaces . @ / -) *"
-                        value={newName}
-                        onChange={(e) => setNewName(e.target.value)}
+                        value={createForm.name}
+                        onChange={(e) => patchCreateForm({ name: e.target.value })}
                         maxLength={64}
                     />
                     <input
                         className="input-desktop flex-1"
                         placeholder="DESCRIPTION"
-                        value={newDescription}
-                        onChange={(e) => setNewDescription(e.target.value)}
+                        value={createForm.description}
+                        onChange={(e) => patchCreateForm({ description: e.target.value })}
                         maxLength={256}
                     />
                     <input
                         className="input-desktop w-48"
                         placeholder="DEFAULT DOMAIN"
-                        value={newDomain}
-                        onChange={(e) => setNewDomain(e.target.value)}
+                        value={createForm.domain}
+                        onChange={(e) => patchCreateForm({ domain: e.target.value })}
                         maxLength={64}
                     />
                 </div>
@@ -270,8 +266,8 @@ export function OrganisationsPanel() {
                         min={0}
                         step="any"
                         placeholder="STORAGE CAP (MB)"
-                        value={newStorageMb}
-                        onChange={(e) => setNewStorageMb(e.target.value)}
+                        value={createForm.storageMb}
+                        onChange={(e) => patchCreateForm({ storageMb: e.target.value })}
                     />
                     <input
                         className="input-desktop w-40"
@@ -279,11 +275,15 @@ export function OrganisationsPanel() {
                         min={0}
                         step={1}
                         placeholder="ENTRY CAP"
-                        value={newEntries}
-                        onChange={(e) => setNewEntries(e.target.value)}
+                        value={createForm.entries}
+                        onChange={(e) => patchCreateForm({ entries: e.target.value })}
                     />
                     <label className="admin-config-check">
-                        <input type="checkbox" checked={bootstrapAdmin} onChange={(e) => setBootstrapAdmin(e.target.checked)} />
+                        <input
+                            type="checkbox"
+                            checked={createForm.bootstrapAdmin}
+                            onChange={(e) => patchCreateForm({ bootstrapAdmin: e.target.checked })}
+                        />
                         <span>BOOTSTRAP INITIAL ADMIN</span>
                     </label>
                     <button className="btn-desktop-primary" onClick={handleCreate} disabled={creating}>
@@ -291,35 +291,35 @@ export function OrganisationsPanel() {
                         <span>&nbsp;CREATE</span>
                     </button>
                 </div>
-                {bootstrapAdmin && (
+                {createForm.bootstrapAdmin && (
                     <div className="query-controls-row">
                         <input
                             className="input-desktop w-64"
                             placeholder="ADMIN EMAIL *"
-                            value={adminEmail}
-                            onChange={(e) => setAdminEmail(e.target.value)}
+                            value={createForm.adminEmail}
+                            onChange={(e) => patchCreateForm({ adminEmail: e.target.value })}
                             maxLength={128}
                         />
                         <input
                             className="input-desktop w-44"
                             placeholder="ADMIN FIRST NAME *"
-                            value={adminFirstName}
-                            onChange={(e) => setAdminFirstName(e.target.value)}
+                            value={createForm.adminFirstName}
+                            onChange={(e) => patchCreateForm({ adminFirstName: e.target.value })}
                             maxLength={64}
                         />
                         <input
                             className="input-desktop w-44"
                             placeholder="ADMIN FAMILY NAME *"
-                            value={adminFamilyName}
-                            onChange={(e) => setAdminFamilyName(e.target.value)}
+                            value={createForm.adminFamilyName}
+                            onChange={(e) => patchCreateForm({ adminFamilyName: e.target.value })}
                             maxLength={64}
                         />
                         <input
                             className="input-desktop w-56"
                             type="password"
                             placeholder="INITIAL PASSWORD (min 12) *"
-                            value={adminPassword}
-                            onChange={(e) => setAdminPassword(e.target.value)}
+                            value={createForm.adminPassword}
+                            onChange={(e) => patchCreateForm({ adminPassword: e.target.value })}
                         />
                     </div>
                 )}

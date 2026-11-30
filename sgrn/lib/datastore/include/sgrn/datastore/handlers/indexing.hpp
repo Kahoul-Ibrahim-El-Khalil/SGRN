@@ -22,11 +22,12 @@ public:
     drogon::Task<drogon::HttpResponsePtr> handleRemoveDocument(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleEvents(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleQueue(drogon::HttpRequestPtr tsp_req);
+    drogon::Task<drogon::HttpResponsePtr> handleClearQueue(drogon::HttpRequestPtr tsp_req);
 
 private:
     ::sgrn::datastore::services::indexing::IndexingService indexing_service_;
 
-    inline static const std::array<IHandler<IndexingApiHandler>::RouteConfig, 7> kRoutes = {{
+    inline static const std::array<IHandler<IndexingApiHandler>::RouteConfig, 8> kRoutes = {{
         {"/api/v1/indexing/bootstrap", &IndexingApiHandler::handleBootstrap, {drogon::Post},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::IndexingAuthFilter"}},
         {"/api/v1/indexing/index", &IndexingApiHandler::handleIndexFile, {drogon::Post},
@@ -36,6 +37,8 @@ private:
         {"/api/v1/indexing/status", &IndexingApiHandler::handleGetStatus, {drogon::Get},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::IndexingAuthFilter"}},
         {"/api/v1/indexing/queue", &IndexingApiHandler::handleQueue, {drogon::Get},
+            {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::IndexingAuthFilter"}},
+        {"/api/v1/indexing/queue", &IndexingApiHandler::handleClearQueue, {drogon::Delete},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::IndexingAuthFilter"}},
         {"/api/v1/indexing/document", &IndexingApiHandler::handleRemoveDocument, {drogon::Delete},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::IndexingAuthFilter"}},

@@ -9,6 +9,8 @@
     ".": "./src/index.ts",
     "./web": "./src/web.ts",
     "./requests": "./src/requests.ts",
+    "./permissions": "./src/permissions.ts",
+    "./indexing": "./src/indexing.ts",
     "./crud-requests": "./src/crud-requests.gen.ts",
     "./crud-responses": "./src/crud-responses.gen.ts"
   },

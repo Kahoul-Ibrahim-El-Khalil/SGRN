@@ -115,6 +115,7 @@ public:
     drogon::Task<drogon::HttpResponsePtr> handleGetStorageStats(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleCreateDirectory(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleMove(drogon::HttpRequestPtr tsp_req);
+    drogon::Task<drogon::HttpResponsePtr> handleCopy(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleDelete(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleRecursiveDownload(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleBulkAction(drogon::HttpRequestPtr tsp_req);
@@ -201,7 +202,7 @@ private:
     drogon::Task<drogon::HttpResponsePtr> deleteFolder(
         const drogon::orm::DbClientPtr& tsp_db_client, int64_t t_entity_id, int32_t t_user_id, bool t_is_admin);
 
-    inline static const std::array<IHandler<StorageApiHandler>::RouteConfig, 22> kRoutes = {
+    inline static const std::array<IHandler<StorageApiHandler>::RouteConfig, 23> kRoutes = {
         {{"/api/v1/storage/stats", &StorageApiHandler::handleGetStorageStats, {drogon::Get}, {"sgrn::datastore::filters::UserAuthFilter"}},
 
             {"/api/v1/storage/files/metadata", &StorageApiHandler::handleGetFilesMetadata, {drogon::Get},
@@ -237,6 +238,7 @@ private:
                 {"sgrn::datastore::filters::UserAuthFilter"}},
 
             {"/api/v1/storage/drive/move", &StorageApiHandler::handleMove, {drogon::Patch}, {"sgrn::datastore::filters::UserAuthFilter"}},
+            {"/api/v1/storage/drive/copy", &StorageApiHandler::handleCopy, {drogon::Post}, {"sgrn::datastore::filters::UserAuthFilter"}},
 
             {"/api/v1/storage/drive/delete", &StorageApiHandler::handleDelete, {drogon::Delete},
                 {"sgrn::datastore::filters::UserAuthFilter"}},

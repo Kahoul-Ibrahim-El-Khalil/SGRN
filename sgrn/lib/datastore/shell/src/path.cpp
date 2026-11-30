@@ -28,7 +28,7 @@ std::vector<std::string> DatastoreShell::splitWords(const std::string& t_line) {
     return out;
 }
 
-std::string DatastoreShell::normalizePath(const std::string& t_arg) {
+DatastoreShell::ScopedPath DatastoreShell::resolveScopedPath(const std::string& t_arg) const {
     std::string joined = (!t_arg.empty() && t_arg[0] == '/') ? t_arg : cwd_ + "/" + t_arg;
     std::vector<std::string> parts;
     std::string cur;
@@ -54,6 +54,22 @@ std::string DatastoreShell::normalizePath(const std::string& t_arg) {
         out += parts[i];
     }
 
+    if (out == "/domains" || out.rfind("/domains/", 0) == 0) {
+        return {out, sgrn::datastore::client::StorageScope::Domain};
+    }
+    if (out == "/users" || out.rfind("/users/", 0) == 0) {
+        return {out, sgrn::datastore::client::StorageScope::Users};
+    }
+    if (out == "/personal") {
+        return {"/", sgrn::datastore::client::StorageScope::Users};
+    }
+    if (out.rfind("/personal/", 0) == 0) {
+        return {"/users/" + out.substr(10), sgrn::datastore::client::StorageScope::Users};
+    }
+    if (out == "/services" || out.rfind("/services/", 0) == 0) {
+        return {out, sgrn::datastore::client::StorageScope::AutomatedServices};
+    }
+
     // Canonical shell authority form:
     //   /file/path/name@organisation-domain.subdomain
     //   /file/path/name@organisation-user@mail-domain
@@ -73,24 +89,22 @@ std::string DatastoreShell::normalizePath(const std::string& t_arg) {
                 const std::string target = authority.substr(org_separator + 1);
                 const std::string name = file_name.substr(0, authority_at);
                 if (target.find('@') != std::string::npos) {
-                    // organisation-user@mail-domain -> authenticated user's
-                    // namespace. The API resolves the email within the
-                    // authenticated organisation.
-                    scope_ = sgrn::datastore::client::StorageScope::Users;
-                    return "/users/" + target + relative_prefix + "/" + name;
+                    return {"/users/" + target + relative_prefix + "/" + name, sgrn::datastore::client::StorageScope::Users};
                 }
 
-                // organisation-domain.subdomain -> domain namespace. Domain
-                // hierarchy is represented by dots in the authority and
-                // slashes in the API path.
                 std::string domain_path = target;
                 std::replace(domain_path.begin(), domain_path.end(), '.', '/');
-                scope_ = sgrn::datastore::client::StorageScope::Domain;
-                return "/domains/" + domain_path + relative_prefix + "/" + name;
+                return {"/domains/" + domain_path + relative_prefix + "/" + name, sgrn::datastore::client::StorageScope::Domain};
             }
         }
     }
-    return out;
+    return {out, scope_};
+}
+
+std::string DatastoreShell::normalizePath(const std::string& t_arg) {
+    auto sp = resolveScopedPath(t_arg);
+    scope_ = sp.scope;
+    return sp.path;
 }
 
 std::string DatastoreShell::baseName(const std::string& t_path) {
@@ -116,14 +130,15 @@ std::string DatastoreShell::humanBytes(int64_t t_bytes) {
     return fmt::format("{:.1f}{}", v, units[u]);
 }
 
-Result<std::optional<DatastoreShell::Resolved>> DatastoreShell::resolve(const std::string& t_abs) {
+Result<std::optional<DatastoreShell::Resolved>> DatastoreShell::resolve(
+    const std::string& t_abs, std::optional<sgrn::datastore::client::StorageScope> t_scope) {
     if (t_abs == "/")
         return std::nullopt;
     const std::string parent = dirName(t_abs);
     const std::string name = baseName(t_abs);
     if (!storage_)
         return std::nullopt;
-    auto r = storage_->tryListDrive(parent, scope_);
+    auto r = storage_->tryListDrive(parent, t_scope.value_or(scope_));
     RETURN_IF(r.hasError(), fmt::format("{}: {}", parent, r.error()));
     for (const auto& f : r.value().folders) {
         if (f.name == name)

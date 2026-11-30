@@ -50,6 +50,9 @@ public:
     bool createDirectory(const std::string& t_path, StorageScope t_scope = StorageScope::Auto);
     bool moveItem(int64_t t_id, DriveItemType t_type, const std::string& t_new_path,
         std::optional<int64_t> t_target_parent_id = std::nullopt, StorageScope t_scope = StorageScope::Auto);
+    sgrn::Result<bool, std::string> copyItem(int64_t t_source_id, const std::string& t_new_name = "",
+        std::optional<int64_t> t_target_parent_id = std::nullopt, const std::string& t_target_domain = "",
+        std::optional<int32_t> t_version = std::nullopt, DriveItemType t_type = DriveItemType::File, bool t_recursive = false);
     bool deleteItem(int64_t t_id, DriveItemType t_type, StorageScope t_scope = StorageScope::Auto);
     TransferOutcome downloadZip(const std::string& t_path, const std::string& t_local_path, StorageScope t_scope = StorageScope::Auto);
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DatabaseZap, FileText, Loader2, RefreshCw, Search as SearchIcon, X } from "lucide-react";
+import { Check, Copy, DatabaseZap, FileText, Filter, Loader2, RefreshCw, Search as SearchIcon, Sparkles, X } from "lucide-react";
 import { PageLayout } from "@/components/PageLayout";
 import { useEvent } from "@/contexts/EventContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -15,6 +15,27 @@ import {
     type SearchHit,
 } from "@/backend/api/indexing";
 
+function formatBytes(t_bytes: number): string {
+    if (!Number.isFinite(t_bytes) || t_bytes <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB"];
+    let val = t_bytes;
+    let idx = 0;
+    while (val >= 1024 && idx < units.length - 1) {
+        val /= 1024;
+        idx++;
+    }
+    return `${val >= 10 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
+}
+
+function splitPath(t_fullPath: string): { dir: string; name: string } {
+    const slash = t_fullPath.lastIndexOf("/");
+    if (slash < 0) return { dir: "", name: t_fullPath };
+    return {
+        dir: t_fullPath.slice(0, slash + 1),
+        name: t_fullPath.slice(slash + 1),
+    };
+}
+
 export default function SearchPage() {
     const { showEvent } = useEvent();
     const { user } = useAuth();
@@ -24,13 +45,26 @@ export default function SearchPage() {
     const canChooseOrganisation = adminLevel >= 3;
     const searchRequest = useRef(0);
 
-    const [query, setQuery] = useState("");
-    const [organisation, setOrganisation] = useState("");
-    const [domain, setDomain] = useState("");
-    const [pathPrefix, setPathPrefix] = useState("");
-    const [extension, setExtension] = useState("");
-    const [mode, setMode] = useState<"fts" | "trigram">("fts");
-    const [offset, setOffset] = useState(0);
+    interface SearchFilters {
+        query: string;
+        organisation: string;
+        domain: string;
+        pathPrefix: string;
+        extension: string;
+        mode: "fts" | "trigram";
+        offset: number;
+    }
+
+    const [filters, setFilters] = useState<SearchFilters>({
+        query: "",
+        organisation: "",
+        domain: "",
+        pathPrefix: "",
+        extension: "",
+        mode: "fts",
+        offset: 0,
+    });
+    const patchFilters = useCallback((t_patch: Partial<SearchFilters>) => setFilters((prev) => ({ ...prev, ...t_patch })), []);
 
     const [searching, setSearching] = useState(false);
     const [hits, setHits] = useState<SearchHit[]>([]);
@@ -42,6 +76,21 @@ export default function SearchPage() {
 
     const [activeDoc, setActiveDoc] = useState<IndexedDocumentContent | null>(null);
     const [loadingDoc, setLoadingDoc] = useState(false);
+    const [showFilters, setShowFilters] = useState(false);
+    const [copiedDoc, setCopiedDoc] = useState(false);
+
+    const hasActiveFilters = Boolean(
+        filters.organisation.trim() || filters.domain.trim() || filters.pathPrefix.trim() || filters.extension.trim(),
+    );
+
+    useEffect(() => {
+        if (!activeDoc) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setActiveDoc(null);
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [activeDoc]);
 
     const loadStatus = useCallback(async () => {
         const res = await fetchIndexingStatus();
@@ -55,9 +104,9 @@ export default function SearchPage() {
     }, [loadStatus]);
 
     const handleSearch = useCallback(
-        async (e?: React.FormEvent, requestedOffset = offset) => {
+        async (e?: React.FormEvent, requestedOffset = filters.offset) => {
             if (e) e.preventDefault();
-            const q = query.trim();
+            const q = filters.query.trim();
             if (!q) {
                 showEvent("warning", "Enter a search query first.");
                 return;
@@ -67,11 +116,11 @@ export default function SearchPage() {
             try {
                 const res = await searchDocuments({
                     query: q,
-                    organisation: canChooseOrganisation ? organisation.trim() || undefined : undefined,
-                    domain: domain.trim() || undefined,
-                    path_prefix: pathPrefix.trim() || undefined,
-                    extension: extension.trim() || undefined,
-                    mode,
+                    organisation: canChooseOrganisation ? filters.organisation.trim() || undefined : undefined,
+                    domain: filters.domain.trim() || undefined,
+                    path_prefix: filters.pathPrefix.trim() || undefined,
+                    extension: filters.extension.trim() || undefined,
+                    mode: filters.mode,
                     limit: 30,
                     offset: requestedOffset,
                 });
@@ -92,16 +141,16 @@ export default function SearchPage() {
                 }
             }
         },
-        [query, organisation, domain, pathPrefix, extension, mode, offset, canChooseOrganisation, showEvent],
+        [filters, canChooseOrganisation, showEvent],
     );
 
     const handleBootstrapAndIndex = useCallback(async () => {
         setBusyIndex(true);
         try {
             const boot = await bootstrapIndexing({
-                organisation: canChooseOrganisation ? organisation.trim() || undefined : undefined,
-                domain: domain.trim() || undefined,
-                path_prefix: pathPrefix.trim() || undefined,
+                organisation: canChooseOrganisation ? filters.organisation.trim() || undefined : undefined,
+                domain: filters.domain.trim() || undefined,
+                path_prefix: filters.pathPrefix.trim() || undefined,
             });
             if (boot.error) {
                 showEvent("error", boot.error);
@@ -120,7 +169,7 @@ export default function SearchPage() {
         } finally {
             setBusyIndex(false);
         }
-    }, [organisation, domain, pathPrefix, canChooseOrganisation, loadStatus, showEvent]);
+    }, [filters.organisation, filters.domain, filters.pathPrefix, canChooseOrganisation, loadStatus, showEvent]);
 
     const [indexingFile, setIndexingFile] = useState<number | null>(null);
 
@@ -159,227 +208,345 @@ export default function SearchPage() {
         [showEvent],
     );
 
+    const handleCopyDoc = useCallback(async () => {
+        if (!activeDoc) return;
+        try {
+            await navigator.clipboard.writeText(activeDoc.content_text);
+            setCopiedDoc(true);
+            setTimeout(() => setCopiedDoc(false), 1800);
+        } catch {
+            showEvent("error", "Clipboard write failed");
+        }
+    }, [activeDoc, showEvent]);
+
+    const pageStart = totalHits === 0 ? 0 : filters.offset + 1;
+    const pageEnd = filters.offset + hits.length;
+
     return (
         <PageLayout title="SEARCH">
-            <div className="p-6 max-w-6xl mx-auto space-y-6">
-                <div className="roster-card">
-                    <div className="roster-title flex items-center justify-between flex-wrap gap-3">
-                        <span className="flex items-center gap-2">
+            <div className="search-page">
+                <div className="search-card">
+                    <div className="search-header">
+                        <span className="search-header-title">
                             <SearchIcon size={16} /> DOCUMENT SEARCH
                         </span>
-                        <div className="flex items-center gap-3 text-xs font-mono text-muted-foreground">
-                            {counts && (
-                                <span>
-                                    INDEXED: <strong>{counts.extracted}</strong> / {counts.total} (PENDING: {counts.pending}, FAILED:{" "}
-                                    {counts.failed})
-                                </span>
-                            )}
+                        <div className="search-header-actions">
                             {canIndex && (
                                 <button
                                     type="button"
-                                    className="btn-desktop h-7 px-3 flex items-center gap-1.5"
+                                    className="btn-desktop"
                                     onClick={handleBootstrapAndIndex}
                                     disabled={busyIndex}
-                                    title="Discover unindexed files in your permitted scope and extract text with Docling"
+                                    title="Discover unindexed files in your permitted scope and extract text"
                                 >
-                                    {busyIndex ? <Loader2 className="animate-spin" size={14} /> : <DatabaseZap size={14} />}
+                                    {busyIndex ? <Loader2 className="search-spin" size={14} /> : <DatabaseZap size={14} />}
                                     <span>INDEX PENDING</span>
                                 </button>
                             )}
-                            <button
-                                type="button"
-                                className="btn-desktop h-7 px-2.5"
-                                onClick={() => void loadStatus()}
-                                title="Refresh index counts"
-                            >
+                            <button type="button" className="btn-desktop" onClick={() => void loadStatus()} title="Refresh index counts">
                                 <RefreshCw size={14} />
                             </button>
                         </div>
                     </div>
 
-                    <form onSubmit={handleSearch} className="query-controls-row mt-4 flex flex-wrap gap-3 items-center">
-                        {canChooseOrganisation && (
-                            <input
-                                type="text"
-                                className="input-desktop w-48"
-                                placeholder="ORGANISATION (optional)"
-                                value={organisation}
-                                onChange={(e) => setOrganisation(e.target.value)}
-                                aria-label="Filter by organisation"
-                            />
+                    {counts && (
+                        <div className="search-kpis">
+                            <div className="search-kpi">
+                                <span className="search-kpi-label">EXTRACTED</span>
+                                <span className="search-kpi-val search-kpi-val--ok">{counts.extracted}</span>
+                            </div>
+                            <div className="search-kpi">
+                                <span className="search-kpi-label">TOTAL</span>
+                                <span className="search-kpi-val">{counts.total}</span>
+                            </div>
+                            <div className="search-kpi">
+                                <span className="search-kpi-label">PENDING</span>
+                                <span className="search-kpi-val search-kpi-val--warn">{counts.pending}</span>
+                            </div>
+                            <div className="search-kpi">
+                                <span className="search-kpi-label">FAILED</span>
+                                <span className={`search-kpi-val ${counts.failed > 0 ? "search-kpi-val--err" : ""}`}>{counts.failed}</span>
+                            </div>
+                        </div>
+                    )}
+
+                    <form onSubmit={(e) => void handleSearch(e, 0)} className="search-form">
+                        <div className="search-bar-row">
+                            <div className="search-input-wrap">
+                                <SearchIcon size={15} className="search-input-icon" />
+                                <input
+                                    type="search"
+                                    className="input-desktop search-input-field"
+                                    placeholder="Search indexed document contents..."
+                                    value={filters.query}
+                                    onChange={(e) => patchFilters({ query: e.target.value, offset: 0 })}
+                                    aria-label="Search query"
+                                />
+                                {filters.query && (
+                                    <button
+                                        type="button"
+                                        className="search-input-clear"
+                                        onClick={() => patchFilters({ query: "", offset: 0 })}
+                                        aria-label="Clear query"
+                                    >
+                                        <X size={14} />
+                                    </button>
+                                )}
+                            </div>
+
+                            <div className="search-mode-group" role="group" aria-label="Search mode">
+                                <button
+                                    type="button"
+                                    aria-pressed={filters.mode === "fts"}
+                                    className={`search-mode-btn ${filters.mode === "fts" ? "search-mode-btn--active" : ""}`}
+                                    onClick={() => patchFilters({ mode: "fts", offset: 0 })}
+                                >
+                                    FULL-TEXT
+                                </button>
+                                <button
+                                    type="button"
+                                    aria-pressed={filters.mode === "trigram"}
+                                    className={`search-mode-btn ${filters.mode === "trigram" ? "search-mode-btn--active" : ""}`}
+                                    onClick={() => patchFilters({ mode: "trigram", offset: 0 })}
+                                >
+                                    FUZZY
+                                </button>
+                            </div>
+
+                            <button
+                                type="button"
+                                className="btn-desktop"
+                                onClick={() => setShowFilters((v) => !v)}
+                                aria-expanded={showFilters}
+                            >
+                                <Filter size={14} />
+                                <span>FILTERS</span>
+                                {hasActiveFilters && <span className="search-filter-dot" />}
+                            </button>
+
+                            <button type="submit" className="btn-desktop-primary" disabled={searching}>
+                                {searching ? <Loader2 className="search-spin" size={15} /> : <SearchIcon size={15} />}
+                                <span>SEARCH</span>
+                            </button>
+                        </div>
+
+                        {(showFilters || hasActiveFilters) && (
+                            <div className="search-filters-row">
+                                {canChooseOrganisation && (
+                                    <input
+                                        type="text"
+                                        className="input-desktop"
+                                        placeholder="ORGANISATION"
+                                        value={filters.organisation}
+                                        onChange={(e) => patchFilters({ organisation: e.target.value, offset: 0 })}
+                                        aria-label="Filter by organisation"
+                                    />
+                                )}
+                                <input
+                                    type="text"
+                                    className="input-desktop"
+                                    placeholder="DOMAIN"
+                                    value={filters.domain}
+                                    onChange={(e) => patchFilters({ domain: e.target.value, offset: 0 })}
+                                    aria-label="Filter by domain"
+                                />
+                                <input
+                                    type="text"
+                                    className="input-desktop search-filter-path"
+                                    placeholder="PATH PREFIX (e.g. /docs)"
+                                    value={filters.pathPrefix}
+                                    onChange={(e) => patchFilters({ pathPrefix: e.target.value, offset: 0 })}
+                                    aria-label="Filter by directory path"
+                                />
+                                <input
+                                    type="text"
+                                    className="input-desktop search-filter-ext"
+                                    placeholder="EXT (pdf)"
+                                    value={filters.extension}
+                                    onChange={(e) => patchFilters({ extension: e.target.value, offset: 0 })}
+                                    aria-label="Filter by extension"
+                                />
+                                {hasActiveFilters && (
+                                    <button
+                                        type="button"
+                                        className="btn-desktop"
+                                        onClick={() =>
+                                            patchFilters({
+                                                organisation: "",
+                                                domain: "",
+                                                pathPrefix: "",
+                                                extension: "",
+                                                offset: 0,
+                                            })
+                                        }
+                                    >
+                                        CLEAR
+                                    </button>
+                                )}
+                            </div>
                         )}
-                        <input
-                            type="search"
-                            className="input-desktop flex-1 min-w-[240px]"
-                            placeholder="Search document contents..."
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
-                            aria-label="Search query"
-                        />
-                        <input
-                            type="text"
-                            className="input-desktop w-40"
-                            placeholder="DOMAIN (optional)"
-                            value={domain}
-                            onChange={(e) => setDomain(e.target.value)}
-                            aria-label="Filter by domain"
-                        />
-                        <input
-                            type="text"
-                            className="input-desktop w-48"
-                            placeholder="PATH PREFIX (e.g. /docs)"
-                            value={pathPrefix}
-                            onChange={(e) => setPathPrefix(e.target.value)}
-                            aria-label="Filter by directory path"
-                        />
-                        <input
-                            type="text"
-                            className="input-desktop w-28"
-                            placeholder="EXT (pdf)"
-                            value={extension}
-                            onChange={(e) => setExtension(e.target.value)}
-                            aria-label="Filter by extension"
-                        />
-                        <select
-                            className="input-desktop w-32"
-                            value={mode}
-                            onChange={(e) => setMode(e.target.value as "fts" | "trigram")}
-                            aria-label="Search mode"
-                        >
-                            <option value="fts">Full-Text</option>
-                            <option value="trigram">Fuzzy</option>
-                        </select>
-                        <button type="submit" className="btn-desktop-primary flex items-center gap-2" disabled={searching}>
-                            {searching ? <Loader2 className="animate-spin" size={16} /> : <SearchIcon size={16} />}
-                            <span>SEARCH</span>
-                        </button>
                     </form>
                 </div>
 
+                {!hasSearched && (
+                    <div className="search-card">
+                        <div className="search-empty">
+                            <Sparkles size={22} />
+                            <div className="search-empty-title">Search across extracted document contents</div>
+                            <div className="search-empty-sub">
+                                Use <strong>FULL-TEXT</strong> for stemmed keyword &amp; phrase matching, or switch to{" "}
+                                <strong>FUZZY</strong> for typo-tolerant trigram matching.
+                            </div>
+                        </div>
+                    </div>
+                )}
+
                 {hasSearched && (
-                    <div className="roster-card">
-                        <div className="roster-title flex items-center justify-between">
-                            <span>
-                                RESULTS ({hits.length} of {totalHits})
+                    <div className="search-card">
+                        <div className="search-header">
+                            <span className="search-header-title">
+                                RESULTS {totalHits > 0 ? `${pageStart}–${pageEnd} OF ${totalHits}` : "(0)"}
                             </span>
+                            <span className="search-score">MODE: {filters.mode === "fts" ? "FULL-TEXT" : "FUZZY TRIGRAM"}</span>
                         </div>
 
                         {hits.length === 0 ? (
-                            <div className="py-10 text-center text-sm text-muted-foreground font-mono">
-                                No matching indexed documents found in your permitted scope.
+                            <div className="search-empty">
+                                <div className="search-empty-title">No matching documents found</div>
+                                <div className="search-empty-sub">
+                                    Try broadening your query, switching to FUZZY mode, or clearing active filters.
+                                </div>
                             </div>
                         ) : (
-                            <div className="divide-y divide-border mt-2">
-                                {hits.map((hit) => (
-                                    <div key={hit.document_id} className="py-3 flex items-start justify-between gap-4">
-                                        <div className="min-w-0 flex-1 space-y-1">
-                                            <div className="flex items-center gap-2 flex-wrap">
-                                                <FileText size={15} className="text-primary shrink-0" />
-                                                <span className="font-semibold text-sm truncate">{hit.full_path}</span>
-                                                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground uppercase">
-                                                    {hit.domain}
-                                                </span>
-                                                {hit.extension && (
-                                                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground uppercase">
-                                                        {hit.extension}
+                            <div className="search-results-list">
+                                {hits.map((hit) => {
+                                    const { dir, name } = splitPath(hit.full_path);
+                                    const isActive = activeDoc?.file_id === hit.file_id;
+                                    return (
+                                        <div
+                                            key={hit.document_id}
+                                            className={`search-result-row ${isActive ? "search-result-row--active" : ""}`}
+                                        >
+                                            <div className="search-result-main">
+                                                <div className="search-result-meta">
+                                                    <FileText size={15} />
+                                                    <span className="search-result-path">
+                                                        <span className="search-result-dir">{dir}</span>
+                                                        <span className="search-result-name">{name}</span>
                                                     </span>
+                                                    <span className="search-pill">{hit.domain}</span>
+                                                    {hit.extension && <span className="search-pill">.{hit.extension}</span>}
+                                                    <span className="search-score">
+                                                        {formatBytes(hit.original_size)} · score {hit.rank.toFixed(3)}
+                                                    </span>
+                                                </div>
+                                                {hit.snippet && (
+                                                    <p className="search-snippet">
+                                                        {hit.snippet
+                                                            .split(/(«|»)/)
+                                                            .map((part, index, parts) =>
+                                                                part === "«" || part === "»" ? null : parts[index - 1] === "«" ? (
+                                                                    <mark key={index}>{part}</mark>
+                                                                ) : (
+                                                                    part
+                                                                ),
+                                                            )}
+                                                    </p>
                                                 )}
-                                                <span className="text-[10px] font-mono text-muted-foreground">
-                                                    score {hit.rank.toFixed(3)}
-                                                </span>
                                             </div>
-                                            {hit.snippet && (
-                                                <p className="text-xs text-muted-foreground font-mono break-words whitespace-pre-wrap">
-                                                    {hit.snippet
-                                                        .split(/(«|»)/)
-                                                        .map((part, index, parts) =>
-                                                            part === "«" || part === "»" ? null : parts[index - 1] === "«" ? (
-                                                                <mark key={index}>{part}</mark>
-                                                            ) : (
-                                                                part
-                                                            ),
-                                                        )}
-                                                </p>
-                                            )}
-                                        </div>
-                                        <div className="flex items-center gap-2 shrink-0">
-                                            <button
-                                                type="button"
-                                                className="btn-desktop h-7 px-3"
-                                                onClick={() => void handleOpenDocument(hit.file_id)}
-                                                disabled={loadingDoc}
-                                            >
-                                                VIEW TEXT
-                                            </button>
-                                            {canIndex && (
+                                            <div className="search-result-actions">
                                                 <button
                                                     type="button"
-                                                    className="btn-desktop h-7 px-3"
-                                                    onClick={() => void handleIndexFile(hit.file_id)}
-                                                    disabled={indexingFile === hit.file_id}
-                                                    title="Re-extract and index this file"
+                                                    className="btn-desktop"
+                                                    onClick={() => void handleOpenDocument(hit.file_id)}
+                                                    disabled={loadingDoc}
                                                 >
-                                                    {indexingFile === hit.file_id ? (
-                                                        <Loader2 className="animate-spin" size={14} />
-                                                    ) : (
-                                                        <DatabaseZap size={14} />
-                                                    )}
+                                                    {isActive ? "VIEWING" : "VIEW TEXT"}
                                                 </button>
-                                            )}
+                                                {canIndex && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn-desktop"
+                                                        onClick={() => void handleIndexFile(hit.file_id)}
+                                                        disabled={indexingFile === hit.file_id}
+                                                        title="Re-extract and index this file"
+                                                    >
+                                                        {indexingFile === hit.file_id ? (
+                                                            <Loader2 className="search-spin" size={14} />
+                                                        ) : (
+                                                            <DatabaseZap size={14} />
+                                                        )}
+                                                    </button>
+                                                )}
+                                            </div>
                                         </div>
-                                    </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         )}
                         {totalHits > 30 && (
-                            <div className="flex justify-end gap-2 mt-4">
-                                <button
-                                    className="btn-desktop h-7 px-3"
-                                    disabled={offset === 0 || searching}
-                                    onClick={() => {
-                                        const next = Math.max(0, offset - 30);
-                                        setOffset(next);
-                                        void handleSearch(undefined, next);
-                                    }}
-                                >
-                                    PREVIOUS
-                                </button>
-                                <button
-                                    className="btn-desktop h-7 px-3"
-                                    disabled={offset + hits.length >= totalHits || searching}
-                                    onClick={() => {
-                                        const next = offset + 30;
-                                        setOffset(next);
-                                        void handleSearch(undefined, next);
-                                    }}
-                                >
-                                    NEXT
-                                </button>
+                            <div className="search-pagination">
+                                <span>
+                                    Showing {pageStart}–{pageEnd} of {totalHits}
+                                </span>
+                                <div className="search-header-actions">
+                                    <button
+                                        className="btn-desktop"
+                                        disabled={filters.offset === 0 || searching}
+                                        onClick={() => {
+                                            const next = Math.max(0, filters.offset - 30);
+                                            patchFilters({ offset: next });
+                                            void handleSearch(undefined, next);
+                                        }}
+                                    >
+                                        PREVIOUS
+                                    </button>
+                                    <button
+                                        className="btn-desktop"
+                                        disabled={filters.offset + hits.length >= totalHits || searching}
+                                        onClick={() => {
+                                            const next = filters.offset + 30;
+                                            patchFilters({ offset: next });
+                                            void handleSearch(undefined, next);
+                                        }}
+                                    >
+                                        NEXT
+                                    </button>
+                                </div>
                             </div>
                         )}
                     </div>
                 )}
 
                 {activeDoc && (
-                    <div className="roster-card">
-                        <div className="roster-title flex items-center justify-between">
-                            <span className="truncate">{activeDoc.full_path}</span>
-                            <button
-                                type="button"
-                                className="btn-desktop h-7 px-2"
-                                onClick={() => setActiveDoc(null)}
-                                aria-label="Close extracted text"
-                            >
-                                <X size={14} />
-                            </button>
+                    <div className="search-card">
+                        <div className="search-header">
+                            <span className="search-header-title">
+                                <FileText size={15} />
+                                <span>{activeDoc.full_path}</span>
+                            </span>
+                            <div className="search-header-actions">
+                                <button type="button" className="btn-desktop" onClick={() => void handleCopyDoc()}>
+                                    {copiedDoc ? <Check size={13} /> : <Copy size={13} />}
+                                    <span>{copiedDoc ? "COPIED" : "COPY"}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn-desktop"
+                                    onClick={() => setActiveDoc(null)}
+                                    aria-label="Close extracted text"
+                                    title="Close (Esc)"
+                                >
+                                    <X size={14} />
+                                </button>
+                            </div>
                         </div>
-                        <div className="text-xs font-mono text-muted-foreground mb-2">
-                            Domain: {activeDoc.domain} · Extractor: {activeDoc.extractor_version || "docling"} · Extracted:{" "}
-                            {activeDoc.extracted_at || "-"}
+                        <div className="search-viewer-meta">
+                            <span className="search-pill">Domain: {activeDoc.domain}</span>
+                            <span className="search-pill">Extractor: {activeDoc.extractor_version || "docling"}</span>
+                            <span className="search-pill">Extracted: {activeDoc.extracted_at || "-"}</span>
                         </div>
-                        <pre className="p-4 rounded bg-muted/40 border border-border text-xs font-mono whitespace-pre-wrap max-h-[420px] overflow-auto">
-                            {activeDoc.content_text}
-                        </pre>
+                        <pre className="search-viewer-pre">{activeDoc.content_text}</pre>
                     </div>
                 )}
             </div>

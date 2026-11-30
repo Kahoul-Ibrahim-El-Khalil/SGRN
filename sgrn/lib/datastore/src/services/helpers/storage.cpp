@@ -3,6 +3,7 @@
 #include <sgrn/datastore/crypto/key-store.hpp>
 #include <sgrn/datastore/plugins/threadpool/Threadpool.hpp>
 #include <sgrn/datastore/services/helpers/storage.hpp>
+#include <sgrn/datastore/services/permission-cache.hpp>
 #include <sgrn/datastore/utils/helpers.hpp>
 #include <sgrn/datastore/utils/safe-access.hpp>
 #include <sgrn/debug.hpp>
@@ -673,22 +674,40 @@ Task<Result<ScopeContext, BackendError>> resolveScopeSession(drogon::orm::DbClie
             t_ctx.user_id = t_ctx.owner_id;
         }
 
-        // Fetch Domain-specific capabilities for non-administrators
+        // Fetch Domain-specific capabilities for non-administrators (5s TTL cache + invalidation on grant/revoke)
         if (actor_role != "global_admin" && actor_role != "admin") {
-            static constexpr char kDomainPermissionsQuery[] =
-                "SELECT allowed_subpath, can_read, can_write, can_delete FROM core.user_domain_permissions "
-                "WHERE user_id = $1 AND organisation = $2 AND domain = $3";
-            auto perm_res = co_await tsp_db_client->execSqlCoro(kDomainPermissionsQuery, t_ctx.user_id.value(), session_org, target_domain);
-            if (perm_res.empty()) {
-                // Zero-Trust Default: access denied if no capability is registered
-                CO_RETURN_ERROR(
-                    BackendError(BackendErrorKind::Auth, "Access Denied: No domain capability permissions configured for this user."));
+            sgrn::datastore::services::DomainPermissionCache& perm_cache = sgrn::datastore::services::DomainPermissionCache::instance();
+            std::optional<sgrn::datastore::services::CachedDomainPermission> cached_perm =
+                perm_cache.get(t_ctx.user_id.value(), session_org, target_domain);
+            if (cached_perm.has_value()) {
+                if (!cached_perm.value().found) {
+                    CO_RETURN_ERROR(
+                        BackendError(BackendErrorKind::Auth, "Access Denied: No domain capability permissions configured for this user."));
+                }
+                t_ctx.allowed_subpath = cached_perm.value().allowed_subpath;
+                t_ctx.can_read = cached_perm.value().can_read;
+                t_ctx.can_write = cached_perm.value().can_write;
+                t_ctx.can_delete = cached_perm.value().can_delete;
             } else {
-                const auto permissions = sgrn::orm::fromRow<DomainPermissionRow, kDomainPermissionsQuery>(perm_res[0]);
-                t_ctx.allowed_subpath = permissions.allowed_subpath;
-                t_ctx.can_read = permissions.can_read;
-                t_ctx.can_write = permissions.can_write;
-                t_ctx.can_delete = permissions.can_delete;
+                static constexpr char kDomainPermissionsQuery[] =
+                    "SELECT allowed_subpath, can_read, can_write, can_delete FROM core.user_domain_permissions "
+                    "WHERE user_id = $1 AND organisation = $2 AND domain = $3";
+                auto perm_res =
+                    co_await tsp_db_client->execSqlCoro(kDomainPermissionsQuery, t_ctx.user_id.value(), session_org, target_domain);
+                if (perm_res.empty()) {
+                    perm_cache.put(t_ctx.user_id.value(), session_org, target_domain, {false, "/", false, false, false});
+                    // Zero-Trust Default: access denied if no capability is registered
+                    CO_RETURN_ERROR(
+                        BackendError(BackendErrorKind::Auth, "Access Denied: No domain capability permissions configured for this user."));
+                } else {
+                    const auto permissions = sgrn::orm::fromRow<DomainPermissionRow, kDomainPermissionsQuery>(perm_res[0]);
+                    t_ctx.allowed_subpath = permissions.allowed_subpath;
+                    t_ctx.can_read = permissions.can_read;
+                    t_ctx.can_write = permissions.can_write;
+                    t_ctx.can_delete = permissions.can_delete;
+                    perm_cache.put(t_ctx.user_id.value(), session_org, target_domain,
+                        {true, permissions.allowed_subpath, permissions.can_read, permissions.can_write, permissions.can_delete});
+                }
             }
 
             // Sandbox boundary check: ensure traverse is constrained inside the allowed subpath

@@ -1,5 +1,6 @@
 // admin-permissions.cpp — User permission administration.
 #include "admin-common.hpp"
+#include <sgrn/datastore/services/permission-cache.hpp>
 
 #include <sgrn/datastore/core/orm-glaze.hpp>
 
@@ -103,6 +104,60 @@ struct UserIdRow {
 
 struct CountRow {
     std::string count;
+};
+
+struct IndexAclRow {
+    int64_t id{0};
+    std::string subject_type;
+    int64_t subject_id{0};
+    std::string organisation;
+    std::string target_type;
+    int64_t target_id{0};
+    std::optional<bool> can_index;
+    std::optional<bool> can_search;
+    std::string effect;
+    std::optional<int64_t> granted_by;
+    std::string created_at;
+};
+
+struct IndexAclListResponse {
+    std::vector<IndexAclRow> entries;
+};
+
+struct UpsertIndexAclRequest {
+    std::string subject_type;
+    int64_t subject_id{0};
+    std::optional<std::string> organisation;
+    std::string target_type;
+    int64_t target_id{0};
+    std::optional<bool> can_index;
+    std::optional<bool> can_search;
+    std::string effect{"grant"};
+};
+
+struct GrantAdminAssignmentRequest {
+    int32_t user_id{0};
+    std::string scope;
+    std::optional<std::string> organisation;
+    std::optional<int32_t> domain_id;
+    bool can_manage_users{true};
+    bool can_manage_keys{true};
+};
+
+struct AdminAssignmentResult {
+    int64_t id{0};
+    int32_t user_id{0};
+    std::string scope;
+    std::string organisation;
+    std::optional<int32_t> domain_id;
+    bool can_manage_users{true};
+    bool can_manage_keys{true};
+    std::optional<int32_t> granted_by;
+    std::string created_at;
+};
+
+struct AdminRevokeResult {
+    std::string revoked;
 };
 } // namespace detail
 using namespace detail;
@@ -320,6 +375,8 @@ Task<HttpResponsePtr> AdminApiHandler::handleGrantPermission(HttpRequestPtr tsp_
         co_await sgrn::datastore::audit::AuditLogger::log(db, organisation, "user", actor_id, actor_name, "permission.granted", "user",
             std::to_string(user_id), tsp_req->getPeerAddr().toIp(), req, "success");
         sgrn::datastore::filters::AdminLevelCache::instance().invalidateUser(user_id);
+        sgrn::datastore::services::DomainPermissionCache::instance().invalidateUser(user_id);
+        co_await db->execSqlCoro("SELECT pg_notify('sgrn_perm_events', $1)", "grant:" + std::to_string(user_id));
         co_return createTypedResponse(tsp_req, out, k200OK);
     } catch (const drogon::orm::DrogonDbException& e) {
         ADMIN_ERROR_LOG("Permission grant DB error: {}", e.base().what());
@@ -410,6 +467,8 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokePermission(HttpRequestPtr tsp
             out.warning = "User now holds no domain grants — zero-trust default-deny locks them out of storage entirely.";
         }
         sgrn::datastore::filters::AdminLevelCache::instance().invalidateUser(affected_user);
+        sgrn::datastore::services::DomainPermissionCache::instance().invalidateUser(affected_user);
+        co_await db->execSqlCoro("SELECT pg_notify('sgrn_perm_events', $1)", "revoke:" + std::to_string(affected_user));
         co_return createTypedResponse(tsp_req, out, k200OK);
     } catch (const drogon::orm::DrogonDbException& e) {
         ADMIN_ERROR_LOG("Permission revoke DB error: {}", e.base().what());
@@ -418,6 +477,204 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokePermission(HttpRequestPtr tsp
         ADMIN_ERROR_LOG("Permission revoke error: {}", e.what());
         co_return createTypedResponse(
             BackendErrorResponse{std::string("Failed to revoke permission: ") + e.what(), k400BadRequest, "AdminApi"});
+    }
+}
+
+Task<HttpResponsePtr> AdminApiHandler::handleListIndexAcl(HttpRequestPtr tsp_req) {
+    try {
+        const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
+        const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
+        std::string organisation = tsp_req->getParameter("organisation");
+        if (!is_platform) {
+            if (!organisation.empty() && organisation != session_org) {
+                co_return createTypedResponse(
+                    BackendErrorResponse{"Forbidden: cannot view index ACLs of another organisation", k403Forbidden, "AdminApi"});
+            }
+            organisation = session_org;
+        }
+        auto db_res = sgrn::datastore::core::getDbClient();
+        if (db_res.hasError()) {
+            co_return createTypedResponse(BackendErrorResponse{db_res.error()});
+        }
+
+        static constexpr char kQuery[] = "SELECT id, subject_type, subject_id, organisation, target_type, target_id, "
+                                         "       can_index, can_search, effect, granted_by, created_at::text AS created_at "
+                                         "FROM core.index_acl "
+                                         "WHERE ($1 = '' OR organisation = $1) "
+                                         "ORDER BY id DESC LIMIT 200";
+        auto rows = co_await db_res.value()->execSqlCoro(kQuery, organisation);
+        IndexAclListResponse out;
+        out.entries = sgrn::orm::fromResult<IndexAclRow, kQuery>(rows);
+        co_return createTypedResponse(tsp_req, out, k200OK);
+    } catch (const std::exception& e) {
+        co_return createTypedResponse(BackendErrorResponse{e.what(), k500InternalServerError, "AdminApi"});
+    }
+}
+
+Task<HttpResponsePtr> AdminApiHandler::handleUpsertIndexAcl(HttpRequestPtr tsp_req) {
+    try {
+        UpsertIndexAclRequest req;
+        if (auto err = glz::read_json(req, tsp_req->body())) {
+            co_return createTypedResponse(BackendErrorResponse{"Invalid JSON request body", k400BadRequest, "AdminApi"});
+        }
+        if (req.subject_type != "user" && req.subject_type != "role" && req.subject_type != "service") {
+            co_return createTypedResponse(BackendErrorResponse{"subject_type must be user, role, or service", k400BadRequest, "AdminApi"});
+        }
+        if (req.target_type != "domain" && req.target_type != "directory" && req.target_type != "file") {
+            co_return createTypedResponse(
+                BackendErrorResponse{"target_type must be domain, directory, or file", k400BadRequest, "AdminApi"});
+        }
+        if (req.effect != "grant" && req.effect != "deny") {
+            co_return createTypedResponse(BackendErrorResponse{"effect must be grant or deny", k400BadRequest, "AdminApi"});
+        }
+        if (req.subject_id <= 0 || req.target_id <= 0) {
+            co_return createTypedResponse(BackendErrorResponse{"subject_id and target_id must be positive", k400BadRequest, "AdminApi"});
+        }
+
+        const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
+        const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
+        std::string organisation = req.organisation.value_or(session_org);
+        if (!is_platform && organisation != session_org) {
+            co_return createTypedResponse(
+                BackendErrorResponse{"Forbidden: cannot manage index ACLs for another organisation", k403Forbidden, "AdminApi"});
+        }
+
+        auto db_res = sgrn::datastore::core::getDbClient();
+        if (db_res.hasError()) {
+            co_return createTypedResponse(BackendErrorResponse{db_res.error()});
+        }
+        const int64_t grantor = static_cast<int64_t>(detail::requestContext(tsp_req).actor_id);
+
+        static constexpr char kUpsertSql[] =
+            "INSERT INTO core.index_acl (subject_type, subject_id, organisation, target_type, target_id, "
+            "                            can_index, can_search, effect, granted_by) "
+            "VALUES ($1, $2::bigint, $3, $4, $5::bigint, $6::boolean, $7::boolean, $8, NULLIF($9::bigint, 0)) "
+            "ON CONFLICT (subject_type, subject_id, organisation, target_type, target_id) DO UPDATE SET "
+            "  can_index = EXCLUDED.can_index, "
+            "  can_search = EXCLUDED.can_search, "
+            "  effect = EXCLUDED.effect, "
+            "  granted_by = EXCLUDED.granted_by, "
+            "  updated_at = now() "
+            "RETURNING id, subject_type, subject_id, organisation, target_type, target_id, "
+            "          can_index, can_search, effect, granted_by, created_at::text AS created_at";
+
+        auto rows = co_await db_res.value()->execSqlCoro(kUpsertSql, req.subject_type, req.subject_id, organisation, req.target_type,
+            req.target_id, req.can_index, req.can_search, req.effect, grantor);
+        co_return createTypedResponse(tsp_req, sgrn::orm::fromRowByName<IndexAclRow>(rows[0]), k200OK);
+    } catch (const drogon::orm::DrogonDbException& e) {
+        co_return createTypedResponse(BackendErrorResponse{e.base().what(), k400BadRequest, "AdminApi"});
+    } catch (const std::exception& e) {
+        co_return createTypedResponse(BackendErrorResponse{e.what(), k500InternalServerError, "AdminApi"});
+    }
+}
+
+Task<HttpResponsePtr> AdminApiHandler::handleDeleteIndexAcl(HttpRequestPtr tsp_req) {
+    try {
+        int64_t id = 0;
+        try {
+            id = std::stoll(tsp_req->getParameter("id"));
+        } catch (...) {
+            co_return createTypedResponse(BackendErrorResponse{"id must be a positive integer", k400BadRequest, "AdminApi"});
+        }
+        if (id <= 0) {
+            co_return createTypedResponse(BackendErrorResponse{"id must be positive", k400BadRequest, "AdminApi"});
+        }
+
+        const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
+        const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
+        auto db_res = sgrn::datastore::core::getDbClient();
+        if (db_res.hasError()) {
+            co_return createTypedResponse(BackendErrorResponse{db_res.error()});
+        }
+
+        static constexpr char kDeleteSql[] =
+            "DELETE FROM core.index_acl WHERE id = $1::bigint AND ($2::boolean OR organisation = $3) RETURNING id";
+        auto rows = co_await db_res.value()->execSqlCoro(kDeleteSql, id, is_platform, session_org);
+        if (rows.empty()) {
+            co_return createTypedResponse(BackendErrorResponse{"Index ACL entry not found", k404NotFound, "AdminApi"});
+        }
+        co_return createTypedResponse(tsp_req, AdminRevokeResult{"index_acl #" + std::to_string(id)}, k200OK);
+    } catch (const std::exception& e) {
+        co_return createTypedResponse(BackendErrorResponse{e.what(), k500InternalServerError, "AdminApi"});
+    }
+}
+
+Task<HttpResponsePtr> AdminApiHandler::handleGrantAdminAssignment(HttpRequestPtr tsp_req) {
+    try {
+        GrantAdminAssignmentRequest req;
+        if (auto err = glz::read_json(req, tsp_req->body())) {
+            co_return createTypedResponse(BackendErrorResponse{"Invalid JSON request body", k400BadRequest, "AdminApi"});
+        }
+        if (req.user_id <= 0) {
+            co_return createTypedResponse(BackendErrorResponse{"user_id must be positive", k400BadRequest, "AdminApi"});
+        }
+        if (req.scope != "organisation" && req.scope != "domain") {
+            co_return createTypedResponse(BackendErrorResponse{"scope must be organisation or domain", k400BadRequest, "AdminApi"});
+        }
+
+        const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
+        const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
+        std::string organisation = req.organisation.value_or(session_org);
+        if (!is_platform && organisation != session_org) {
+            co_return createTypedResponse(
+                BackendErrorResponse{"Forbidden: cannot assign admins for another organisation", k403Forbidden, "AdminApi"});
+        }
+
+        auto db_res = sgrn::datastore::core::getDbClient();
+        if (db_res.hasError()) {
+            co_return createTypedResponse(BackendErrorResponse{db_res.error()});
+        }
+        const int32_t grantor = detail::requestContext(tsp_req).actor_id;
+
+        static constexpr char kInsertSql[] =
+            "INSERT INTO core.admin_assignments (user_id, scope, organisation, domain_id, can_manage_users, can_manage_keys, granted_by) "
+            "VALUES ($1::int, $2, $3, $4::int, $5::boolean, $6::boolean, NULLIF($7::int, 0)) "
+            "RETURNING id, user_id, scope, organisation, domain_id, can_manage_users, can_manage_keys, granted_by, "
+            "          created_at::text AS created_at";
+
+        auto rows = co_await db_res.value()->execSqlCoro(
+            kInsertSql, req.user_id, req.scope, organisation, req.domain_id, req.can_manage_users, req.can_manage_keys, grantor);
+        sgrn::datastore::filters::AdminLevelCache::instance().invalidateUser(req.user_id);
+        co_return createTypedResponse(tsp_req, sgrn::orm::fromRowByName<AdminAssignmentResult>(rows[0]), k200OK);
+    } catch (const drogon::orm::DrogonDbException& e) {
+        co_return createTypedResponse(BackendErrorResponse{e.base().what(), k400BadRequest, "AdminApi"});
+    } catch (const std::exception& e) {
+        co_return createTypedResponse(BackendErrorResponse{e.what(), k500InternalServerError, "AdminApi"});
+    }
+}
+
+Task<HttpResponsePtr> AdminApiHandler::handleRevokeAdminAssignment(HttpRequestPtr tsp_req, std::string t_id) {
+    try {
+        int64_t id = 0;
+        try {
+            id = std::stoll(t_id);
+        } catch (...) {
+            co_return createTypedResponse(BackendErrorResponse{"id must be a positive integer", k400BadRequest, "AdminApi"});
+        }
+        if (id <= 0) {
+            co_return createTypedResponse(BackendErrorResponse{"id must be positive", k400BadRequest, "AdminApi"});
+        }
+
+        const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
+        const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
+        auto db_res = sgrn::datastore::core::getDbClient();
+        if (db_res.hasError()) {
+            co_return createTypedResponse(BackendErrorResponse{db_res.error()});
+        }
+
+        static constexpr char kDeleteSql[] =
+            "DELETE FROM core.admin_assignments WHERE id = $1::bigint AND ($2::boolean OR organisation = $3) RETURNING user_id";
+        auto rows = co_await db_res.value()->execSqlCoro(kDeleteSql, id, is_platform, session_org);
+        if (rows.empty()) {
+            co_return createTypedResponse(BackendErrorResponse{"Admin assignment not found", k404NotFound, "AdminApi"});
+        }
+        const int32_t user_id = sgrn::orm::fromRowByName<UserIdRow>(rows[0]).user_id;
+        sgrn::datastore::filters::AdminLevelCache::instance().invalidateUser(user_id);
+        sgrn::datastore::services::DomainPermissionCache::instance().invalidateUser(user_id);
+        co_await db_res.value()->execSqlCoro("SELECT pg_notify('sgrn_perm_events', $1)", "revoke:" + std::to_string(user_id));
+        co_return createTypedResponse(tsp_req, AdminRevokeResult{"admin_assignment #" + std::to_string(id)}, k200OK);
+    } catch (const std::exception& e) {
+        co_return createTypedResponse(BackendErrorResponse{e.what(), k500InternalServerError, "AdminApi"});
     }
 }
 

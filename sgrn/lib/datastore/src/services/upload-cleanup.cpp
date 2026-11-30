@@ -25,6 +25,27 @@ void startUploadCleanupJob() {
                     if (deleted > 0) {
                         SGRN_INFO("UploadCleanup", "Purged {} abandoned upload session(s)", deleted);
                     }
+
+                    // Prune old terminated/expired sessions that are not referenced by files/directories
+                    // (storage.files/directories have ON DELETE CASCADE on session_id).
+                    auto sess_res =
+                        co_await db->execSqlCoro("DELETE FROM core.sessions s "
+                                                 "WHERE (s.terminated_at < NOW() - INTERVAL '30 days' "
+                                                 "       OR (s.terminated_at IS NULL AND s.expires_at < NOW() - INTERVAL '7 days')) "
+                                                 "  AND NOT EXISTS (SELECT 1 FROM storage.files f WHERE f.session_id = s.id) "
+                                                 "  AND NOT EXISTS (SELECT 1 FROM storage.directories d WHERE d.session_id = s.id)");
+                    if (sess_res.affectedRows() > 0) {
+                        SGRN_INFO("UploadCleanup", "Purged {} stale session(s)", sess_res.affectedRows());
+                    }
+
+                    // Garbage-collect unreferenced extracted text blobs older than 1 hour.
+                    auto blob_res = co_await db->execSqlCoro(
+                        "DELETE FROM indexing.content_blobs b "
+                        "WHERE b.created_at < NOW() - INTERVAL '1 hour' "
+                        "  AND NOT EXISTS (SELECT 1 FROM indexing.content c WHERE c.text_blob_sha512 = b.content_sha512)");
+                    if (blob_res.affectedRows() > 0) {
+                        SGRN_INFO("UploadCleanup", "Garbage-collected {} unreferenced content blob(s)", blob_res.affectedRows());
+                    }
                 } catch (const std::exception& e) {
                     SGRN_ERROR("UploadCleanup", "Purge cycle failed: {}", e.what());
                 } catch (...) {

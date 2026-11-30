@@ -48,7 +48,7 @@ int DatastoreShell::dispatch(const std::vector<std::string>& t_words) {
     if (t_words.empty())
         return 0;
 
-    static const std::array<CommandDispatchEntry, 52> kCommandTable = {{
+    static const std::array<CommandDispatchEntry, 69> kCommandTable = {{
         // Help and shell control
         DATASTORE_SHELL_HELP("help"),
         DATASTORE_SHELL_HELP("-h"),
@@ -73,6 +73,7 @@ int DatastoreShell::dispatch(const std::vector<std::string>& t_words) {
         DATASTORE_SHELL_COMMAND("put", true, cmdPut),
         DATASTORE_SHELL_COMMAND("mkdir", true, cmdMkdir),
         DATASTORE_SHELL_COMMAND("mv", true, cmdMv),
+        DATASTORE_SHELL_COMMAND("cp", true, cmdCp),
         DATASTORE_SHELL_COMMAND("rm", true, cmdRm),
         DATASTORE_SHELL_COMMAND("tree", true, cmdTree),
         DATASTORE_SHELL_COMMAND("du", true, cmdDu),
@@ -120,6 +121,26 @@ int DatastoreShell::dispatch(const std::vector<std::string>& t_words) {
         DATASTORE_SHELL_COMMAND_NO_ARGS("webhooks", true, cmdWebhooks),
         DATASTORE_SHELL_COMMAND("webhook-add", true, cmdWebhookAdd),
         DATASTORE_SHELL_COMMAND("webhook-del", true, cmdWebhookDel),
+
+        // Domain permissions & governance (admin)
+        DATASTORE_SHELL_COMMAND("perms", true, cmdPerms),
+        DATASTORE_SHELL_COMMAND("perm-grant", true, cmdPermGrant),
+        DATASTORE_SHELL_COMMAND("perm-revoke", true, cmdPermRevoke),
+        DATASTORE_SHELL_COMMAND("roles", true, cmdRoles),
+        DATASTORE_SHELL_COMMAND("role-assign", true, cmdRoleAssign),
+        DATASTORE_SHELL_COMMAND("role-revoke", true, cmdRoleRevoke),
+        DATASTORE_SHELL_COMMAND("index-acl", true, cmdIndexAcl),
+        DATASTORE_SHELL_COMMAND("admin-assign", true, cmdAdminAssign),
+        DATASTORE_SHELL_COMMAND("audit-verify", true, cmdAuditVerify),
+
+        // Indexing and search
+        DATASTORE_SHELL_COMMAND("index-status", true, cmdIndexStatus),
+        DATASTORE_SHELL_COMMAND("index-queue", true, cmdIndexQueue),
+        DATASTORE_SHELL_COMMAND("index-bootstrap", true, cmdIndexBootstrap),
+        DATASTORE_SHELL_COMMAND("index-file", true, cmdIndexFile),
+        DATASTORE_SHELL_COMMAND("index-pending", true, cmdIndexPending),
+        DATASTORE_SHELL_COMMAND("index-rm", true, cmdIndexRm),
+        DATASTORE_SHELL_COMMAND("search", true, cmdSearch),
     }};
 
     const std::string& cmd = t_words[0];

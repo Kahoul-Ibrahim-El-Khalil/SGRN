@@ -43,7 +43,9 @@ req("unordered_dense", {configs = static_cfg})
 req("glaze", {configs = static_cfg})
 req("crow", {configs = static_cfg})
 req("asio")
-req("cpp-httplib", {configs = static_cfg})
+-- ssl=true defines CPPHTTPLIB_OPENSSL_SUPPORT for every consumer. Keep this
+-- global: Client.hpp exposes httplib::Client, whose layout differs with SSL.
+req("cpp-httplib", {configs = {shared = false, ssl = true}})
 req("ixwebsocket", {configs = static_cfg})
 
 -- xmake-repo (C libraries: prebuilt system packages on native Linux)

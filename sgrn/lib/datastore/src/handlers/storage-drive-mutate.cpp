@@ -523,6 +523,314 @@ Task<HttpResponsePtr> StorageApiHandler::deleteFolder(
     co_return createTypedResponse(detail::DeleteResponse{t_entity_id, "folder"}, k200OK);
 }
 
+Task<HttpResponsePtr> StorageApiHandler::handleCopy(HttpRequestPtr tsp_req) {
+    try {
+        std::optional<DriveActor> actor_opt = resolveDriveActor(tsp_req);
+        if (!actor_opt) {
+            co_return createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized});
+        }
+        const DriveActor& actor = actor_opt.value();
+
+        sgrn::Result<detail::CopyItemRequest, std::string> req_res = parseTypedRequest<detail::CopyItemRequest>(tsp_req);
+        if (req_res.hasError() || req_res->source_id <= 0) {
+            co_return createTypedResponse(BackendErrorResponse{"Invalid JSON: positive source_id required", k400BadRequest});
+        }
+        const detail::CopyItemRequest& req = req_res.value();
+
+        sgrn::Result<drogon::orm::DbClientPtr, BackendError> db_res = storage_service_.getDbClient();
+        if (!db_res.has_value()) {
+            co_return createTypedResponse(BackendErrorResponse{db_res.error()});
+        }
+        drogon::orm::DbClientPtr db_client = db_res.value();
+
+        auto hasDomainWrite = [&](const std::string& t_dom) -> drogon::Task<bool> {
+            if (actor.is_admin)
+                co_return true;
+            drogon::orm::Result perm = co_await db_client->execSqlCoro(
+                "SELECT can_write FROM core.user_domain_permissions WHERE user_id = $1 AND domain = $2", actor.user_id, t_dom);
+            co_return !perm.empty() && !perm[0]["can_write"].isNull() && perm[0]["can_write"].as<bool>();
+        };
+
+        auto resolveTarget = [&](std::optional<int32_t>& dst_user_id, std::optional<int32_t>& dst_svc_id,
+                                 std::optional<std::string>& dst_domain, std::optional<int32_t>& dst_domain_id,
+                                 std::optional<int64_t>& dst_dir_id, std::string& dst_parent_path) -> drogon::Task<HttpResponsePtr> {
+            dst_parent_path = "/";
+            if (dst_dir_id.has_value()) {
+                drogon::orm::Result dir_res = co_await db_client->execSqlCoro(
+                    "SELECT user_id, automated_service_id, domain, domain_id, path FROM storage.directories WHERE id = $1",
+                    dst_dir_id.value());
+                if (dir_res.empty()) {
+                    co_return createTypedResponse(BackendErrorResponse{"Target directory not found", k404NotFound});
+                }
+                const drogon::orm::Row& drow = dir_res[0];
+                dst_user_id = drow["user_id"].isNull() ? std::nullopt : std::optional<int32_t>(drow["user_id"].as<int32_t>());
+                dst_svc_id = drow["automated_service_id"].isNull() ? std::nullopt
+                                                                   : std::optional<int32_t>(drow["automated_service_id"].as<int32_t>());
+                dst_domain = drow["domain"].isNull() ? std::nullopt : std::optional<std::string>(drow["domain"].as<std::string>());
+                dst_domain_id = drow["domain_id"].isNull() ? std::nullopt : std::optional<int32_t>(drow["domain_id"].as<int32_t>());
+                dst_parent_path = drow["path"].as<std::string>();
+
+                if (dst_domain && !dst_domain->empty()) {
+                    if (!co_await hasDomainWrite(dst_domain.value())) {
+                        co_return createTypedResponse(BackendErrorResponse{"Write access denied on target domain", k403Forbidden});
+                    }
+                } else if (!actor.is_admin && (!dst_user_id.has_value() || dst_user_id.value() != actor.user_id)) {
+                    co_return createTypedResponse(BackendErrorResponse{"Target directory access denied", k403Forbidden});
+                }
+            } else if (req.target_domain && !req.target_domain->empty()) {
+                drogon::orm::Result dom_res = co_await db_client->execSqlCoro(
+                    "SELECT id FROM core.domains WHERE name = $1 AND organisation = $2", req.target_domain.value(), actor.organisation);
+                if (dom_res.empty()) {
+                    co_return createTypedResponse(BackendErrorResponse{"Target domain not found", k404NotFound});
+                }
+                if (!co_await hasDomainWrite(req.target_domain.value())) {
+                    co_return createTypedResponse(BackendErrorResponse{"Write access denied on target domain", k403Forbidden});
+                }
+                dst_domain = req.target_domain.value();
+                dst_domain_id = dom_res[0]["id"].as<int32_t>();
+            } else {
+                dst_user_id = actor.user_id;
+            }
+            co_return nullptr;
+        };
+
+        if (req.type == "folder") {
+            if (!req.recursive) {
+                co_return createTypedResponse(BackendErrorResponse{"Copying a folder requires recursive=true", k400BadRequest});
+            }
+            drogon::orm::Result src_dir_res =
+                co_await db_client->execSqlCoro("SELECT d.name, d.user_id, d.domain, udp.can_read AS domain_can_read "
+                                                "FROM storage.directories d "
+                                                "LEFT JOIN core.user_domain_permissions udp ON udp.user_id = $2 AND udp.domain = d.domain "
+                                                "WHERE d.id = $1",
+                    req.source_id, actor.user_id);
+            if (src_dir_res.empty()) {
+                co_return createTypedResponse(BackendErrorResponse{"Source folder not found", k404NotFound});
+            }
+            const drogon::orm::Row& sdrow = src_dir_res[0];
+            const std::string src_dir_name = sdrow["name"].as<std::string>();
+            const std::optional<int32_t> src_user_id =
+                sdrow["user_id"].isNull() ? std::nullopt : std::optional<int32_t>(sdrow["user_id"].as<int32_t>());
+            const std::string src_domain = sdrow["domain"].isNull() ? std::string{} : sdrow["domain"].as<std::string>();
+
+            if (!actor.is_admin) {
+                if (!src_domain.empty()) {
+                    if (sdrow["domain_can_read"].isNull() || !sdrow["domain_can_read"].as<bool>()) {
+                        co_return createTypedResponse(BackendErrorResponse{"Read access denied on source domain", k403Forbidden});
+                    }
+                } else if (!src_user_id.has_value() || src_user_id.value() != actor.user_id) {
+                    co_return createTypedResponse(BackendErrorResponse{"Source folder not found", k404NotFound});
+                }
+            }
+
+            std::optional<int32_t> dst_user_id;
+            std::optional<int32_t> dst_svc_id;
+            std::optional<std::string> dst_domain;
+            std::optional<int32_t> dst_domain_id;
+            std::optional<int64_t> dst_dir_id = req.target_parent_id;
+            std::string dst_parent_path;
+            if (HttpResponsePtr err =
+                    co_await resolveTarget(dst_user_id, dst_svc_id, dst_domain, dst_domain_id, dst_dir_id, dst_parent_path)) {
+                co_return err;
+            }
+            if (dst_dir_id.has_value() && dst_dir_id.value() == req.source_id) {
+                co_return createTypedResponse(BackendErrorResponse{"Cannot copy a folder into itself", k400BadRequest});
+            }
+
+            const std::string root_name = (req.new_name.has_value() && !req.new_name.value().empty()) ? req.new_name.value() : src_dir_name;
+            std::shared_ptr<drogon::orm::Transaction> tx = co_await db_client->newTransactionCoro();
+
+            struct PendingDir {
+                int64_t src_id;
+                std::optional<int64_t> dst_parent_id;
+                std::string dst_parent_path;
+                std::string name;
+            };
+            std::vector<PendingDir> queue{{req.source_id, dst_dir_id, dst_parent_path, root_name}};
+            int64_t root_new_id = 0;
+
+            for (size_t qi = 0; qi < queue.size(); ++qi) {
+                const PendingDir& cur = queue[qi];
+                const std::string cur_path = (cur.dst_parent_path == "/") ? ("/" + cur.name) : (cur.dst_parent_path + "/" + cur.name);
+                drogon::orm::Result ins_dir = co_await tx->execSqlCoro(
+                    "INSERT INTO storage.directories (name, path, user_id, automated_service_id, session_id, domain, domain_id, parent_id) "
+                    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+                    cur.name, cur_path, dst_user_id, dst_svc_id, actor.session_id, dst_domain, dst_domain_id, cur.dst_parent_id);
+                const int64_t new_dir_id = ins_dir[0]["id"].as<int64_t>();
+                if (qi == 0) {
+                    root_new_id = new_dir_id;
+                }
+
+                // Copy direct child files
+                drogon::orm::Result files_res = co_await tx->execSqlCoro(
+                    "SELECT id, name, extension, key_id, is_encrypted, content_sha512 FROM storage.files WHERE directory_id = $1",
+                    cur.src_id);
+                for (const drogon::orm::Row& fr : files_res) {
+                    const int64_t s_fid = fr["id"].as<int64_t>();
+                    const std::string f_name = fr["name"].as<std::string>();
+                    const std::optional<std::string> f_ext =
+                        fr["extension"].isNull() ? std::nullopt : std::optional<std::string>(fr["extension"].as<std::string>());
+                    const std::optional<std::string> f_key =
+                        fr["key_id"].isNull() ? std::nullopt : std::optional<std::string>(fr["key_id"].as<std::string>());
+                    const bool f_enc = fr["is_encrypted"].as<bool>();
+                    const std::optional<std::string> f_sha =
+                        fr["content_sha512"].isNull() ? std::nullopt : std::optional<std::string>(fr["content_sha512"].as<std::string>());
+
+                    drogon::orm::Result ins_f =
+                        co_await tx->execSqlCoro("INSERT INTO storage.files "
+                                                 "(name, user_id, automated_service_id, session_id, domain, domain_id, directory_id, "
+                                                 "extension, key_id, is_encrypted, content_sha512) "
+                                                 "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+                            f_name, dst_user_id, dst_svc_id, actor.session_id, dst_domain, dst_domain_id,
+                            std::optional<int64_t>(new_dir_id), f_ext, f_key, f_enc, f_sha);
+                    const int64_t new_fid = ins_f[0]["id"].as<int64_t>();
+                    co_await tx->execSqlCoro("INSERT INTO storage.file_objects (file_id, object_id, part_index, role) "
+                                             "SELECT $1, object_id, part_index, role FROM storage.file_objects WHERE file_id = $2",
+                        new_fid, s_fid);
+                }
+
+                // Queue child directories (skipping newly created destination if copying into same parent)
+                drogon::orm::Result dirs_res = co_await tx->execSqlCoro(
+                    "SELECT id, name FROM storage.directories WHERE parent_id = $1 AND id <> $2", cur.src_id, new_dir_id);
+                for (const drogon::orm::Row& dr : dirs_res) {
+                    queue.push_back({dr["id"].as<int64_t>(), new_dir_id, cur_path, dr["name"].as<std::string>()});
+                }
+            }
+
+            co_return createTypedResponse(tsp_req, detail::CopyItemResponse{"ok", root_new_id, root_name, std::nullopt}, k200OK);
+        }
+
+        drogon::orm::Result src_res =
+            co_await db_client->execSqlCoro("SELECT f.name, f.user_id, f.domain, f.extension, f.key_id, f.is_encrypted, f.content_sha512, "
+                                            "       udp.can_read AS domain_can_read "
+                                            "FROM storage.files f "
+                                            "LEFT JOIN core.user_domain_permissions udp ON udp.user_id = $2 AND udp.domain = f.domain "
+                                            "WHERE f.id = $1",
+                req.source_id, actor.user_id);
+        if (src_res.empty()) {
+            co_return createTypedResponse(BackendErrorResponse{"Source file not found", k404NotFound});
+        }
+
+        const drogon::orm::Row& srow = src_res[0];
+        const std::string src_name = srow["name"].as<std::string>();
+        const std::optional<int32_t> src_user_id =
+            srow["user_id"].isNull() ? std::nullopt : std::optional<int32_t>(srow["user_id"].as<int32_t>());
+        const std::string src_domain = srow["domain"].isNull() ? std::string{} : srow["domain"].as<std::string>();
+        const std::optional<std::string> src_ext =
+            srow["extension"].isNull() ? std::nullopt : std::optional<std::string>(srow["extension"].as<std::string>());
+
+        if (!actor.is_admin) {
+            if (!src_domain.empty()) {
+                if (srow["domain_can_read"].isNull() || !srow["domain_can_read"].as<bool>()) {
+                    co_return createTypedResponse(BackendErrorResponse{"Read access denied on source domain", k403Forbidden});
+                }
+            } else if (!src_user_id || *src_user_id != actor.user_id) {
+                co_return createTypedResponse(BackendErrorResponse{"Source file not found", k404NotFound});
+            }
+        }
+
+        std::optional<std::string> copy_key_id =
+            srow["key_id"].isNull() ? std::nullopt : std::optional<std::string>(srow["key_id"].as<std::string>());
+        bool copy_encrypted = srow["is_encrypted"].as<bool>();
+        std::optional<std::string> copy_sha512 =
+            srow["content_sha512"].isNull() ? std::nullopt : std::optional<std::string>(srow["content_sha512"].as<std::string>());
+        std::optional<int64_t> source_version_id;
+
+        if (req.version.has_value() && req.version.value() > 0) {
+            drogon::orm::Result ver_res =
+                co_await db_client->execSqlCoro("SELECT id, storage_kind, content_sha512, key_id, is_encrypted "
+                                                "FROM storage.file_versions WHERE file_id = $1 AND version_no = $2",
+                    req.source_id, req.version.value());
+            if (ver_res.empty()) {
+                co_return createTypedResponse(BackendErrorResponse{"Requested file version not found", k404NotFound});
+            }
+            const drogon::orm::Row& vrow = ver_res[0];
+            if (vrow["storage_kind"].as<std::string>() != "full") {
+                co_return createTypedResponse(
+                    BackendErrorResponse{"Only 'full' versions can be copied directly; restore the version first", k400BadRequest});
+            }
+            source_version_id = vrow["id"].as<int64_t>();
+            copy_sha512 = vrow["content_sha512"].as<std::string>();
+            copy_key_id = vrow["key_id"].isNull() ? std::nullopt : std::optional<std::string>(vrow["key_id"].as<std::string>());
+            copy_encrypted = vrow["is_encrypted"].as<bool>();
+        }
+
+        // Resolve target namespace + write permission
+        std::optional<int32_t> dst_user_id;
+        std::optional<int32_t> dst_svc_id;
+        std::optional<std::string> dst_domain;
+        std::optional<int32_t> dst_domain_id;
+        std::optional<int64_t> dst_dir_id = req.target_parent_id;
+
+        if (dst_dir_id.has_value()) {
+            auto dir_res = co_await db_client->execSqlCoro(
+                "SELECT user_id, automated_service_id, domain, domain_id FROM storage.directories WHERE id = $1", dst_dir_id.value());
+            if (dir_res.empty()) {
+                co_return createTypedResponse(BackendErrorResponse{"Target directory not found", k404NotFound});
+            }
+            const drogon::orm::Row& drow = dir_res[0];
+            dst_user_id = drow["user_id"].isNull() ? std::nullopt : std::optional<int32_t>(drow["user_id"].as<int32_t>());
+            dst_svc_id =
+                drow["automated_service_id"].isNull() ? std::nullopt : std::optional<int32_t>(drow["automated_service_id"].as<int32_t>());
+            dst_domain = drow["domain"].isNull() ? std::nullopt : std::optional<std::string>(drow["domain"].as<std::string>());
+            dst_domain_id = drow["domain_id"].isNull() ? std::nullopt : std::optional<int32_t>(drow["domain_id"].as<int32_t>());
+
+            if (dst_domain && !dst_domain->empty()) {
+                if (!co_await hasDomainWrite(dst_domain.value())) {
+                    co_return createTypedResponse(BackendErrorResponse{"Write access denied on target domain", k403Forbidden});
+                }
+            } else if (!actor.is_admin && (!dst_user_id.has_value() || dst_user_id.value() != actor.user_id)) {
+                co_return createTypedResponse(BackendErrorResponse{"Target directory access denied", k403Forbidden});
+            }
+        } else if (req.target_domain && !req.target_domain->empty()) {
+            auto dom_res = co_await db_client->execSqlCoro(
+                "SELECT id FROM core.domains WHERE name = $1 AND organisation = $2", req.target_domain.value(), actor.organisation);
+            if (dom_res.empty()) {
+                co_return createTypedResponse(BackendErrorResponse{"Target domain not found", k404NotFound});
+            }
+            if (!co_await hasDomainWrite(*req.target_domain)) {
+                co_return createTypedResponse(BackendErrorResponse{"Write access denied on target domain", k403Forbidden});
+            }
+            dst_domain = *req.target_domain;
+            dst_domain_id = dom_res[0]["id"].as<int32_t>();
+        } else {
+            dst_user_id = actor.user_id;
+        }
+
+        const std::string dst_name = (req.new_name.has_value() && !req.new_name.value().empty()) ? req.new_name.value() : src_name;
+
+        auto tx = co_await db_client->newTransactionCoro();
+        drogon::orm::Result ins_res = co_await tx->execSqlCoro("INSERT INTO storage.files "
+                                                               "(name, user_id, automated_service_id, session_id, domain, domain_id, "
+                                                               "directory_id, extension, key_id, is_encrypted, content_sha512) "
+                                                               "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+            dst_name, dst_user_id, dst_svc_id, actor.session_id, dst_domain, dst_domain_id, dst_dir_id, src_ext, copy_key_id,
+            copy_encrypted, copy_sha512);
+        const int64_t new_file_id = ins_res[0]["id"].as<int64_t>();
+
+        drogon::orm::Result obj_res =
+            source_version_id.has_value()
+                ? co_await tx->execSqlCoro("INSERT INTO storage.file_objects (file_id, object_id, part_index, role) "
+                                           "SELECT $1, object_id, part_index, role FROM storage.version_objects WHERE version_id = $2",
+                      new_file_id, source_version_id.value())
+                : co_await tx->execSqlCoro("INSERT INTO storage.file_objects (file_id, object_id, part_index, role) "
+                                           "SELECT $1, object_id, part_index, role FROM storage.file_objects WHERE file_id = $2",
+                      new_file_id, req.source_id);
+        if (obj_res.affectedRows() == 0) {
+            tx->rollback();
+            co_return createTypedResponse(BackendErrorResponse{"Source file has no backing storage objects", k409Conflict});
+        }
+
+        co_return createTypedResponse(tsp_req, detail::CopyItemResponse{"ok", new_file_id, dst_name, req.version}, k200OK);
+    } catch (const drogon::orm::DrogonDbException& e) {
+        ERROR_LOG("Copy handler DB exception: {}", e.base().what());
+        co_return createTypedResponse(BackendErrorResponse{GenericApiError::InternalServerError});
+    } catch (const std::exception& ex) {
+        ERROR_LOG("Copy handler exception: {}", ex.what());
+        co_return createTypedResponse(BackendErrorResponse{GenericApiError::InternalServerError});
+    }
+}
+
 Task<HttpResponsePtr> StorageApiHandler::handleBulkAction(HttpRequestPtr tsp_req) {
     try {
         auto actor_opt = resolveDriveActor(tsp_req);

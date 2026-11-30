@@ -61,8 +61,8 @@ create table if not exists core.domains (
   -- gate (storage.apply_object_owner_usage); overrides reported via
   -- storage.domain_usage().  Never client-writable: locked in
   -- crud/manifest.json and changed only through hand-written admin routes.
-  storage_limit bigint default null,
-  entry_count_limit bigint default null,
+  storage_limit bigint default null check (storage_limit is null or storage_limit >= 0),
+  entry_count_limit bigint default null check (entry_count_limit is null or entry_count_limit >= 0),
   unique (organisation, name),
   unique (organisation, path)
 );
@@ -562,10 +562,6 @@ begin
 end;
 $$;
 
-create index if not exists idx_user_domain_perms on core.user_domain_permissions (user_id, organisation, domain);
-
-create index if not exists idx_users_email on core.users (email);
-
 create index if not exists idx_users_role on core.users (role);
 
 create index if not exists idx_users_organisation on core.users (organisation);
@@ -602,8 +598,6 @@ execute function core.hash_password ();
 create trigger trg_set_timestamp_automated_services before
 update on core.automated_services for each row
 execute function core.trigger_set_timestamp ();
-
-create unique index if not exists idx_automated_services_token on core.automated_services (token);
 
 create index if not exists idx_automated_services_organisation on core.automated_services (organisation);
 
@@ -822,45 +816,15 @@ where
 -- automated_services (filter/write flags live in crud/manifest.json)
 -- token is a public identifier: readable, but never client-settable.
 
--- Idempotent column additions for existing databases
-alter table core.users add column if not exists max_file_size_mb bigint default null;
-alter table core.users add column if not exists preferred_chunk_size_mb int default null;
-alter table core.users add column if not exists rate_limit_upload_rpm int default null;
+-- user_domain_permissions (filter/write flags live in crud/manifest.json)
 
-alter table core.automated_services add column if not exists max_file_size_mb bigint default null;
-alter table core.automated_services add column if not exists preferred_chunk_size_mb int default null;
-alter table core.automated_services add column if not exists rate_limit_upload_rpm int default null;
-
--- Encryption policy on domains (idempotent for existing databases)
-alter table core.domains add column if not exists encryption_policy text not null default 'none'
-    check (encryption_policy in ('none', 'optional', 'required'));
-
--- WP2: per-domain capacity caps (idempotent for existing databases)
-alter table core.domains add column if not exists storage_limit bigint default null;
-alter table core.domains add column if not exists entry_count_limit bigint default null;
-
-do $$
-begin
-  if not exists (select 1 from pg_constraint where conname = 'chk_domains_storage_limit_nonneg') then
-    alter table core.domains add constraint chk_domains_storage_limit_nonneg
-      check (storage_limit is null or storage_limit >= 0);
-  end if;
-
-  if not exists (select 1 from pg_constraint where conname = 'chk_domains_entry_count_limit_nonneg') then
-    alter table core.domains add constraint chk_domains_entry_count_limit_nonneg
-      check (entry_count_limit is null or entry_count_limit >= 0);
-  end if;
-end $$;
+-- secret hash is never exposed via CRUD: omitted from the field list entirely.
 
 create or replace function core.domain_canonical(p_domain_id int) returns text
 language sql stable as $$
     select '@' || d.organisation || '.' || replace(ltrim(d.path, '/'), '/', '.')
     from core.domains d where d.id = p_domain_id
 $$;
-
--- secret hash is never exposed via CRUD: omitted from the field list entirely.
-
--- user_domain_permissions (filter/write flags live in crud/manifest.json)
 
 -- sessions: never exposed as raw CRUD (tokens + IPs); the auth service owns it.
 
@@ -892,6 +856,7 @@ begin
   if new.terminated_at is not null and (old.terminated_at is null) then
     insert into core.session_notify_queue (action, token)
     values ('revoke', new.token::text);
+    -- pg_notify only accepts a single text payload (queries elsewhere return typed columns).
     perform pg_notify('sgrn_session_events',
       json_build_object('action', 'revoke', 'token', new.token::text)::text);
   end if;

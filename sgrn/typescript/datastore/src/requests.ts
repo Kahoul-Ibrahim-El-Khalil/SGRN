@@ -144,6 +144,8 @@ export interface GrantPermissionRequest {
   can_read?: boolean;
   can_write?: boolean;
   can_delete?: boolean;
+  can_index?: boolean;
+  can_search?: boolean;
 }
 
 /** QuotaUpdateRequest */

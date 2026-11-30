@@ -27,6 +27,8 @@
             "@sgrn/datastore": ["../../typescript/datastore/src/index.ts"],
             "@sgrn/datastore/web": ["../../typescript/datastore/src/web.ts"],
             "@sgrn/datastore/requests": ["../../typescript/datastore/src/requests.ts"],
+            "@sgrn/datastore/permissions": ["../../typescript/datastore/src/permissions.ts"],
+            "@sgrn/datastore/indexing": ["../../typescript/datastore/src/indexing.ts"],
             "@sgrn/datastore/crud-requests": ["../../typescript/datastore/src/crud-requests.gen.ts"],
             "@sgrn/datastore/crud-responses": ["../../typescript/datastore/src/crud-responses.gen.ts"]
         },
@@ -43,6 +45,8 @@
         "../../typescript/datastore/src/web.ts",
         "../../typescript/datastore/src/wire.ts",
         "../../typescript/datastore/src/requests.ts",
+        "../../typescript/datastore/src/permissions.ts",
+        "../../typescript/datastore/src/indexing.ts",
         "../../typescript/datastore/src/crud-requests.gen.ts",
         "../../typescript/datastore/src/crud-responses.gen.ts",
         "../../typescript/types/src/**/*"

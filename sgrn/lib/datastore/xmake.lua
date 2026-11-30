@@ -26,7 +26,7 @@ target("sgrn_datastore_wire")
 
 target("sgrn_datastore_client")
     set_kind("static")
-    add_files("client/src/Client.cpp", "client/src/StorageClient.cpp", "client/src/client-json.cpp")
+    add_files("client/src/Client.cpp", "client/src/Client-drive.cpp", "client/src/StorageClient.cpp", "client/src/client-json.cpp")
     add_includedirs("client/include", {public = true})
     add_deps("sgrn_core", "sgrn_utils", "sgrn_datastore_wire")
     add_packages("fmt", "cpp-httplib", {public = true})
@@ -39,7 +39,8 @@ target("sgrn_datastore_shell")
               "shell/src/commands/cmd-admin-sessions.cpp", "shell/src/commands/cmd-auth.cpp",
               "shell/src/commands/cmd-filesystem.cpp", "shell/src/commands/cmd-session.cpp",
               "shell/src/commands/cmd-storage.cpp", "shell/src/commands/cmd-upload.cpp",
-              "shell/src/commands/cmd-versions.cpp")
+              "shell/src/commands/cmd-versions.cpp", "shell/src/commands/cmd-permissions.cpp",
+              "shell/src/commands/cmd-indexing.cpp")
     add_includedirs("shell/include", {public = true})
     add_deps("sgrn_core", "sgrn_datastore_client", "sgrn_utils")
     add_packages("fmt", {public = true})

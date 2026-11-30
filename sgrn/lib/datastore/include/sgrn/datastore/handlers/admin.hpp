@@ -77,10 +77,17 @@ public:
     drogon::Task<drogon::HttpResponsePtr> handleRegisterWebhook(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleDeleteWebhook(drogon::HttpRequestPtr tsp_req, std::string t_id);
 
+    // Fine-grained index/search ACLs & delegated admin assignments
+    drogon::Task<drogon::HttpResponsePtr> handleListIndexAcl(drogon::HttpRequestPtr tsp_req);
+    drogon::Task<drogon::HttpResponsePtr> handleUpsertIndexAcl(drogon::HttpRequestPtr tsp_req);
+    drogon::Task<drogon::HttpResponsePtr> handleDeleteIndexAcl(drogon::HttpRequestPtr tsp_req);
+    drogon::Task<drogon::HttpResponsePtr> handleGrantAdminAssignment(drogon::HttpRequestPtr tsp_req);
+    drogon::Task<drogon::HttpResponsePtr> handleRevokeAdminAssignment(drogon::HttpRequestPtr tsp_req, std::string t_id);
+
 private:
     std::string endpoints_cache_;
 
-    inline static const std::array<::sgrn::IHandler<AdminApiHandler>::RouteConfig, 24> kRoutes = {{
+    inline static const std::array<::sgrn::IHandler<AdminApiHandler>::RouteConfig, 28> kRoutes = {{
 
         {"/api/v1/admin/status", &AdminApiHandler::handleGetStatus, {drogon::Get},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
@@ -163,9 +170,19 @@ private:
 
         {"/api/v1/admin/webhooks", &AdminApiHandler::handleRegisterWebhook, {drogon::Post},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
+
+        {"/api/v1/admin/index-acl", &AdminApiHandler::handleListIndexAcl, {drogon::Get},
+            {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
+        {"/api/v1/admin/index-acl", &AdminApiHandler::handleUpsertIndexAcl, {drogon::Post},
+            {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
+        {"/api/v1/admin/index-acl", &AdminApiHandler::handleDeleteIndexAcl, {drogon::Delete},
+            {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
+
+        {"/api/v1/admin/admin-assignments", &AdminApiHandler::handleGrantAdminAssignment, {drogon::Post},
+            {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
     }};
 
-    inline static const std::array<::sgrn::IHandler<AdminApiHandler>::ItemRouteConfig, 16> kItemRoutes = {{
+    inline static const std::array<::sgrn::IHandler<AdminApiHandler>::ItemRouteConfig, 17> kItemRoutes = {{
         {"/api/v1/admin/automated-services/{id}/metadata", &AdminApiHandler::handleUpdateAutomatedServiceMetadata, {drogon::Patch},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
 
@@ -214,6 +231,9 @@ private:
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
 
         {"/api/v1/admin/automated-services/{id}", &AdminApiHandler::handleDeleteAutomatedService, {drogon::Delete},
+            {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
+
+        {"/api/v1/admin/admin-assignments/{id}", &AdminApiHandler::handleRevokeAdminAssignment, {drogon::Delete},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::OrgAdminFilter"}},
     }};
 };

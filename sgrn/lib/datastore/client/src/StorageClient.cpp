@@ -84,6 +84,12 @@ bool StorageClient::moveItem(
     return client_.moveDriveItem(t_id, t_type, t_new_name, t_target_parent_id, t_scope);
 }
 
+sgrn::Result<bool, std::string> StorageClient::copyItem(int64_t t_source_id, const std::string& t_new_name,
+    std::optional<int64_t> t_target_parent_id, const std::string& t_target_domain, std::optional<int32_t> t_version, DriveItemType t_type,
+    bool t_recursive) {
+    return client_.copyDriveItem(t_source_id, t_new_name, t_target_parent_id, t_target_domain, t_version, t_type, t_recursive);
+}
+
 bool StorageClient::deleteItem(int64_t t_id, DriveItemType t_type, StorageScope t_scope) {
     return client_.deleteDriveItem(t_id, t_type, t_scope);
 }

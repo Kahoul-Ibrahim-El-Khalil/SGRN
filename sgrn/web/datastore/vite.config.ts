@@ -37,6 +37,8 @@ export default defineConfig(({ command }): UserConfig => {
                 "@sgrn/types": path.resolve(__dirname, "../../typescript/types/src/index.ts"),
                 "@sgrn/datastore/web": path.resolve(__dirname, "../../typescript/datastore/src/web.ts"),
                 "@sgrn/datastore/requests": path.resolve(__dirname, "../../typescript/datastore/src/requests.ts"),
+                "@sgrn/datastore/permissions": path.resolve(__dirname, "../../typescript/datastore/src/permissions.ts"),
+                "@sgrn/datastore/indexing": path.resolve(__dirname, "../../typescript/datastore/src/indexing.ts"),
                 "@sgrn/datastore/crud-requests": path.resolve(__dirname, "../../typescript/datastore/src/crud-requests.gen.ts"),
                 "@sgrn/datastore/crud-responses": path.resolve(__dirname, "../../typescript/datastore/src/crud-responses.gen.ts"),
                 "@sgrn/datastore": path.resolve(__dirname, "../../typescript/datastore/src/index.ts"),

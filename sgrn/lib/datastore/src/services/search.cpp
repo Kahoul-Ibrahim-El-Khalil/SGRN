@@ -32,6 +32,12 @@ struct DocumentContentCheckRow {
     std::string content_text;
 };
 
+// Full-text search (`content_tsv @@ websearch_to_tsquery`).
+// Shares the 6-branch ACL predicate with kSearchTrigramQuery:
+//   $8 (admin_level): >=3 platform, >=2 org, 1 domain-admin ($13 CSV domain IDs),
+//   or personal owner ($10/$11), service owner ($12), or paired newline-delimited
+//   (domain, allowed_subpath) grants ($14/$15) unpacked via unnest().
+// The coalesce subqueries cross-check d.organisation/d.domain against live ownership.
 static constexpr char kSearchFtsQuery[] =
     "WITH q AS (SELECT websearch_to_tsquery('simple', unaccent($2::text)) AS tsq) "
     "SELECT d.id AS document_id, d.file_id, d.organisation, d.domain, d.full_path, "
@@ -76,6 +82,11 @@ static constexpr char kSearchFtsQuery[] =
     "ORDER BY rank DESC, d.extracted_at DESC "
     "LIMIT $16::int OFFSET $17::int";
 
+// Trigram/fuzzy search: `left(b.content_text, 65536)` intentionally matches the
+// expression GIN index `idx_content_blob_search_text_trgm_gin` to avoid seq scans.
+// Return raw typed columns over PG's binary protocol so sgrn::orm::fromResult
+// maps directly into SearchHit structs without DB-side JSON serialization.
+// Explicit ::int / ::bigint casts keep binary bind widths unambiguous (e.g. LIMIT/OFFSET).
 static constexpr char kSearchTrigramQuery[] =
     "SELECT d.id AS document_id, d.file_id, d.organisation, d.domain, d.full_path, "
     "       d.mime_type, d.extension, d.original_size, "
@@ -117,7 +128,7 @@ static constexpr char kSearchTrigramQuery[] =
     "'\\' "
     "       OR left(b.content_text, 65536) % $2) "
     "ORDER BY rank DESC, d.extracted_at DESC "
-    "LIMIT $16 OFFSET $17";
+    "LIMIT $16::int OFFSET $17::int";
 
 static constexpr char kGetDocumentContentQuery[] =
     "SELECT d.id AS document_id, d.file_id, "

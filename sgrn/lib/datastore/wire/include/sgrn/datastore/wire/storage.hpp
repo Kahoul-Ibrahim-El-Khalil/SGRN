@@ -190,4 +190,30 @@ struct ObjectInfo {
     std::optional<sgrn::json::Value> metadata{};
 };
 
+/// PATCH /api/v1/storage/drive/move
+struct MoveItemRequest {
+    std::optional<std::string> name{};
+    std::optional<std::string> new_name{};
+    std::optional<int64_t> parent_id{};
+};
+
+/// POST /api/v1/storage/drive/copy
+struct CopyItemRequest {
+    int64_t source_id{0};
+    std::string type{"file"};
+    bool recursive{false};
+    std::optional<std::string> new_name{};
+    std::optional<int64_t> target_parent_id{};
+    std::optional<std::string> target_scope{};
+    std::optional<std::string> target_domain{};
+    std::optional<int32_t> version{};
+};
+
+struct CopyItemResponse {
+    std::string status{"ok"};
+    int64_t id{0};
+    std::string name{};
+    std::optional<int32_t> version_copied{};
+};
+
 } // namespace sgrn::datastore::storage

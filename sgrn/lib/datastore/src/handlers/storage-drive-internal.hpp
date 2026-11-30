@@ -42,11 +42,9 @@ using sgrn::datastore::services::storage::StorageScope;
 
 namespace detail
 {
-struct MoveItemRequest {
-    std::optional<std::string> name;
-    std::optional<std::string> new_name;
-    std::optional<int64_t> parent_id;
-};
+using sgrn::datastore::storage::CopyItemRequest;
+using sgrn::datastore::storage::CopyItemResponse;
+using sgrn::datastore::storage::MoveItemRequest;
 struct BulkItem {
     std::variant<int64_t, std::string> id{0};
     std::string type;

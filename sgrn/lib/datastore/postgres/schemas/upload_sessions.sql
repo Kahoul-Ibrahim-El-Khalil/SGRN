@@ -55,10 +55,6 @@ create table if not exists storage.upload_chunks (
     unique (upload_id, chunk_index)
 );
 
--- Idempotent column additions for existing databases
-alter table storage.upload_chunks add column if not exists object_id bigint references storage.objects(id) on delete set null;
-alter table storage.upload_chunks add column if not exists compressed_size bigint default null;
-
 create index if not exists idx_upload_sessions_user on storage.upload_sessions (user_id) where user_id is not null;
 create index if not exists idx_upload_sessions_status on storage.upload_sessions (status, expires_at);
 create index if not exists idx_upload_chunks_upload on storage.upload_chunks (upload_id);
@@ -78,11 +74,3 @@ create table if not exists core.webhooks (
 );
 
 create index if not exists idx_webhooks_org on core.webhooks (organisation) where is_active is true;
-
--- Migration: add 'service.signout' to existing webhook subscriptions that don't have it yet
-update core.webhooks
-set events = array_append(events, 'service.signout')
-where not ('service.signout' = any(events));
-
--- Migration: make secret nullable (allows unsigned webhooks for internal consumers)
-alter table core.webhooks alter column secret drop not null;

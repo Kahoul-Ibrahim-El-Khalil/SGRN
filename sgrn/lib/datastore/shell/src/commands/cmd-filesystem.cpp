@@ -70,7 +70,7 @@ Result<void> DatastoreShell::cmdGet(const std::vector<std::string>& t_args) {
 
 Result<void> DatastoreShell::cmdPut(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(t_args.empty(), "missing local path (put <local> [remote] [--encrypt])");
-    for (const auto& a : t_args) {
+    for (const std::string& a : t_args) {
         if (a == "--encrypt" || a == "-e")
             return cmdRput(t_args);
     }
@@ -99,18 +99,20 @@ Result<void> DatastoreShell::cmdMkdir(const std::vector<std::string>& t_args) {
 
 Result<void> DatastoreShell::cmdMv(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(t_args.size() < 2, "missing operand (mv <src> <dst>)");
-    const std::string src = normalizePath(t_args[0]);
-    const std::string dst = normalizePath(t_args[1]);
-    auto hit = resolve(src);
+    const DatastoreShell::ScopedPath src_sp = resolveScopedPath(t_args[0]);
+    const DatastoreShell::ScopedPath dst_sp = resolveScopedPath(t_args[1]);
+    const std::string& src = src_sp.path;
+    const std::string& dst = dst_sp.path;
+    sgrn::Result<std::optional<DatastoreShell::Resolved>> hit = resolve(src, src_sp.scope);
     RETURN_IF(hit.hasError(), hit.error());
     RETURN_ERROR_IF(!hit.value(), fmt::format("{}: No such file or directory", src));
-    const Resolved& src_hit = *hit.value();
+    const Resolved& src_hit = hit.value().value();
     IF_ERROR_PROPAGATE(requireId(src, src_hit));
     std::string parent;
     std::string new_name;
-    auto dst_hit = resolve(dst);
+    sgrn::Result<std::optional<DatastoreShell::Resolved>> dst_hit = resolve(dst, dst_sp.scope);
     RETURN_IF(dst_hit.hasError(), dst_hit.error());
-    if (dst_hit.value() && dst_hit.value()->is_dir) {
+    if (dst_hit.value().has_value() && dst_hit.value().value().is_dir) {
         parent = dst;
         new_name = baseName(src);
     } else {
@@ -119,20 +121,97 @@ Result<void> DatastoreShell::cmdMv(const std::vector<std::string>& t_args) {
     }
     std::optional<int64_t> parent_id;
     if (parent != "/") {
-        auto parent_hit = resolve(parent);
+        sgrn::Result<std::optional<DatastoreShell::Resolved>> parent_hit = resolve(parent, dst_sp.scope);
         RETURN_IF(parent_hit.hasError(), parent_hit.error());
-        RETURN_ERROR_IF(!parent_hit.value() || !parent_hit.value()->is_dir, fmt::format("{}: No such directory", parent));
-        parent_id = parent_hit.value()->id;
+        RETURN_ERROR_IF(
+            !parent_hit.value().has_value() || !parent_hit.value().value().is_dir, fmt::format("{}: No such directory", parent));
+        parent_id = parent_hit.value().value().id;
     }
-    RETURN_ERROR_IF(!storage_ || !storage_->moveItem(*src_hit.id, src_hit.type, new_name, parent_id, scope_),
+    RETURN_ERROR_IF(!storage_ || !storage_->moveItem(src_hit.id.value(), src_hit.type, new_name, parent_id, dst_sp.scope),
         fmt::format("{} -> {}: failed", src, dst));
+    return {};
+}
+
+Result<void> DatastoreShell::cmdCp(const std::vector<std::string>& t_args) {
+    bool recursive = false;
+    std::vector<std::string> pos;
+    for (const std::string& a : t_args) {
+        if (a == "-r" || a == "-R" || a == "--recursive")
+            recursive = true;
+        else
+            pos.push_back(a);
+    }
+    RETURN_ERROR_IF(pos.size() < 2, "missing operand (cp [-r] <src>[?version=N] <dst>)");
+    RETURN_ERROR_IF(!storage_, "not connected");
+
+    std::string raw_src = pos[0];
+    std::optional<int32_t> version;
+    const size_t qpos = raw_src.find('?');
+    if (qpos != std::string::npos) {
+        const std::string query = raw_src.substr(qpos + 1);
+        raw_src = raw_src.substr(0, qpos);
+        if (query.rfind("version=", 0) == 0) {
+            try {
+                const int32_t v = std::stoi(query.substr(8));
+                RETURN_ERROR_IF(v <= 0, "version must be a positive integer");
+                version = v;
+            } catch (...) {
+                return sgrn::Error(fmt::format("invalid version query '{}'", query));
+            }
+        } else {
+            return sgrn::Error(fmt::format("unsupported query parameter '{}'", query));
+        }
+    }
+
+    const DatastoreShell::ScopedPath src_sp = resolveScopedPath(raw_src);
+    const std::string& src = src_sp.path;
+    sgrn::Result<std::optional<DatastoreShell::Resolved>> hit = resolve(src, src_sp.scope);
+    RETURN_IF(hit.hasError(), hit.error());
+    RETURN_ERROR_IF(!hit.value(), fmt::format("{}: No such file or directory", src));
+    const Resolved& src_hit = hit.value().value();
+    IF_ERROR_PROPAGATE(requireId(src, src_hit));
+    RETURN_ERROR_IF(src_hit.is_dir && !recursive, fmt::format("cp: -r not specified; omitting directory '{}'", src));
+    RETURN_ERROR_IF(src_hit.is_dir && version.has_value(), "version query is not supported when copying a directory");
+
+    const DatastoreShell::ScopedPath dst_sp = resolveScopedPath(pos[1]);
+    const std::string& dst = dst_sp.path;
+    std::string parent;
+    std::string new_name;
+    sgrn::Result<std::optional<DatastoreShell::Resolved>> dst_hit = resolve(dst, dst_sp.scope);
+    RETURN_IF(dst_hit.hasError(), dst_hit.error());
+    if (dst_hit.value().has_value() && dst_hit.value().value().is_dir) {
+        parent = dst;
+        new_name = baseName(src);
+    } else {
+        parent = dirName(dst);
+        new_name = baseName(dst);
+    }
+
+    std::optional<int64_t> parent_id;
+    std::string target_domain;
+    if (parent != "/") {
+        sgrn::Result<std::optional<DatastoreShell::Resolved>> parent_hit = resolve(parent, dst_sp.scope);
+        RETURN_IF(parent_hit.hasError(), parent_hit.error());
+        RETURN_ERROR_IF(
+            !parent_hit.value().has_value() || !parent_hit.value().value().is_dir, fmt::format("{}: No such directory", parent));
+        parent_id = parent_hit.value().value().id;
+    }
+    if (!parent_id.has_value() && parent.rfind("/domains/", 0) == 0) {
+        const std::string rest = parent.substr(9);
+        const size_t slash = rest.find('/');
+        target_domain = (slash == std::string::npos) ? rest : rest.substr(0, slash);
+    }
+
+    sgrn::Result<bool, std::string> res =
+        storage_->copyItem(src_hit.id.value(), new_name, parent_id, target_domain, version, src_hit.type, recursive);
+    RETURN_IF(res.hasError(), fmt::format("{} -> {}: {}", src, dst, res.error()));
     return {};
 }
 
 Result<void> DatastoreShell::cmdRm(const std::vector<std::string>& t_args) {
     bool recursive = false;
     std::vector<std::string> paths;
-    for (const auto& a : t_args) {
+    for (const std::string& a : t_args) {
         if (a == "-r" || a == "-R" || a == "--recursive")
             recursive = true;
         else

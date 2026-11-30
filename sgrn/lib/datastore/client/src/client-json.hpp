@@ -69,10 +69,9 @@ struct UploadIdJson {
     std::string upload_id;
 };
 
-struct MoveDriveItemJson {
-    std::optional<std::string> new_name;
-    std::optional<int64_t> parent_id;
-};
+using MoveDriveItemJson = sgrn::datastore::storage::MoveItemRequest;
+
+using CopyDriveItemJson = sgrn::datastore::storage::CopyItemRequest;
 
 using RegisterWebhookJson = sgrn::datastore::admin::RegisterWebhookRequest;
 

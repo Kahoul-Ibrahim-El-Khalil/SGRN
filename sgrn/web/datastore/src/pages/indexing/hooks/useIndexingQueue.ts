@@ -18,20 +18,43 @@ export function useIndexingQueue(status = "all", domain = "") {
     }, [status, domain]);
     useEffect(() => {
         let active = true;
-        const tick = async () => {
-            if (active) {
+        let es: EventSource | null = null;
+
+        const schedulePoll = () => {
+            if (!active) return;
+            timer.current = window.setTimeout(async () => {
+                if (!active) return;
                 await load();
-                setLoading(false);
-                timer.current = window.setTimeout(tick, 3000);
-            }
+                schedulePoll();
+            }, 3000);
         };
-        void tick();
+
+        void load().finally(() => {
+            if (active) setLoading(false);
+        });
+
+        try {
+            es = new EventSource("/api/v1/admin/indexing/events", { withCredentials: true });
+            es.addEventListener("refresh", () => {
+                if (active) void load();
+            });
+            es.onerror = () => {
+                // Non-admin users or proxies blocking SSE fall back to 3s polling.
+                es?.close();
+                es = null;
+                if (!timer.current) schedulePoll();
+            };
+        } catch {
+            schedulePoll();
+        }
+
         const onVisibility = () => {
             if (!document.hidden) void load();
         };
         document.addEventListener("visibilitychange", onVisibility);
         return () => {
             active = false;
+            es?.close();
             if (timer.current) window.clearTimeout(timer.current);
             document.removeEventListener("visibilitychange", onVisibility);
         };

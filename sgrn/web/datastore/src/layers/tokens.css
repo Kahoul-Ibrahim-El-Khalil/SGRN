@@ -14,10 +14,21 @@
         --secondary-foreground: 210 5% 8%;
         --muted: 210 5% 95%;
         --muted-foreground: 210 3% 40%;
-        --accent: 197 100% 29%;
+        --accent: 262 62% 52%;
         --accent-foreground: 0 0% 100%;
         --destructive: 0 72% 46%;
         --destructive-foreground: 0 0% 100%;
+        --success: 152 69% 31%;
+        --success-foreground: 0 0% 100%;
+        --warning: 38 92% 42%;
+        --warning-foreground: 0 0% 100%;
+        --info: 210 85% 45%;
+        --info-foreground: 0 0% 100%;
+        --surface-elevated: 210 8% 97%;
+        --chart-1: 197 100% 29%;
+        --chart-2: 152 69% 31%;
+        --chart-3: 38 92% 42%;
+        --chart-4: 262 62% 52%;
         --border: 210 3% 70%;
         --input: 0 0% 100%;
         --ring: 197 100% 29%;
@@ -51,7 +62,7 @@
         --secondary-foreground: 210 25% 96%;
         --muted: 222 28% 13%;
         --muted-foreground: 215 14% 62%;
-        --accent: 213 94% 58%;
+        --accent: 174 72% 48%;
         --accent-foreground: 222 47% 7%;
         --destructive: 0 72% 55%;
         --destructive-foreground: 0 0% 100%;
@@ -73,7 +84,7 @@
         --secondary-foreground: 0 0% 86%;
         --muted: 0 0% 17%;
         --muted-foreground: 0 0% 42%;
-        --accent: 196 100% 38%;
+        --accent: 162 65% 46%;
         --accent-foreground: 0 0% 100%;
         --destructive: 0 72% 55%;
         --destructive-foreground: 0 0% 100%;
@@ -95,7 +106,7 @@
         --secondary-foreground: 210 10% 90%;
         --muted: 210 20% 13%;
         --muted-foreground: 210 10% 55%;
-        --accent: 36 100% 66%;
+        --accent: 187 72% 58%;
         --accent-foreground: 210 25% 8%;
         --destructive: 0 84% 60%;
         --destructive-foreground: 0 0% 100%;
@@ -183,7 +194,7 @@
         --secondary-foreground: 210 15% 95%;
         --muted: 220 16% 28%;
         --muted-foreground: 210 15% 65%;
-        --accent: 193 43% 67%;
+        --accent: 179 25% 65%;
         --accent-foreground: 220 16% 22%;
         --destructive: 354 70% 64%;
         --destructive-foreground: 0 0% 100%;
@@ -227,7 +238,7 @@
         --secondary-foreground: 135 100% 50%;
         --muted: 120 80% 5%;
         --muted-foreground: 135 60% 40%;
-        --accent: 135 100% 50%;
+        --accent: 165 100% 45%;
         --accent-foreground: 120 100% 2%;
         --destructive: 0 100% 50%;
         --destructive-foreground: 0 0% 100%;
@@ -249,5 +260,16 @@
     .retro {
         --th-bg: var(--muted);
         --row-hover: var(--secondary);
+        --success: 158 64% 52%;
+        --success-foreground: 222 47% 7%;
+        --warning: 38 92% 58%;
+        --warning-foreground: 222 47% 7%;
+        --info: 213 94% 68%;
+        --info-foreground: 222 47% 7%;
+        --surface-elevated: var(--secondary);
+        --chart-1: var(--primary);
+        --chart-2: var(--success);
+        --chart-3: var(--warning);
+        --chart-4: var(--accent);
     }
 }

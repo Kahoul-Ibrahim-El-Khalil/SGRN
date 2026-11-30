@@ -6,15 +6,20 @@ namespace sgrn::datastore::shell
 // ── Connection Helpers ───────────────────────────────────────────────────────
 
 sgrn::Result<void> DatastoreShell::establish(sgrn::datastore::client::DatastoreClientConfig t_cfg, const std::string& t_desc) {
-    auto client = std::make_unique<sgrn::datastore::client::DatastoreClient>(std::move(t_cfg));
-    RETURN_ERROR_IF(!client->signIn(), "sign-in failed");
-    url_ = client->config().backend_url;
-    storage_ = std::make_unique<sgrn::datastore::client::StorageClient>(*client);
-    client_ = std::move(client);
-    cwd_ = "/";
-    auth_desc_ = t_desc;
-    fmt::print(styleOk(), "Connected to {} as {}.\n", url_, t_desc);
-    return {};
+    const std::string url = t_cfg.backend_url;
+    try {
+        auto client = std::make_unique<sgrn::datastore::client::DatastoreClient>(std::move(t_cfg));
+        RETURN_ERROR_IF(!client->signIn(), "sign-in failed");
+        url_ = client->config().backend_url;
+        storage_ = std::make_unique<sgrn::datastore::client::StorageClient>(*client);
+        client_ = std::move(client);
+        cwd_ = "/";
+        auth_desc_ = t_desc;
+        fmt::print(styleOk(), "Connected to {} as {}.\n", url_, t_desc);
+        return {};
+    } catch (const std::exception& e) {
+        return ::sgrn::Error(fmt::format("cannot connect to {}: {}", url, e.what()));
+    }
 }
 
 std::string DatastoreShell::promptVisibleInput(const std::string& t_prompt) {

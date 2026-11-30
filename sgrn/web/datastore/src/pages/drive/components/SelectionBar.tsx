@@ -1,14 +1,15 @@
 import React from "react";
-import { X, Trash2, Move, CheckSquare } from "lucide-react";
+import { X, Trash2, Move, Copy, CheckSquare } from "lucide-react";
 
 interface SelectionBarProps {
     selectedCount: number;
     onClear: () => void;
     onDelete: () => void;
     onMove: () => void;
+    onCopy: () => void;
 }
 
-export const SelectionBar: React.FC<SelectionBarProps> = ({ selectedCount, onClear, onDelete, onMove }) => {
+export const SelectionBar: React.FC<SelectionBarProps> = ({ selectedCount, onClear, onDelete, onMove, onCopy }) => {
     if (selectedCount === 0) return null;
 
     return (
@@ -19,6 +20,9 @@ export const SelectionBar: React.FC<SelectionBarProps> = ({ selectedCount, onCle
             </div>
 
             <div className="flex gap-2">
+                <button onClick={onCopy} className="btn-industrial-secondary gap-2 h-9 px-4 hover:text-primary transition-colors">
+                    <Copy size={14} /> COPY TO
+                </button>
                 <button onClick={onMove} className="btn-industrial-secondary gap-2 h-9 px-4 hover:text-primary transition-colors">
                     <Move size={14} /> MOVE
                 </button>

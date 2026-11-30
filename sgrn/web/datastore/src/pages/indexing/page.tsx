@@ -1,6 +1,8 @@
-import { useMemo, useState } from "react";
-import { Loader2, ListTodo, RefreshCw } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { Loader2, ListTodo, RefreshCw, Trash2 } from "lucide-react";
 import { PageLayout } from "@/components/PageLayout";
+import { useEvent } from "@/contexts/EventContext";
+import { clearIndexingQueue } from "@/backend/api/indexing";
 import { useIndexingQueue } from "./hooks/useIndexingQueue";
 
 function statusClass(status: string): string {
@@ -11,7 +13,10 @@ function statusClass(status: string): string {
 }
 
 export default function IndexingPage() {
+    const { showEvent } = useEvent();
     const [statusFilter, setStatusFilter] = useState("all");
+    const [clearing, setClearing] = useState(false);
+    const [armingClear, setArmingClear] = useState(false);
     const { jobs, loading, error, reload } = useIndexingQueue(statusFilter);
 
     const visibleJobs = useMemo(
@@ -20,6 +25,28 @@ export default function IndexingPage() {
     );
     const queued = jobs.filter((job) => job.status === "pending" || job.status === "running").length;
     const failed = jobs.filter((job) => job.status === "failed").length;
+    const clearable = jobs.filter((job) => job.status !== "running").length;
+
+    const handleClearQueue = useCallback(async () => {
+        if (!armingClear) {
+            setArmingClear(true);
+            return;
+        }
+        setArmingClear(false);
+        setClearing(true);
+        try {
+            const targetStatus = statusFilter === "completed" || statusFilter === "failed" ? statusFilter : "all";
+            const res = await clearIndexingQueue({ status: targetStatus, include_pending: targetStatus === "all" });
+            if (res.error || !res.data) {
+                showEvent("error", res.error || "Failed to empty indexing queue");
+                return;
+            }
+            showEvent("success", `Cleared ${res.data.deleted_count} indexing task(s)`);
+            await reload();
+        } finally {
+            setClearing(false);
+        }
+    }, [armingClear, statusFilter, reload, showEvent]);
 
     return (
         <PageLayout title="INDEXING">
@@ -29,16 +56,29 @@ export default function IndexingPage() {
                         <span className="flex items-center gap-2">
                             <ListTodo size={16} /> INDEXING TASK QUEUE
                         </span>
-                        <button
-                            type="button"
-                            className="btn-desktop h-7 px-2.5 flex items-center gap-1.5"
-                            onClick={() => void reload()}
-                            disabled={loading}
-                            title="Refresh indexing queue"
-                        >
-                            {loading ? <Loader2 className="animate-spin" size={14} /> : <RefreshCw size={14} />}
-                            REFRESH
-                        </button>
+                        <div className="flex items-center gap-2">
+                            <button
+                                type="button"
+                                className={`btn-desktop ${armingClear ? "btn-desktop-primary btn-desktop--danger" : ""}`}
+                                onClick={() => void handleClearQueue()}
+                                onBlur={() => setArmingClear(false)}
+                                disabled={clearing || clearable === 0}
+                                title="Delete non-running tasks from indexing.jobs"
+                            >
+                                {clearing ? <Loader2 size={14} /> : <Trash2 size={14} />}
+                                <span>{armingClear ? "CONFIRM EMPTY" : "EMPTY QUEUE"}</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="btn-desktop"
+                                onClick={() => void reload()}
+                                disabled={loading}
+                                title="Refresh indexing queue"
+                            >
+                                <RefreshCw size={14} />
+                                <span>REFRESH</span>
+                            </button>
+                        </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4 text-xs font-mono">
                         <div className="p-3 rounded border border-border bg-muted/30">

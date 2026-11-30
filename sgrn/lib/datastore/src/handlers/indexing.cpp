@@ -51,14 +51,16 @@ struct RemoveDocumentResponse {
     int64_t file_id{0};
 };
 
+// Raw typed columns mapped directly via sgrn::orm::fromResult (no DB-side JSON).
+// Explicit ::bigint casts match int64_t binary binds on cursor/limit.
 inline constexpr const char kQueueQuery[] =
     "SELECT j.id, j.file_id, d.full_path, d.domain, d.organisation, f.domain_id, f.user_id, f.automated_service_id, "
     "j.status, j.attempts, coalesce(j.last_error,'') AS last_error, "
     "j.created_at::text AS created_at, j.available_at::text AS available_at, "
     "j.locked_at::text AS locked_at, j.completed_at::text AS completed_at "
     "FROM indexing.jobs j JOIN indexing.documents d ON d.file_id=j.file_id JOIN storage.files f ON f.id=j.file_id "
-    "WHERE ($1::boolean OR d.organisation=$2) AND ($3='' OR j.status=$3) AND ($4='' OR d.domain=$4) AND ($5=0 OR j.id<$5) "
-    "ORDER BY j.id DESC LIMIT $6";
+    "WHERE ($1::boolean OR d.organisation=$2) AND ($3='' OR j.status=$3) AND ($4='' OR d.domain=$4) AND ($5::bigint=0 OR j.id<$5::bigint) "
+    "ORDER BY j.id DESC LIMIT $6::bigint";
 
 struct QueueJobRow {
     int64_t id{0};
@@ -95,6 +97,10 @@ struct QueueJob {
 struct QueueResponse {
     std::vector<QueueJob> jobs;
     int64_t next_cursor{0};
+};
+
+struct ClearQueueResponse {
+    int64_t deleted_count{0};
 };
 
 std::optional<IndexingActor> extractActor(const HttpRequestPtr& tsp_req) {
@@ -292,6 +298,46 @@ Task<HttpResponsePtr> IndexingApiHandler::handleQueue(HttpRequestPtr tsp_req) {
         }
         out.next_cursor = fetched.empty() ? 0 : fetched.back().id;
         co_return createTypedResponse(out, negotiateFormat(tsp_req));
+    } catch (const std::exception& ex) {
+        co_return createTypedResponse(BackendErrorResponse{ex.what(), k500InternalServerError});
+    }
+}
+
+Task<HttpResponsePtr> IndexingApiHandler::handleClearQueue(HttpRequestPtr tsp_req) {
+    auto actor_opt = extractActor(tsp_req);
+    if (!actor_opt || !actor_opt->hasAnyIndexCapability())
+        co_return createTypedResponse(BackendErrorResponse{"Indexing capability required", k403Forbidden});
+
+    const auto status = tsp_req->getParameter("status");
+    if (!status.empty() && status != "completed" && status != "failed" && status != "cancelled" && status != "all") {
+        co_return createTypedResponse(
+            BackendErrorResponse{"Invalid 'status' (expected completed, failed, cancelled, or all)", k400BadRequest});
+    }
+    const bool include_pending = tsp_req->getParameter("include_pending") == "true" || status == "all";
+    const bool elevated =
+        actor_opt->is_platform_admin || static_cast<uint8_t>(actor_opt->admin_level) >= static_cast<uint8_t>(filters::AdminLevel::ORG);
+    const int32_t svc_id = actor_opt->automated_service_id.value_or(0);
+
+    try {
+        auto db_res = ::sgrn::datastore::core::getDbClient();
+        if (db_res.hasError())
+            co_return createTypedResponse(BackendErrorResponse{db_res.error()});
+
+        static constexpr char kClearQueueQuery[] =
+            "DELETE FROM indexing.jobs j "
+            "USING indexing.documents d, storage.files f "
+            "WHERE d.file_id = j.file_id AND f.id = j.file_id "
+            "  AND j.status <> 'running' "
+            "  AND (($1 = '' AND (j.status IN ('completed', 'failed', 'cancelled') OR ($2::boolean AND j.status = 'pending'))) "
+            "       OR ($1 = 'all' AND j.status IN ('completed', 'failed', 'cancelled', 'pending')) "
+            "       OR ($1 <> '' AND $1 <> 'all' AND j.status = $1)) "
+            "  AND ($3::boolean OR (d.organisation = $4 AND ($5::boolean OR f.user_id = $6::int OR ($7::int > 0 AND "
+            "f.automated_service_id = $7::int))))";
+
+        const std::string effective_status = (status == "all") ? "all" : status;
+        auto res = co_await db_res.value()->execSqlCoro(kClearQueueQuery, effective_status, include_pending, actor_opt->is_platform_admin,
+            actor_opt->organisation, elevated, actor_opt->user_id, svc_id);
+        co_return createTypedResponse(ClearQueueResponse{static_cast<int64_t>(res.affectedRows())}, negotiateFormat(tsp_req));
     } catch (const std::exception& ex) {
         co_return createTypedResponse(BackendErrorResponse{ex.what(), k500InternalServerError});
     }

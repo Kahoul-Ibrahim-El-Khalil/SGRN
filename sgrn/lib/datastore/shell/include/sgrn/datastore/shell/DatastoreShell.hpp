@@ -90,11 +90,17 @@ private:
     };
 
     static std::vector<std::string> splitWords(const std::string& t_line);
+    struct ScopedPath {
+        std::string path;
+        sgrn::datastore::client::StorageScope scope;
+    };
+    ScopedPath resolveScopedPath(const std::string& t_arg) const;
     std::string normalizePath(const std::string& t_arg);
     static std::string baseName(const std::string& t_path);
     static std::string dirName(const std::string& t_path);
     static std::string humanBytes(int64_t t_bytes);
-    sgrn::Result<std::optional<Resolved>> resolve(const std::string& t_abs);
+    sgrn::Result<std::optional<Resolved>> resolve(
+        const std::string& t_abs, std::optional<sgrn::datastore::client::StorageScope> t_scope = std::nullopt);
     static sgrn::Result<void> requireId(const std::string& t_path, const Resolved& t_hit);
     sgrn::Result<uint64_t> duRecursive(const std::string& t_abs);
     sgrn::Result<void> treeRecursive(const std::string& t_abs, const std::string& t_prefix);
@@ -134,6 +140,7 @@ private:
     sgrn::Result<void> cmdPut(const std::vector<std::string>& t_args);
     sgrn::Result<void> cmdMkdir(const std::vector<std::string>& t_args);
     sgrn::Result<void> cmdMv(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdCp(const std::vector<std::string>& t_args);
     sgrn::Result<void> cmdRm(const std::vector<std::string>& t_args);
     sgrn::Result<void> cmdTree(const std::vector<std::string>& t_args);
     sgrn::Result<void> cmdDu(const std::vector<std::string>& t_args);
@@ -155,6 +162,24 @@ private:
     sgrn::Result<void> cmdWebhooks();
     sgrn::Result<void> cmdWebhookAdd(const std::vector<std::string>& t_args);
     sgrn::Result<void> cmdWebhookDel(const std::vector<std::string>& t_args);
+    // Domain permissions & governance (admin)
+    sgrn::Result<void> cmdPerms(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdPermGrant(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdPermRevoke(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdRoles(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdRoleAssign(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdRoleRevoke(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdIndexAcl(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdAdminAssign(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdAuditVerify(const std::vector<std::string>& t_args);
+    // Indexing & search
+    sgrn::Result<void> cmdIndexStatus(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdIndexQueue(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdIndexBootstrap(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdIndexFile(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdIndexPending(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdIndexRm(const std::vector<std::string>& t_args);
+    sgrn::Result<void> cmdSearch(const std::vector<std::string>& t_args);
     int dispatch(const std::vector<std::string>& t_words);
 
     // ── shell escape & process piping ─────────────────────────────────────
