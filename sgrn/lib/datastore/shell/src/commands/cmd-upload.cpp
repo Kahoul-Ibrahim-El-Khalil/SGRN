@@ -5,7 +5,7 @@ namespace sgrn::datastore::shell
 
 // ── Resumable upload ─────────────────────────────────────────────────────────
 
-sgrn::Result<void> DatastoreShell::cmdRput(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdRput(const std::vector<std::string>& t_args) {
     // Usage: rput <local> [remote] [--chunk-size BYTES] [--encrypt]
     RETURN_ERROR_IF(t_args.empty(), "missing local path (rput <local> [remote] [--chunk-size BYTES] [--encrypt])");
     RETURN_ERROR_IF(!client_, "not connected");
@@ -15,7 +15,7 @@ sgrn::Result<void> DatastoreShell::cmdRput(const std::vector<std::string>& t_arg
     int64_t chunk_size = 5 * 1024 * 1024; // 5 MB default
     bool encrypt = false;
     for (size_t i = 0; i < t_args.size(); ++i) {
-        const auto& a = t_args[i];
+        const std::string& a = t_args[i];
         if (a == "--encrypt" || a == "-e") {
             encrypt = true;
         } else if ((a == "--chunk-size" || a == "-c") && i + 1 < t_args.size()) {
@@ -35,7 +35,7 @@ sgrn::Result<void> DatastoreShell::cmdRput(const std::vector<std::string>& t_arg
         remote = normalizePath(baseName(local));
 
     // Resolve destination: if remote is an existing directory append filename
-    auto hit = resolve(remote);
+    Result<std::optional<Resolved>> hit = resolve(remote);
     RETURN_IF(hit.hasError(), hit.error());
     if (hit.value() && hit.value()->is_dir)
         remote = normalizePath(remote + "/" + baseName(local));
@@ -61,9 +61,10 @@ sgrn::Result<void> DatastoreShell::cmdRput(const std::vector<std::string>& t_arg
     else if (ext == ".pdf")
         mime = "application/pdf";
 
-    auto sess_res = client_->initUploadSession(baseName(local), remote, total_size, chunk_size, mime, encrypt);
+    Result<sgrn::datastore::client::DatastoreClient::ResumableUploadSession, std::string> sess_res =
+        client_->initUploadSession(baseName(local), remote, total_size, chunk_size, mime, encrypt);
     RETURN_ERROR_IF(sess_res.hasError(), fmt::format("init failed: {}", sess_res.error()));
-    const auto& sess = sess_res.value();
+    const sgrn::datastore::client::DatastoreClient::ResumableUploadSession& sess = sess_res.value();
     fmt::print("rput: session {} ({} chunks of {} bytes, encrypted: {})\n", sess.upload_id, sess.total_chunks, humanBytes(sess.chunk_size),
         sess.is_encrypted ? "yes" : "no");
 
@@ -73,7 +74,7 @@ sgrn::Result<void> DatastoreShell::cmdRput(const std::vector<std::string>& t_arg
         const std::streamsize bytes_read = ifs.gcount();
         RETURN_ERROR_IF(bytes_read <= 0, fmt::format("short read at chunk {} — session {} left open, use 'upload-abort {}' to cancel", idx,
                                              sess.upload_id, sess.upload_id));
-        auto chunk_res = client_->uploadChunk(sess.upload_id, idx, buf.data(), static_cast<size_t>(bytes_read));
+        Result<bool, std::string> chunk_res = client_->uploadChunk(sess.upload_id, idx, buf.data(), static_cast<size_t>(bytes_read));
         RETURN_ERROR_IF(chunk_res.hasError(), fmt::format("chunk {} failed: {} — session {} left open, use 'upload-abort {}' to cancel",
                                                   idx, chunk_res.error(), sess.upload_id, sess.upload_id));
         // Inline progress bar (only when stdout is a tty)
@@ -92,18 +93,18 @@ sgrn::Result<void> DatastoreShell::cmdRput(const std::vector<std::string>& t_arg
         fmt::print("\n");
 #endif
 
-    auto done_res = client_->completeUploadSession(sess.upload_id);
+    Result<std::string, std::string> done_res = client_->completeUploadSession(sess.upload_id);
     RETURN_ERROR_IF(done_res.hasError(), fmt::format("complete failed: {}", done_res.error()));
     fmt::print(styleOk(), "rput: {} -> {} ({}): {}\n", local, remote, humanBytes(total_size), done_res.value());
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdUploadStatus(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdUploadStatus(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(t_args.empty(), "missing upload_id");
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->getUploadStatus(t_args[0]);
+    Result<sgrn::datastore::client::DatastoreClient::ResumableUploadStatus, std::string> r = client_->getUploadStatus(t_args[0]);
     RETURN_IF(r.hasError(), r.error());
-    const auto& s = r.value();
+    const sgrn::datastore::client::DatastoreClient::ResumableUploadStatus& s = r.value();
     fmt::print("id:       {}\n", s.upload_id);
     fmt::print("file:     {}\n", s.filename);
     fmt::print("target:   {}\n", s.target_path);
@@ -122,10 +123,10 @@ sgrn::Result<void> DatastoreShell::cmdUploadStatus(const std::vector<std::string
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdUploadAbort(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdUploadAbort(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(t_args.empty(), "missing upload_id");
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->abortUploadSession(t_args[0]);
+    Result<std::string, std::string> r = client_->abortUploadSession(t_args[0]);
     RETURN_IF(r.hasError(), r.error());
     fmt::print("{}\n", r.value());
     return {};

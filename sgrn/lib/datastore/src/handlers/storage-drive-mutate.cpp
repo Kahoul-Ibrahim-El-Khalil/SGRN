@@ -48,7 +48,7 @@ using sgrn::datastore::services::storage::StorageScope;
 
 Task<HttpResponsePtr> StorageApiHandler::handleCreateDirectory(HttpRequestPtr tsp_req) {
     try {
-        auto path_opt = tsp_req->getOptionalParameter<std::string>("path");
+        std::optional<std::string> path_opt = tsp_req->getOptionalParameter<std::string>("path");
         if (!path_opt.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{"Missing 'path' query parameter", k400BadRequest});
         }
@@ -62,7 +62,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleCreateDirectory(HttpRequestPtr ts
         if (!tsp_req->attributes()->find("session_claims")) {
             co_return createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized});
         }
-        auto session = tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+        ::sgrn::datastore::auth::SessionClaims session =
+            tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
 
         co_return co_await storage_service_.handleCreateDirectoryRequest(std::move(session), std::move(scope), std::move(path));
 
@@ -78,12 +79,12 @@ Task<HttpResponsePtr> StorageApiHandler::handleCreateDirectory(HttpRequestPtr ts
 Task<HttpResponsePtr> StorageApiHandler::handleMove(HttpRequestPtr tsp_req) {
     try {
         // 1. Session and Authorization Check
-        auto actor_opt = resolveDriveActor(tsp_req);
+        std::optional<DriveActor> actor_opt = resolveDriveActor(tsp_req);
         if (!actor_opt) {
             co_return createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized});
         }
 
-        const auto& actor = *actor_opt;
+        const DriveActor& actor = *actor_opt;
         const int32_t user_id = actor.user_id;
         const bool is_admin = actor.is_admin;
 
@@ -97,11 +98,11 @@ Task<HttpResponsePtr> StorageApiHandler::handleMove(HttpRequestPtr tsp_req) {
             co_return createTypedResponse(BackendErrorResponse{"type must be 'file' or 'folder'", k400BadRequest});
         }
 
-        auto req_res = parseTypedRequest<detail::MoveItemRequest>(tsp_req);
+        Result<detail::MoveItemRequest, std::string> req_res = parseTypedRequest<detail::MoveItemRequest>(tsp_req);
         if (req_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{"Invalid JSON body", k400BadRequest});
         }
-        const auto& req = req_res.value();
+        const detail::MoveItemRequest& req = req_res.value();
 
         const int64_t entity_id = [&]() -> int64_t {
             try {
@@ -116,12 +117,12 @@ Task<HttpResponsePtr> StorageApiHandler::handleMove(HttpRequestPtr tsp_req) {
         }
 
         // 3. Database Transaction Initiation
-        auto db_res = storage_service_.getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = storage_service_.getDbClient();
         if (!db_res.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db_client = db_res.value();
-        auto transaction = co_await db_client->newTransactionCoro();
+        drogon::orm::DbClientPtr db_client = db_res.value();
+        std::shared_ptr<drogon::orm::Transaction> transaction = co_await db_client->newTransactionCoro();
         if (!transaction) {
             co_return createTypedResponse(BackendErrorResponse{"Database transaction unavailable", k503ServiceUnavailable});
         }
@@ -145,7 +146,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleMove(HttpRequestPtr tsp_req) {
         // path separators (/ or \), "..", or null bytes — ensuring the rename
         // target stays within the current directory.
         if (target_name.has_value()) {
-            auto name_result = sgrn::utils::strings::isValidFileName(*target_name);
+            Result<void> name_result = sgrn::utils::strings::isValidFileName(*target_name);
             if (name_result.hasError()) {
                 co_return createTypedResponse(BackendErrorResponse{std::format("Invalid name: {}", name_result.error()), k400BadRequest});
             }
@@ -170,19 +171,21 @@ Task<HttpResponsePtr> StorageApiHandler::handleMove(HttpRequestPtr tsp_req) {
 Task<HttpResponsePtr> StorageApiHandler::moveFile(const std::shared_ptr<drogon::orm::Transaction>& tsp_transaction, int64_t t_entity_id,
     int32_t t_user_id, bool t_is_admin, std::optional<int64_t> t_target_parent_id, std::optional<std::string> t_target_name) {
     // 1. Fetch current file state
-    auto file_res = t_is_admin ? co_await tsp_transaction->execSqlCoro(detail::kAdminFileMoveStateQuery, t_entity_id)
-                               : co_await tsp_transaction->execSqlCoro(detail::kUserFileMoveStateQuery, t_entity_id, t_user_id);
+    drogon::orm::Result file_res = t_is_admin
+                                       ? co_await tsp_transaction->execSqlCoro(detail::kAdminFileMoveStateQuery, t_entity_id)
+                                       : co_await tsp_transaction->execSqlCoro(detail::kUserFileMoveStateQuery, t_entity_id, t_user_id);
 
     if (file_res.empty()) {
         tsp_transaction->rollback();
         co_return createTypedResponse(BackendErrorResponse{"File not found or access denied", k404NotFound});
     }
 
-    const auto file_row = t_is_admin ? sgrn::orm::fromRow<detail::FileMoveStateRow, detail::kAdminFileMoveStateQuery>(file_res[0])
-                                     : sgrn::orm::fromRow<detail::FileMoveStateRow, detail::kUserFileMoveStateQuery>(file_res[0]);
-    const auto& file_user_id = file_row.user_id;
-    const auto& file_service_id = file_row.automated_service_id;
-    const auto& current_directory_id = file_row.directory_id;
+    const detail::FileMoveStateRow file_row =
+        t_is_admin ? sgrn::orm::fromRow<detail::FileMoveStateRow, detail::kAdminFileMoveStateQuery>(file_res[0])
+                   : sgrn::orm::fromRow<detail::FileMoveStateRow, detail::kUserFileMoveStateQuery>(file_res[0]);
+    const std::optional<int32_t>& file_user_id = file_row.user_id;
+    const std::optional<int32_t>& file_service_id = file_row.automated_service_id;
+    const std::optional<int64_t>& current_directory_id = file_row.directory_id;
 
     // 2. Short-circuit if no changes
     if (current_directory_id == t_target_parent_id && !t_target_name.has_value()) {
@@ -214,14 +217,15 @@ Task<HttpResponsePtr> StorageApiHandler::moveFile(const std::shared_ptr<drogon::
     if (t_target_name.has_value()) {
         const std::string raw_ext(sgrn::utils::strings::extractExtension(*t_target_name));
         if (!raw_ext.empty()) {
-            auto format_res = co_await services::storage::helpers::getFormat(tsp_transaction, raw_ext);
+            std::optional<drogon_model::sgrn::storage::Formats> format_res =
+                co_await services::storage::helpers::getFormat(tsp_transaction, raw_ext);
             if (format_res.has_value() && format_res->getExtension())
                 renamed_extension = *format_res->getExtension();
         }
     }
 
     // 5. Perform Update
-    auto update_res =
+    drogon::orm::Result update_res =
         (t_target_parent_id.has_value() && t_target_name.has_value())
             ? co_await tsp_transaction->execSqlCoro("UPDATE storage.files SET directory_id = $1, name = $2, extension = $3 WHERE id = $4",
                   *t_target_parent_id, *t_target_name, renamed_extension, t_entity_id)
@@ -246,19 +250,21 @@ Task<HttpResponsePtr> StorageApiHandler::moveFile(const std::shared_ptr<drogon::
 Task<HttpResponsePtr> StorageApiHandler::moveFolder(const std::shared_ptr<drogon::orm::Transaction>& tsp_transaction, int64_t t_entity_id,
     int32_t t_user_id, bool t_is_admin, std::optional<int64_t> t_target_parent_id, std::optional<std::string> t_target_name) {
     // 1. Fetch current folder state
-    auto dir_res = t_is_admin ? co_await tsp_transaction->execSqlCoro(detail::kAdminFolderMoveStateQuery, t_entity_id)
-                              : co_await tsp_transaction->execSqlCoro(detail::kUserFolderMoveStateQuery, t_entity_id, t_user_id);
+    drogon::orm::Result dir_res = t_is_admin
+                                      ? co_await tsp_transaction->execSqlCoro(detail::kAdminFolderMoveStateQuery, t_entity_id)
+                                      : co_await tsp_transaction->execSqlCoro(detail::kUserFolderMoveStateQuery, t_entity_id, t_user_id);
 
     if (dir_res.empty()) {
         tsp_transaction->rollback();
         co_return createTypedResponse(BackendErrorResponse{"Folder not found or access denied", k404NotFound});
     }
 
-    const auto dir_row = t_is_admin ? sgrn::orm::fromRow<detail::FolderMoveStateRow, detail::kAdminFolderMoveStateQuery>(dir_res[0])
-                                    : sgrn::orm::fromRow<detail::FolderMoveStateRow, detail::kUserFolderMoveStateQuery>(dir_res[0]);
-    const auto& dir_user_id = dir_row.user_id;
-    const auto& dir_service_id = dir_row.automated_service_id;
-    const auto& current_parent_id = dir_row.parent_id;
+    const detail::FolderMoveStateRow dir_row =
+        t_is_admin ? sgrn::orm::fromRow<detail::FolderMoveStateRow, detail::kAdminFolderMoveStateQuery>(dir_res[0])
+                   : sgrn::orm::fromRow<detail::FolderMoveStateRow, detail::kUserFolderMoveStateQuery>(dir_res[0]);
+    const std::optional<int32_t>& dir_user_id = dir_row.user_id;
+    const std::optional<int32_t>& dir_service_id = dir_row.automated_service_id;
+    const std::optional<int64_t>& current_parent_id = dir_row.parent_id;
     const std::string& current_path = dir_row.path;
 
     // 2. Short-circuit if no changes
@@ -287,9 +293,9 @@ Task<HttpResponsePtr> StorageApiHandler::moveFolder(const std::shared_ptr<drogon
             co_return createTypedResponse(BackendErrorResponse{"Target directory does not exist or access denied", k403Forbidden});
         }
 
-        const auto target = dir_service_id.has_value()
-                                ? sgrn::orm::fromRow<detail::DirectoryPathRow, detail::kServiceDirectoryPathQuery>((*target_res)[0])
-                                : sgrn::orm::fromRow<detail::DirectoryPathRow, detail::kUserDirectoryPathQuery>((*target_res)[0]);
+        const detail::DirectoryPathRow target =
+            dir_service_id.has_value() ? sgrn::orm::fromRow<detail::DirectoryPathRow, detail::kServiceDirectoryPathQuery>((*target_res)[0])
+                                       : sgrn::orm::fromRow<detail::DirectoryPathRow, detail::kUserDirectoryPathQuery>((*target_res)[0]);
         const std::string& target_path = target.path;
         const std::string descendant_prefix = current_path + "/";
         if (target_path == current_path || target_path.rfind(descendant_prefix, 0) == 0) {
@@ -299,17 +305,18 @@ Task<HttpResponsePtr> StorageApiHandler::moveFolder(const std::shared_ptr<drogon
     }
 
     // 4. Perform Update
-    auto update_res = (t_target_parent_id.has_value() && t_target_name.has_value())
-                          ? co_await tsp_transaction->execSqlCoro("UPDATE storage.directories SET parent_id = $1, name = $2 WHERE id = $3",
-                                *t_target_parent_id, *t_target_name, t_entity_id)
-                          : (t_target_parent_id.has_value()
-                                    ? co_await tsp_transaction->execSqlCoro(
-                                          "UPDATE storage.directories SET parent_id = $1 WHERE id = $2", *t_target_parent_id, t_entity_id)
-                                    : (t_target_name.has_value()
-                                              ? co_await tsp_transaction->execSqlCoro(
-                                                    "UPDATE storage.directories SET name = $1 WHERE id = $2", *t_target_name, t_entity_id)
-                                              : co_await tsp_transaction->execSqlCoro(
-                                                    "UPDATE storage.directories SET parent_id = NULL WHERE id = $1", t_entity_id)));
+    drogon::orm::Result update_res =
+        (t_target_parent_id.has_value() && t_target_name.has_value())
+            ? co_await tsp_transaction->execSqlCoro("UPDATE storage.directories SET parent_id = $1, name = $2 WHERE id = $3",
+                  *t_target_parent_id, *t_target_name, t_entity_id)
+            : (t_target_parent_id.has_value()
+                      ? co_await tsp_transaction->execSqlCoro(
+                            "UPDATE storage.directories SET parent_id = $1 WHERE id = $2", *t_target_parent_id, t_entity_id)
+                      : (t_target_name.has_value()
+                                ? co_await tsp_transaction->execSqlCoro(
+                                      "UPDATE storage.directories SET name = $1 WHERE id = $2", *t_target_name, t_entity_id)
+                                : co_await tsp_transaction->execSqlCoro(
+                                      "UPDATE storage.directories SET parent_id = NULL WHERE id = $1", t_entity_id)));
 
     if (update_res.affectedRows() == 0) {
         tsp_transaction->rollback();
@@ -321,7 +328,8 @@ Task<HttpResponsePtr> StorageApiHandler::moveFolder(const std::shared_ptr<drogon
 
 Task<HttpResponsePtr> StorageApiHandler::handleDelete(HttpRequestPtr tsp_req) {
     try {
-        auto session = tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+        ::sgrn::datastore::auth::SessionClaims session =
+            tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
         if (session.user.id <= 0) {
             co_return createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized});
         }
@@ -361,11 +369,11 @@ Task<HttpResponsePtr> StorageApiHandler::handleDelete(HttpRequestPtr tsp_req) {
             co_return createTypedResponse(BackendErrorResponse{"id must be a valid integer", k400BadRequest});
         }
 
-        auto db_res = storage_service_.getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = storage_service_.getDbClient();
         if (!db_res.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db_client = db_res.value();
+        drogon::orm::DbClientPtr db_client = db_res.value();
 
         if (type == "file") {
             co_return co_await deleteFile(db_client, entity_id, user_id, is_admin);
@@ -398,13 +406,13 @@ Task<HttpResponsePtr> StorageApiHandler::deleteFile(
                                                          "       ON udp.user_id = $2 AND udp.domain = f.domain "
                                                          "LEFT JOIN core.users u ON u.id = $2 "
                                                          "WHERE f.id = $1";
-    auto file_res = co_await tsp_db_client->execSqlCoro(kFileDeletePermissionQuery, t_entity_id, t_user_id);
+    drogon::orm::Result file_res = co_await tsp_db_client->execSqlCoro(kFileDeletePermissionQuery, t_entity_id, t_user_id);
 
     if (file_res.empty()) {
         co_return createTypedResponse(BackendErrorResponse{"File not found or access denied", k404NotFound});
     }
 
-    const auto fr = sgrn::orm::fromRow<detail::DeletePermissionRow, kFileDeletePermissionQuery>(file_res[0]);
+    const detail::DeletePermissionRow fr = sgrn::orm::fromRow<detail::DeletePermissionRow, kFileDeletePermissionQuery>(file_res[0]);
     const std::string domain_name = fr.domain.value_or("");
 
     if (!t_is_admin) {
@@ -429,33 +437,34 @@ Task<HttpResponsePtr> StorageApiHandler::deleteFile(
     static constexpr char kStoredObjectQuery[] =
         "SELECT o.id, o.bucket, o.key FROM storage.objects o JOIN storage.file_objects fo ON fo.object_id = o.id AND fo.part_index = 0 "
         "WHERE fo.file_id = $1";
-    auto file_meta = co_await tsp_db_client->execSqlCoro(kStoredObjectQuery, t_entity_id);
+    drogon::orm::Result file_meta = co_await tsp_db_client->execSqlCoro(kStoredObjectQuery, t_entity_id);
     if (file_meta.empty()) {
         co_return createTypedResponse(BackendErrorResponse{"File object not found", k404NotFound});
     }
 
-    const auto object = sgrn::orm::fromRow<detail::StoredObjectRow, kStoredObjectQuery>(file_meta[0]);
+    const detail::StoredObjectRow object = sgrn::orm::fromRow<detail::StoredObjectRow, kStoredObjectQuery>(file_meta[0]);
 
     // Crypto-shred if encrypted
     static constexpr char kFileEncryptionQuery[] = "SELECT key_id, is_encrypted FROM storage.files WHERE id = $1";
-    auto enc_rows = co_await tsp_db_client->execSqlCoro(kFileEncryptionQuery, t_entity_id);
+    drogon::orm::Result enc_rows = co_await tsp_db_client->execSqlCoro(kFileEncryptionQuery, t_entity_id);
     if (!enc_rows.empty()) {
-        const auto encryption = sgrn::orm::fromRow<detail::FileEncryptionRow, kFileEncryptionQuery>(enc_rows[0]);
+        const detail::FileEncryptionRow encryption = sgrn::orm::fromRow<detail::FileEncryptionRow, kFileEncryptionQuery>(enc_rows[0]);
         if (encryption.is_encrypted && encryption.key_id) {
-            auto ks = sgrn::datastore::crypto::getKeyStore();
+            sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore();
             if (ks) {
                 (void)ks->shred(*encryption.key_id);
             }
         }
     }
 
-    auto delete_res = co_await tsp_db_client->execSqlCoro("DELETE FROM storage.files WHERE id = $1", t_entity_id);
+    drogon::orm::Result delete_res = co_await tsp_db_client->execSqlCoro("DELETE FROM storage.files WHERE id = $1", t_entity_id);
     if (delete_res.affectedRows() == 0) {
         co_return createTypedResponse(BackendErrorResponse{"File deletion failed", k404NotFound});
     }
 
     // Check if the physical object is still referenced by other file records
-    auto obj_ref_res = co_await tsp_db_client->execSqlCoro("SELECT 1 FROM storage.file_objects WHERE object_id = $1 LIMIT 1", object.id);
+    drogon::orm::Result obj_ref_res =
+        co_await tsp_db_client->execSqlCoro("SELECT 1 FROM storage.file_objects WHERE object_id = $1 LIMIT 1", object.id);
     if (obj_ref_res.empty()) {
         // No more references — delete physical file from MinIO first, then remove the DB row.
         // Order matters: if MinIO delete fails we must not remove the DB record, otherwise
@@ -464,7 +473,7 @@ Task<HttpResponsePtr> StorageApiHandler::deleteFile(
         if (!s3) {
             co_return createTypedResponse(BackendErrorResponse{"Storage backend unavailable", drogon::k503ServiceUnavailable});
         }
-        auto s3_res = co_await s3->deleteFile(object.bucket, object.key);
+        Result<void, BackendError> s3_res = co_await s3->deleteFile(object.bucket, object.key);
         if (!s3_res.has_value()) {
             ERROR_LOG("Failed to delete physical object {}/{} from MinIO: {}", object.bucket, object.key, s3_res.error().message);
             co_return createTypedResponse(
@@ -488,13 +497,13 @@ Task<HttpResponsePtr> StorageApiHandler::deleteFolder(
                                                               "       ON udp.user_id = $2 AND udp.domain = d.domain "
                                                               "LEFT JOIN core.users u ON u.id = $2 "
                                                               "WHERE d.id = $1";
-    auto dir_res = co_await tsp_db_client->execSqlCoro(kDirectoryDeletePermissionQuery, t_entity_id, t_user_id);
+    drogon::orm::Result dir_res = co_await tsp_db_client->execSqlCoro(kDirectoryDeletePermissionQuery, t_entity_id, t_user_id);
 
     if (dir_res.empty()) {
         co_return createTypedResponse(BackendErrorResponse{"Folder not found or access denied", k404NotFound});
     }
 
-    const auto dr = sgrn::orm::fromRow<detail::DeletePermissionRow, kDirectoryDeletePermissionQuery>(dir_res[0]);
+    const detail::DeletePermissionRow dr = sgrn::orm::fromRow<detail::DeletePermissionRow, kDirectoryDeletePermissionQuery>(dir_res[0]);
     const std::string domain_name = dr.domain.value_or("");
 
     if (!t_is_admin) {
@@ -515,7 +524,7 @@ Task<HttpResponsePtr> StorageApiHandler::deleteFolder(
     }
 
     // NOTE: sub-files and sub-directories are removed by ON DELETE CASCADE.
-    auto delete_res = co_await tsp_db_client->execSqlCoro("DELETE FROM storage.directories WHERE id = $1", t_entity_id);
+    drogon::orm::Result delete_res = co_await tsp_db_client->execSqlCoro("DELETE FROM storage.directories WHERE id = $1", t_entity_id);
     if (delete_res.affectedRows() == 0) {
         co_return createTypedResponse(BackendErrorResponse{"Folder deletion failed", k404NotFound});
     }
@@ -531,13 +540,13 @@ Task<HttpResponsePtr> StorageApiHandler::handleCopy(HttpRequestPtr tsp_req) {
         }
         const DriveActor& actor = actor_opt.value();
 
-        sgrn::Result<detail::CopyItemRequest, std::string> req_res = parseTypedRequest<detail::CopyItemRequest>(tsp_req);
+        Result<detail::CopyItemRequest, std::string> req_res = parseTypedRequest<detail::CopyItemRequest>(tsp_req);
         if (req_res.hasError() || req_res->source_id <= 0) {
             co_return createTypedResponse(BackendErrorResponse{"Invalid JSON: positive source_id required", k400BadRequest});
         }
         const detail::CopyItemRequest& req = req_res.value();
 
-        sgrn::Result<drogon::orm::DbClientPtr, BackendError> db_res = storage_service_.getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = storage_service_.getDbClient();
         if (!db_res.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
@@ -763,7 +772,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCopy(HttpRequestPtr tsp_req) {
         std::optional<int64_t> dst_dir_id = req.target_parent_id;
 
         if (dst_dir_id.has_value()) {
-            auto dir_res = co_await db_client->execSqlCoro(
+            drogon::orm::Result dir_res = co_await db_client->execSqlCoro(
                 "SELECT user_id, automated_service_id, domain, domain_id FROM storage.directories WHERE id = $1", dst_dir_id.value());
             if (dir_res.empty()) {
                 co_return createTypedResponse(BackendErrorResponse{"Target directory not found", k404NotFound});
@@ -783,7 +792,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCopy(HttpRequestPtr tsp_req) {
                 co_return createTypedResponse(BackendErrorResponse{"Target directory access denied", k403Forbidden});
             }
         } else if (req.target_domain && !req.target_domain->empty()) {
-            auto dom_res = co_await db_client->execSqlCoro(
+            drogon::orm::Result dom_res = co_await db_client->execSqlCoro(
                 "SELECT id FROM core.domains WHERE name = $1 AND organisation = $2", req.target_domain.value(), actor.organisation);
             if (dom_res.empty()) {
                 co_return createTypedResponse(BackendErrorResponse{"Target domain not found", k404NotFound});
@@ -799,7 +808,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCopy(HttpRequestPtr tsp_req) {
 
         const std::string dst_name = (req.new_name.has_value() && !req.new_name.value().empty()) ? req.new_name.value() : src_name;
 
-        auto tx = co_await db_client->newTransactionCoro();
+        std::shared_ptr<drogon::orm::Transaction> tx = co_await db_client->newTransactionCoro();
         drogon::orm::Result ins_res = co_await tx->execSqlCoro("INSERT INTO storage.files "
                                                                "(name, user_id, automated_service_id, session_id, domain, domain_id, "
                                                                "directory_id, extension, key_id, is_encrypted, content_sha512) "
@@ -833,7 +842,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCopy(HttpRequestPtr tsp_req) {
 
 Task<HttpResponsePtr> StorageApiHandler::handleBulkAction(HttpRequestPtr tsp_req) {
     try {
-        auto actor_opt = resolveDriveActor(tsp_req);
+        std::optional<DriveActor> actor_opt = resolveDriveActor(tsp_req);
         if (!actor_opt) {
             co_return createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized});
         }
@@ -841,26 +850,26 @@ Task<HttpResponsePtr> StorageApiHandler::handleBulkAction(HttpRequestPtr tsp_req
         const int32_t user_id = actor_opt->user_id;
         const bool is_admin = actor_opt->is_admin;
 
-        auto req_res = parseTypedRequest<detail::BulkActionRequest>(tsp_req);
+        Result<detail::BulkActionRequest, std::string> req_res = parseTypedRequest<detail::BulkActionRequest>(tsp_req);
         if (req_res.hasError() || req_res->action.empty() || req_res->items.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"Invalid JSON: action and items array required", k400BadRequest});
         }
 
-        const auto& req = req_res.value();
+        const detail::BulkActionRequest& req = req_res.value();
         const std::string& action = req.action;
-        const auto& items = req.items;
+        const std::vector<detail::BulkItem>& items = req.items;
 
-        auto db_res = storage_service_.getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = storage_service_.getDbClient();
         if (!db_res.has_value())
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
-        auto db_client = db_res.value();
+        drogon::orm::DbClientPtr db_client = db_res.value();
 
         std::vector<detail::BulkResult> results;
         results.reserve(items.size());
         int success_count = 0;
 
         if (action == "delete") {
-            for (const auto& item : items) {
+            for (const detail::BulkItem& item : items) {
                 const int64_t id = item.numeric_id();
                 if (id < 0 || item.type.empty())
                     continue;
@@ -881,15 +890,15 @@ Task<HttpResponsePtr> StorageApiHandler::handleBulkAction(HttpRequestPtr tsp_req
             if (!req.target_parent_id.has_value()) {
                 co_return createTypedResponse(BackendErrorResponse{"target_parent_id required for move action", k400BadRequest});
             }
-            const auto& target_parent_id = req.target_parent_id;
+            const std::optional<int64_t>& target_parent_id = req.target_parent_id;
 
-            for (const auto& item : items) {
+            for (const detail::BulkItem& item : items) {
                 const int64_t id = item.numeric_id();
                 if (id < 0 || item.type.empty())
                     continue;
                 const std::string& type = item.type;
 
-                auto transaction = co_await db_client->newTransactionCoro();
+                std::shared_ptr<drogon::orm::Transaction> transaction = co_await db_client->newTransactionCoro();
                 HttpResponsePtr res;
                 if (type == "file")
                     res = co_await moveFile(transaction, id, user_id, is_admin, target_parent_id, std::nullopt);

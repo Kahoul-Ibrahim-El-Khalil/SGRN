@@ -55,7 +55,7 @@ using namespace detail;
 
 static Task<void> rollbackEncryptedUpload(sgrn::datastore::plugins::aws::S3Client* s3, const drogon::orm::DbClientPtr& db,
     const std::string& bucket, const std::string& obj_key, const std::string& key_id, int64_t object_id, std::optional<int64_t> file_id) {
-    if (auto ks = sgrn::datastore::crypto::getKeyStore())
+    if (sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore())
         (void)ks->shred(key_id);
     if (file_id)
         co_await db->execSqlCoro("DELETE FROM storage.files WHERE id = $1", *file_id);
@@ -70,16 +70,16 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
     CO_RETURN_IF(upload_id.empty(), createTypedResponse(BackendErrorResponse{"upload_id is required", k400BadRequest}));
 
     try {
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         // -- 1. Load and validate session
-        auto s_rows = co_await db->execSqlCoro(kUploadCompletionQuery, upload_id);
+        drogon::orm::Result s_rows = co_await db->execSqlCoro(kUploadCompletionQuery, upload_id);
         if (s_rows.empty())
             co_return createTypedResponse(BackendErrorResponse{"Upload session not found", k404NotFound});
 
-        const auto s = sgrn::orm::fromRow<UploadSessionCompletionRow, kUploadCompletionQuery>(s_rows[0]);
+        const UploadSessionCompletionRow s = sgrn::orm::fromRow<UploadSessionCompletionRow, kUploadCompletionQuery>(s_rows[0]);
         const SessionActor actor = sessionActor(tsp_req);
         const bool is_uploader = (s.user_id && actor.user_id && *s.user_id == *actor.user_id) ||
                                  (s.automated_service_id && actor.service_id && *s.automated_service_id == *actor.service_id);
@@ -122,15 +122,15 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
         }
 
         // -- 2. Recover streaming pipeline state
-        auto state = getOrCreateUploadState(upload_id, mime_type, kCompressionLevel);
+        std::shared_ptr<UploadSessionState> state = getOrCreateUploadState(upload_id, mime_type, kCompressionLevel);
 
         CO_RETURN_IF(!state, createTypedResponse(BackendErrorResponse{"Failed to recover upload stream state", k500InternalServerError}));
 
-        auto s3_res = storage_service_.S3Client();
+        Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res = storage_service_.S3Client();
 
         CO_RETURN_IF(s3_res.hasError(),
             createTypedResponse(BackendErrorResponse{fmt::format("S3 unavailable: {}", s3_res.error().message), k500InternalServerError}));
-        auto* s3 = s3_res.value();
+        sgrn::datastore::plugins::aws::S3Client* s3 = s3_res.value();
         const services::storage::StorageConfig live_cfg = services::storage::currentStorageConfig();
         const std::string bucket = live_cfg.default_bucket;
 
@@ -139,13 +139,13 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
                                                 "FROM storage.upload_chunks uc "
                                                 "JOIN storage.objects o ON o.id = uc.object_id "
                                                 "WHERE uc.upload_id = $1 AND uc.object_id IS NOT NULL";
-        auto seg_rows = co_await db->execSqlCoro(kSegmentQuery, upload_id);
+        drogon::orm::Result seg_rows = co_await db->execSqlCoro(kSegmentQuery, upload_id);
 
         std::map<int32_t, int64_t> existing_segs;
-        for (const auto& row : sgrn::orm::fromResult<ExistingSegmentRow, kSegmentQuery>(seg_rows)) {
+        for (const ExistingSegmentRow& row : sgrn::orm::fromResult<ExistingSegmentRow, kSegmentQuery>(seg_rows)) {
             const std::string& key = row.key;
             const int64_t oid = row.object_id;
-            auto slash = key.rfind('/');
+            const size_t slash = key.rfind('/');
             if (slash != std::string::npos) {
                 try {
                     existing_segs.emplace(std::stoi(key.substr(slash + 1)), oid);
@@ -174,7 +174,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
 
         if (!state->seg_buf.empty()) {
             int32_t seg_idx = state->next_seg_idx++;
-            auto flush_res = co_await flushSegment(s3, db, bucket, upload_id, seg_idx, state->seg_buf, mime_type, state->server_compressed);
+            Result<int64_t, BackendError> flush_res =
+                co_await flushSegment(s3, db, bucket, upload_id, seg_idx, state->seg_buf, mime_type, state->server_compressed);
             if (flush_res.hasError()) {
                 removeUploadState(upload_id);
                 co_return createTypedResponse(BackendErrorResponse{
@@ -213,15 +214,16 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
         // -- 5b. Content sniffing (skipped when the server compressed the payload)
         std::string sniffed_ext;
         if (!server_compressed) {
-            auto s3_res2 = storage_service_.S3Client();
+            Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res2 = storage_service_.S3Client();
             if (s3_res2.has_value()) {
-                auto* s3_sniff = s3_res2.value();
+                sgrn::datastore::plugins::aws::S3Client* s3_sniff = s3_res2.value();
                 std::string first_key = existing_segs.empty() ? "" : "pending/" + upload_id + "/0";
                 if (!first_key.empty()) {
-                    auto content_res = co_await s3_sniff->getObjectResponse(bucket, first_key, 4096);
+                    Result<sgrn::datastore::plugins::aws::S3Response, BackendError> content_res =
+                        co_await s3_sniff->getObjectResponse(bucket, first_key, 4096);
                     if (content_res.has_value()) {
                         std::string_view preview = content_res->body.substr(0, std::min<size_t>(content_res->body.size(), 4096));
-                        auto sniff_res = sgrn::utils::file_signature::sniffExtension(preview);
+                        std::optional<std::string> sniff_res = sgrn::utils::file_signature::sniffExtension(preview);
                         if (sniff_res.has_value()) {
                             sniffed_ext = *sniff_res;
                         }
@@ -239,7 +241,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
             std::transform(sniffed_lower.begin(), sniffed_lower.end(), sniffed_lower.begin(),
                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             if (!sgrn::utils::file_signature::isCompatibleSniffedFormat(declared_lower, sniffed_lower)) {
-                auto format_res = co_await services::storage::helpers::getFormat(db, sniffed_lower);
+                std::optional<drogon_model::sgrn::storage::Formats> format_res =
+                    co_await services::storage::helpers::getFormat(db, sniffed_lower);
                 if (format_res.has_value()) {
                     co_return createTypedResponse(
                         BackendErrorResponse{fmt::format("Content type mismatch: file content appears to be '{}' but was declared as '{}'",
@@ -255,17 +258,17 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
         std::string final_obj_key;
 
         if (is_encrypted) {
-            auto key_store = sgrn::datastore::crypto::getKeyStore();
+            sgrn::datastore::crypto::SqliteKeyProvider* key_store = sgrn::datastore::crypto::getKeyStore();
             if (!key_store)
                 co_return createTypedResponse(BackendErrorResponse{"Key store is not initialized", k500InternalServerError});
 
             // Ciphertext must NEVER share the content-addressed "uploads/<hash>/" namespace.
             final_obj_key = "enc/" + upload_id + "/0";
 
-            auto pending_res = key_store->createPending(final_obj_key);
+            Result<sgrn::utils::crypto::KeyRecord> pending_res = key_store->createPending(final_obj_key);
             CO_RETURN_IF(pending_res.hasError(),
                 createTypedResponse(BackendErrorResponse{"Failed to create key record: " + pending_res.error(), k500InternalServerError}));
-            auto key_rec = std::move(pending_res.value());
+            sgrn::utils::crypto::KeyRecord key_rec = std::move(pending_res.value());
             final_key_id = key_rec.key_id;
 
             co_await db->execSqlCoro("UPDATE storage.upload_sessions SET pending_key_id = $1 WHERE id = $2", final_key_id, upload_id);
@@ -273,7 +276,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
             std::string payload_to_encrypt;
             for (const auto& [old_seg_idx, old_obj_id] : existing_segs) {
                 std::string prov_key = "pending/" + upload_id + "/" + std::to_string(old_seg_idx);
-                auto get_res = co_await s3->getObjectContent(bucket, prov_key);
+                Result<std::string, BackendError> get_res = co_await s3->getObjectContent(bucket, prov_key);
                 if (get_res.hasError()) {
                     (void)key_store->shred(final_key_id);
                     co_return createTypedResponse(BackendErrorResponse{"Failed to read segment for encryption", k500InternalServerError});
@@ -282,14 +285,15 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
             }
 
             std::span<const uint8_t> plain_span(reinterpret_cast<const uint8_t*>(payload_to_encrypt.data()), payload_to_encrypt.size());
-            auto enc_res = sgrn::utils::crypto::encryptBuffer(plain_span, key_rec.dek, final_key_id, key_rec.chunk_size);
+            Result<std::vector<uint8_t>> enc_res =
+                sgrn::utils::crypto::encryptBuffer(plain_span, key_rec.dek, final_key_id, key_rec.chunk_size);
             if (enc_res.hasError()) {
                 (void)key_store->shred(final_key_id);
                 co_return createTypedResponse(BackendErrorResponse{"Encryption failed: " + enc_res.error(), k500InternalServerError});
             }
-            const auto& ciphertext = enc_res.value();
+            const std::vector<uint8_t>& ciphertext = enc_res.value();
 
-            auto put_res = co_await s3->uploadFromMemory(bucket, final_obj_key,
+            Result<void, BackendError> put_res = co_await s3->uploadFromMemory(bucket, final_obj_key,
                 std::string(reinterpret_cast<const char*>(ciphertext.data()), ciphertext.size()), "application/octet-stream");
             if (put_res.hasError()) {
                 (void)key_store->shred(final_key_id);
@@ -303,7 +307,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
             }
 
             std::string ct_sha;
-            auto sha_res =
+            Result<std::string> sha_res =
                 sgrn::utils::computeSha512Data(std::string_view(reinterpret_cast<const char*>(ciphertext.data()), ciphertext.size()),
                     sgrn::utils::HashEncoding::base64url);
             if (sha_res.hasValue()) {
@@ -312,7 +316,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
             // Record the zstd layer so the read path knows to decompress after decrypting.
             std::optional<std::string> comp_alg = server_compressed ? std::optional<std::string>("zstd") : std::nullopt;
             std::optional<int32_t> comp_lvl = server_compressed ? std::optional<int32_t>(kCompressionLevel) : std::nullopt;
-            auto obj_res = co_await db->execSqlCoro(
+            drogon::orm::Result obj_res = co_await db->execSqlCoro(
                 "INSERT INTO storage.objects (bucket, key, size, original_size, sha512, is_compressed, compression_algorithm, "
                 "compression_level, upload_mode) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'single') RETURNING id",
                 bucket, final_obj_key, static_cast<int64_t>(ciphertext.size()), original_bytes, ct_sha, server_compressed, comp_alg,
@@ -324,7 +328,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
                 std::string prov_key = "pending/" + upload_id + "/" + std::to_string(old_seg_idx);
                 std::string final_key = "uploads/" + file_hash + "/" + std::to_string(part_idx);
 
-                auto dedup_rows =
+                drogon::orm::Result dedup_rows =
                     co_await db->execSqlCoro("SELECT id FROM storage.objects WHERE bucket = $1 AND key = $2", bucket, final_key);
 
                 int64_t final_obj_id = 0;
@@ -333,7 +337,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
                     co_await s3->deleteFile(bucket, prov_key);
                     co_await db->execSqlCoro("DELETE FROM storage.objects WHERE id = $1", old_obj_id);
                 } else {
-                    auto copy_res = co_await s3->copyFile(bucket, prov_key, bucket, final_key);
+                    Result<void, BackendError> copy_res = co_await s3->copyFile(bucket, prov_key, bucket, final_key);
                     CO_RETURN_IF(copy_res.hasError(),
                         createTypedResponse(BackendErrorResponse{
                             fmt::format("Failed to rename segment {}: {}", part_idx, copy_res.error().message), k500InternalServerError}));
@@ -359,13 +363,14 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
             virtual_file_path += filename;
         }
 
-        auto dir_res = co_await services::storage::helpers::resolveDirectoryPath(
+        Result<std::optional<int64_t>, BackendError> dir_res = co_await services::storage::helpers::resolveDirectoryPath(
             db, owner_user, owner_service, owner_session, virtual_file_path, domain_str);
         std::optional<int64_t> directory_id = (dir_res.hasValue() && dir_res.value().has_value()) ? dir_res.value() : std::nullopt;
 
-        auto file_res = co_await services::storage::helpers::insertFile(db, filename, final_segments[0].second, owner_user, owner_service,
-            owner_session, ext, directory_id, domain_str, is_encrypted ? std::optional<std::string>(final_key_id) : std::nullopt,
-            is_encrypted, services::storage::currentStorageConfig().versioning_enabled);
+        Result<int64_t, BackendError> file_res =
+            co_await services::storage::helpers::insertFile(db, filename, final_segments[0].second, owner_user, owner_service,
+                owner_session, ext, directory_id, domain_str, is_encrypted ? std::optional<std::string>(final_key_id) : std::nullopt,
+                is_encrypted, services::storage::currentStorageConfig().versioning_enabled);
         if (file_res.hasError()) {
             if (is_encrypted)
                 co_await rollbackEncryptedUpload(s3, db, bucket, final_obj_key, final_key_id, final_segments[0].second, std::nullopt);
@@ -377,12 +382,12 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
         const int64_t file_id = file_res.value();
 
         if (is_encrypted) {
-            auto ks = sgrn::datastore::crypto::getKeyStore();
+            sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore();
             if (!ks) {
                 co_await rollbackEncryptedUpload(s3, db, bucket, final_obj_key, final_key_id, final_segments[0].second, file_id);
                 co_return createTypedResponse(BackendErrorResponse{"Key store is not initialized", k500InternalServerError});
             }
-            auto act_res = ks->activate(final_key_id, std::to_string(file_id));
+            Result<void> act_res = ks->activate(final_key_id, std::to_string(file_id));
             if (act_res.hasError()) {
                 // A file whose key never activates is undecryptable: do not leave it behind.
                 SGRN_ERROR("StorageUpload", "Key activation failed for key {}: {}", final_key_id, act_res.error());
@@ -400,10 +405,10 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
                 file_id, obj_id, pidx, seg_role);
         }
 
-        const auto version_cfg = services::storage::currentStorageConfig();
+        const services::storage::StorageConfig version_cfg = services::storage::currentStorageConfig();
         if (version_cfg.versioning_enabled) {
-            auto version_res = co_await services::storage::commitFileVersion(db, file_id, file_hash, original_bytes, is_encrypted,
-                is_encrypted ? std::optional<std::string>(final_key_id) : std::nullopt, owner_user, owner_service,
+            Result<void, BackendError> version_res = co_await services::storage::commitFileVersion(db, file_id, file_hash, original_bytes,
+                is_encrypted, is_encrypted ? std::optional<std::string>(final_key_id) : std::nullopt, owner_user, owner_service,
                 version_cfg.versioning_snapshot_interval);
 
             CO_RETURN_IF(version_res.hasError(), createTypedResponse(BackendErrorResponse{version_res.error()}));
@@ -446,17 +451,18 @@ Task<HttpResponsePtr> StorageApiHandler::handleAbortUploadSession(HttpRequestPtr
     CO_RETURN_IF(upload_id.empty(), createTypedResponse(BackendErrorResponse{"upload_id is required", k400BadRequest}));
 
     try {
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
 
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
 
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         const SessionActor actor = sessionActor(tsp_req);
 
-        auto res = co_await db->execSqlCoro("UPDATE storage.upload_sessions SET status = 'aborted', updated_at = NOW() WHERE id = $1 "
-                                            "AND (user_id = $2 OR automated_service_id = $3)",
-            upload_id, actor.user_id, actor.service_id);
+        drogon::orm::Result res =
+            co_await db->execSqlCoro("UPDATE storage.upload_sessions SET status = 'aborted', updated_at = NOW() WHERE id = $1 "
+                                     "AND (user_id = $2 OR automated_service_id = $3)",
+                upload_id, actor.user_id, actor.service_id);
 
         CO_RETURN_IF(res.affectedRows() == 0, createTypedResponse(BackendErrorResponse{"Upload session not found", k404NotFound}));
 

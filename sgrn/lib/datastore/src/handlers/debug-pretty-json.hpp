@@ -24,9 +24,9 @@ inline std::string debugPrettyJson(const Json::Value& t_val, int t_indent = 0) {
     switch (t_val.type()) {
         case Json::objectValue: {
             out += "{\n";
-            const auto& members = t_val.getMemberNames();
+            const Json::Value::Members& members = t_val.getMemberNames();
             for (size_t i = 0; i < members.size(); ++i) {
-                const auto& key = members[i];
+                const std::string& key = members[i];
                 out += child_indent;
                 out += K;
                 out += key;

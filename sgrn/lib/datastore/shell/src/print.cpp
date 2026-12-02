@@ -6,109 +6,75 @@
 namespace sgrn::datastore::shell
 {
 void DatastoreShell::printHelp() {
-    fmt::print("datastore-shell — navigate the SGRN datastore API like a filesystem & AngelScript REPL.\n");
-    fmt::print(styleHeader(), "\nUnix-style Commands:\n");
-    fmt::print("  connect [--url URL] [--token T --secret S | --email E [--password P] | --session-token S] [URL]\n"
-               "                                               sign in (mode picked from credentials)\n"
-               "  login [--email E]                            interactive user sign-in (prompts, password hidden)\n"
-               "  orgs                                           list organisations\n"
-               "  domains                                          list your organisation's domains\n"
-               "  pwd                                                print remote working directory\n"
-               "  ls [PATH]                                          list folders/ and files\n"
-               "  cd <PATH>                                          change directory (.. and . work, never above /)\n"
-               "  cat <FILE>                                         print a remote file to stdout\n"
-               "  get <REMOTE> [LOCAL]                               download (default: basename)\n"
-               "  put <LOCAL> [REMOTE]                               upload (default remote: cwd/basename)\n"
-               "  mkdir <PATH>                                       create a folder\n"
-               "  mv <SRC> <DST>                                     move/rename (dst dir keeps basename)\n"
-               "  rm [-r] <PATH>                                     delete (refuses /; dirs need -r)\n"
-               "  tree [PATH]                                        recursive listing\n"
-               "  du [PATH]                                          recursive byte total\n"
-               "  session                                            show url, auth, session and cwd\n"
-               "  logout                                             revoke server session, drop local state\n"
-               "  passwd [--old O --new N]                           change password (prompts hidden, min 8 chars)\n"
-               "  whoami                                             show current user info as JSON\n"
-               "  statuses <ORG>                                     valid account statuses for an org\n"
-               "  users                                              list users (admin)\n"
-               "  useradd --first F --family F --email E --password P --org O --status S [--phone P --domain D]\n"
-               "                                               register a user (admin)\n"
-               "  services                                           list automated services, tokens masked (admin)\n"
-               "  service-add --name N [--org O --kind K --domain D]  register a service, prints credentials once (admin)\n"
-               "  service-token-rotate <ID-or-NAME>                  rotate a service token, prints once (admin)\n"
-               "  stats                                              storage stats as JSON\n"
-               "  info | constraints                                 storage info/constraints as JSON\n"
-               "  storage-overview [--max-pages N]                   garage vs DB census per bucket (admin)\n"
-               "  storage-orphans [--bucket B] [--prefix P] [--limit N]\n"
-               "                                               list garage-only garbage + DB rows missing objects (admin)\n"
-               "  storage-purge [--bucket B] [--prefix P | KEY...] [--limit N] [--execute]\n"
-               "                                               delete garage-only keys (dry run unless --execute) (admin)\n"
-               "  storage-search [--bucket B] <HASH> | --prefix PREFIX\n"
-               "                                               find object by content hash: DB refs + garage stat (admin)\n"
-               "  zip <REMOTE-DIR> [LOCAL.zip]                       download a folder as zip\n"
-               "  versions <FILE>                                    list a file's versions (user login; newest first)\n"
-               "  version-get <FILE> <N> [LOCAL]                     download version N (default: name.vN.ext)\n"
-               "  version-restore <FILE> <N> [--comment TEXT]        make version N the new current version (history is kept)\n"
-               "  version-prune <FILE> --keep N [--execute]          delete all but the newest N versions (dry run unless --execute)\n"
-               "  rput <LOCAL> [REMOTE] [--chunk-size BYTES]         resumable chunked upload with progress bar\n"
-               "  upload-status <UPLOAD-ID>                          show resumable upload session status\n"
-               "  upload-abort <UPLOAD-ID>                           abort and cancel a resumable upload session\n"
-               "  sessions                                           list live authenticated sessions (admin)\n"
-               "  webhooks                                           list registered webhook endpoints (admin)\n"
-               "  webhook-add <URL> [--secret S]                     register a new webhook for session events (admin)\n"
-               "  webhook-del <ID>                                   remove a webhook by ID (admin)\n"
-               "  perms [--email E] [--domain D] [--user-id ID]      list domain permissions (admin)\n"
-               "  perm-grant <USER> <DOMAIN> [--subpath P] [--read|--no-read] [--write|--no-write] [--delete|--no-delete] "
-               "[--index|--no-index] [--search|--no-search]\n"
-               "                                               grant/update domain permissions (admin)\n"
-               "  perm-revoke <ID>                                   revoke a domain permission by ID (admin)\n"
-               "  index-status [--domain D] [--path P] [--file-id ID]\n"
-               "                                               show indexing document counts / status\n"
-               "  index-queue [--status S] [--domain D] [--limit N] [--cursor ID]\n"
-               "                                               list indexing jobs queue\n"
-               "  index-bootstrap [--domain D] [--path P] [--file-id ID]\n"
-               "                                               enqueue unindexed files into documents\n"
-               "  index-file <FILE-ID-or-PATH> [--force]             extract & index a single file\n"
-               "  index-pending [--domain D] [--path P] [--limit N]  process pending indexing jobs\n"
-               "  index-rm <FILE-ID-or-PATH>                         remove a file from the search index\n"
-               "  search <QUERY> [--domain D] [--mode fts|trigram] [--limit N] [--offset N]\n"
-               "                                               full-text or trigram search across indexed files\n"
-               "  scope [personal|users|automated-services|domain|auto]\n"
-               "                                               show/switch namespace scope\n"
-               "  switch scope [NAME]                              reset/switch namespace scope (empty = auto)\n"
-               "  !<cmd>                                             execute local shell command\n"
-               "  <cmd> | <cmd> [> FILE|VAR]                           pipe shell commands (cat <REMOTE> injects remote bytes)\n"
-               "  $VAR / ${{VAR}}                                    expand REPL variable (string/numeric; $$ escapes)\n"
-               "  help                                               this text\n"
-               "  quit | exit                                        leave the shell\n");
-    fmt::print(styleHeader(), "\nAngelScript Functions & Admin API:\n");
-    fmt::print("  connectService(url, token, secret)\n"
-               "  loginUser(url, email, password)\n"
-               "  logout()\n"
-               "  createUser(first, family, email, password, org, status) -> string\n"
-               "  listUsers()\n"
-               "  createService(name, org) -> string\n"
-               "  listServices()\n"
-               "  rotateServiceToken(nameOrId) -> string\n"
-               "  listOrgs()\n"
-               "  listDomains()\n"
-               "  listStatuses(org)\n"
-               "  whoami() -> string\n"
-               "  storageStats() -> string\n"
-               "  storageInfo() -> string\n"
-               "  changePassword(oldPw, newPw)\n"
-               "  setScope(scopeName)\n"
-               "  getScope() -> string\n"
-               "  currentPath() -> string\n"
-               "  sessionInfo()\n"
-               "  isConnected() -> bool\n"
-               "  rput(localPath, remotePath, chunkSizeBytes, encrypt=false) -> string   resumable upload\n"
-               "  sessions() -> string                                     live session JSON (admin)\n"
-               "  webhooks() -> string                                     webhook list JSON (admin)\n"
-               "  webhookAdd(url, secret) -> string                        register webhook (admin)\n"
-               "  webhookDel(id)                                           remove webhook by ID (admin)\n"
-               "\n"
-               "Script Execution: datastore-shell script.as [args...]\n"
-               "Env: SGRN_DATASTORE_URL/TOKEN/SECRET/EMAIL/PASSWORD/SESSION_TOKEN\n");
+    auto section = [](std::string_view title) { fmt::print(styleAccent(), "\n{}\n", title); };
+
+    fmt::print(styleHeader(), "datastore-shell");
+    fmt::print(styleDim(), " — SGRN Datastore CLI & AngelScript REPL\n");
+
+    section("Shell Commands");
+    const std::vector<std::vector<std::string>> cmd_rows = {
+        {"Session", "connect [--url URL] [--email E --password P]", "sign in (--insecure / --ca-cert supported)"},
+        {"", "connect --token T --secret S | --session-token S", "sign in as automated service or token"},
+        {"", "login [--email E]", "interactive user sign-in (password hidden)"},
+        {"", "session | whoami | logout", "inspect session or sign out"},
+        {"", "passwd [--old O --new N]", "change password (min 8 chars)"},
+        {"", "scope [personal|users|automated-services|domain]", "show or switch namespace scope"},
+        {"Drive", "ls [PATH]  |  tree [PATH]  |  du [PATH]", "list folders/files or recursive usage"},
+        {"", "cd <PATH>  |  pwd  |  mkdir <PATH>", "navigate or create virtual folders"},
+        {"", "mv <SRC> <DST>  |  rm [-r] <PATH>", "move/rename or delete files/folders"},
+        {"", "cat <FILE>  |  get <REMOTE> [LOCAL]", "print or download a file"},
+        {"", "put <LOCAL> [REMOTE]  |  zip <DIR> [LOCAL.zip]", "upload a file or download folder as ZIP"},
+        {"", "rput <LOCAL> [REMOTE] [--chunk-size B] [--encrypt]", "resumable chunked upload with progress"},
+        {"", "upload-status <ID>  |  upload-abort <ID>", "inspect or cancel resumable upload"},
+        {"Versioning", "versions <FILE>", "list immutable versions (newest first)"},
+        {"", "version-get <FILE> <N> [LOCAL]", "download historical version N"},
+        {"", "version-restore <FILE> <N> [--comment TEXT]", "promote version N to new current"},
+        {"", "version-prune <FILE> --keep N [--execute]", "prune older versions (dry-run by default)"},
+        {"Search", "search <QUERY> [--domain D] [--mode fts|trigram]", "full-text or trigram document search"},
+        {"", "index-status | index-queue | index-bootstrap", "inspect or populate indexing queue"},
+        {"", "index-file <ID|PATH> [--force] | index-pending", "extract & index documents"},
+        {"", "index-rm <ID|PATH>", "remove document from search index"},
+        {"Admin", "orgs | domains | statuses <ORG>", "list organisations, domains, or statuses"},
+        {"", "users | useradd ...", "list or register users"},
+        {"", "services | service-add ... | service-token-rotate", "manage automated services & tokens"},
+        {"", "perms | perm-grant ... | perm-revoke <ID>", "manage domain permissions"},
+        {"", "sessions | webhooks | webhook-add | webhook-del", "live sessions & event webhooks"},
+        {"", "storage-overview | storage-orphans | storage-purge", "Garage vs DB census & orphan cleanup"},
+        {"", "storage-search <HASH | --prefix P> | stats | info", "hash lookup, stats & server constraints"},
+        {"Scripting", "!<cmd>  |  <cmd> | <cmd> [> FILE|VAR]  |  $VAR", "shell escape, pipelines & REPL variables"},
+        {"", "help  |  quit | exit", "show this help or exit"},
+    };
+    printTable({"Category", "Command", "Description"}, cmd_rows, {}, {styleWarn(), styleDir(), styleDim()});
+
+    section("AngelScript Functions & Admin API");
+    const std::vector<std::vector<std::string>> api_rows = {
+        {"connectService(url, token, secret)", "sign in as automated service"},
+        {"loginUser(url, email, password)", "sign in with email and password"},
+        {"logout()", "close current session"},
+        {"whoami() -> string", "current authenticated identity"},
+        {"sessionInfo()", "print active session details"},
+        {"isConnected() -> bool", "check active connection state"},
+        {"changePassword(oldPw, newPw)", "update user password"},
+        {"setScope(scopeName) / getScope() -> string", "switch or query namespace scope"},
+        {"currentPath() -> string", "current virtual drive working directory"},
+        {"rput(localPath, remotePath, chunkSizeBytes, encrypt=false) -> string", "resumable chunked upload"},
+        {"createUser(first, family, email, pw, org, status) -> string", "register user (admin)"},
+        {"listUsers() / listOrgs() / listDomains() / listStatuses(org)", "query directory entities (admin)"},
+        {"createService(name, org) / listServices() / rotateServiceToken(id)", "manage automated services (admin)"},
+        {"storageStats() -> string / storageInfo() -> string", "storage usage & server constraints"},
+        {"sessions() -> string", "live session JSON (admin)"},
+        {"webhooks() -> string", "webhook list JSON (admin)"},
+        {"webhookAdd(url, secret) -> string", "register webhook (admin)"},
+        {"webhookDel(id)", "remove webhook by ID (admin)"},
+    };
+    printTable({"Function", "Description"}, api_rows, {}, {styleString(), styleDim()});
+
+    section("CLI & Environment");
+    const std::vector<std::vector<std::string>> env_rows = {
+        {"Script Execution", "datastore-shell script.as [args...]"},
+        {"Environment Vars", "SGRN_DATASTORE_URL, TOKEN, SECRET, EMAIL, PASSWORD, SESSION_TOKEN"},
+    };
+    printTable({"Topic", "Usage"}, env_rows, {}, {styleWarn(), styleDim()});
 }
 
 } // namespace sgrn::datastore::shell

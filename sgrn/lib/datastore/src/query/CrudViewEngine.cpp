@@ -31,7 +31,8 @@ namespace
 // --- whitelist lookups -----------------------------------------------------
 
 const Field* findField(const CrudViewSpec& t_spec, std::string_view t_name) {
-    auto it = std::find_if(t_spec.fields.begin(), t_spec.fields.end(), [&](const Field& f) { return f.name == t_name; });
+    const std::span<const Field>::iterator it =
+        std::find_if(t_spec.fields.begin(), t_spec.fields.end(), [&](const Field& f) { return f.name == t_name; });
     return it == t_spec.fields.end() ? nullptr : &(*it);
 }
 
@@ -63,11 +64,11 @@ std::optional<std::pair<Op, std::string>> splitOpValue(const std::string& t_raw)
         {"like", Op::Like},
         {"in", Op::In},
     };
-    auto dot = t_raw.find('.');
+    const std::size_t dot = t_raw.find('.');
     if (dot == std::string::npos) {
         return std::nullopt;
     }
-    auto it = kOps.find(t_raw.substr(0, dot));
+    const std::unordered_map<std::string, Op>::const_iterator it = kOps.find(t_raw.substr(0, dot));
     if (it == kOps.end()) {
         return std::nullopt;
     }
@@ -322,7 +323,7 @@ std::optional<int64_t> parseIntegerLiteral(const std::string& t_in, bool t_big) 
 // strings; anything else — booleans, non-integral reals, null, containers,
 // non-numeric or out-of-range strings — is a 400. Renders the canonical
 // decimal form Postgres casts implicitly.
-sgrn::Result<std::string> integerBind(std::string_view t_field, const Json::Value& t_value, bool t_big) {
+Result<std::string> integerBind(std::string_view t_field, const Json::Value& t_value, bool t_big) {
     const FieldType type = t_big ? FieldType::BigInt : FieldType::Int;
     auto fail = [&]() {
         return ::sgrn::Error(fmt::format("Field '{}' expects {} but got {}", t_field, fieldTypeName(type), jsonTypeName(t_value)));
@@ -341,7 +342,7 @@ sgrn::Result<std::string> integerBind(std::string_view t_field, const Json::Valu
         return std::to_string(u);
     }
     if (t_value.isString()) {
-        auto parsed = parseIntegerLiteral(t_value.asString(), t_big);
+        std::optional<int64_t> parsed = parseIntegerLiteral(t_value.asString(), t_big);
         if (!parsed.has_value())
             return fail();
         return std::to_string(parsed.value());
@@ -374,7 +375,7 @@ std::string selectList(const CrudViewSpec& t_spec) {
     std::string out{std::string(t_spec.pk.name)};
     out += ", ";
     out += std::string(t_spec.tenant_column);
-    for (const auto& f : t_spec.fields) {
+    for (const Field& f : t_spec.fields) {
         if (f.name == t_spec.pk.name || f.name == t_spec.tenant_column) {
             continue;
         }
@@ -399,12 +400,13 @@ drogon::Task<void> auditCrudMutation(const drogon::HttpRequestPtr& tsp_req, cons
         int32_t actor_id = 0;
         std::string actor_name;
         if (tsp_req && tsp_req->attributes()->find("auth_context")) {
-            const auto& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
+            const filters::AuthContext& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
             org = auth.user.organisation;
             actor_id = auth.user.id;
             actor_name = auth.user.email;
         } else if (tsp_req && tsp_req->attributes()->find("session_claims")) {
-            const auto& user = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user;
+            const ::sgrn::datastore::auth::SessionUserInfo& user =
+                tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user;
             org = user.organisation;
             actor_id = user.id;
             actor_name = user.email;
@@ -412,7 +414,7 @@ drogon::Task<void> auditCrudMutation(const drogon::HttpRequestPtr& tsp_req, cons
             co_return;
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return;
         }
@@ -429,7 +431,7 @@ drogon::Task<void> auditCrudMutation(const drogon::HttpRequestPtr& tsp_req, cons
 
 } // namespace
 
-sgrn::Result<std::string> fieldValueToBind(std::string_view t_field_name, FieldType t_type, const Json::Value& t_value) {
+Result<std::string> fieldValueToBind(std::string_view t_field_name, FieldType t_type, const Json::Value& t_value) {
     switch (t_type) {
         case FieldType::Int:
             return integerBind(t_field_name, t_value, /*big=*/false);
@@ -462,7 +464,7 @@ sgrn::Result<std::string> fieldValueToBind(std::string_view t_field_name, FieldT
 
 drogon::Task<HttpResponsePtr> executeViewList(
     const CrudViewSpec& t_spec, HttpRequestPtr tsp_req, std::string t_tenant, TypedRowSink* tp_sink) {
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
@@ -479,7 +481,7 @@ drogon::Task<HttpResponsePtr> executeViewList(
         }
 
         const Field* field = findField(t_spec, key);
-        auto parsed = splitOpValue(raw);
+        std::optional<std::pair<Op, std::string>> parsed = splitOpValue(raw);
         if (field == nullptr || field->filter_ops == 0 || !parsed.has_value() ||
             !(field->filter_ops & static_cast<uint8_t>(parsed->first))) {
             // Explicit rejection, not silent ignoring — an unlisted column
@@ -487,13 +489,13 @@ drogon::Task<HttpResponsePtr> executeViewList(
             co_return sgrn::createTypedResponse(BackendErrorResponse{fmt::format("Unsupported filter: {}", key), k400BadRequest, "Query"});
         }
         if (parsed->first == Op::In) {
-            auto parts = splitCsv(parsed->second);
+            std::vector<std::string> parts = splitCsv(parsed->second);
             if (parts.empty()) {
                 co_return sgrn::createTypedResponse(
                     BackendErrorResponse{fmt::format("Unsupported filter: {}", key), k400BadRequest, "Query"});
             }
             std::string placeholders;
-            for (const auto& p : parts) {
+            for (const std::string& p : parts) {
                 binds.push_back(p);
                 if (!placeholders.empty()) {
                     placeholders += ", ";
@@ -509,7 +511,8 @@ drogon::Task<HttpResponsePtr> executeViewList(
 
     std::string order_col(t_spec.default_order);
     bool desc = false;
-    if (auto it = tsp_req->getParameters().find("order"); it != tsp_req->getParameters().end()) {
+    if (drogon::SafeStringMap<std::string>::const_iterator it = tsp_req->getParameters().find("order");
+        it != tsp_req->getParameters().end()) {
         const std::string& order_raw = it->second;
         desc = order_raw.size() >= 5 && order_raw.compare(order_raw.size() - 5, 5, ".desc") == 0;
         std::string col = order_raw.substr(0, order_raw.find('.'));
@@ -522,7 +525,8 @@ drogon::Task<HttpResponsePtr> executeViewList(
     sql += fmt::format(" ORDER BY {} {}", order_col, desc ? "DESC" : "ASC");
 
     std::size_t limit = t_spec.max_limit;
-    if (auto it = tsp_req->getParameters().find("limit"); it != tsp_req->getParameters().end()) {
+    if (drogon::SafeStringMap<std::string>::const_iterator it = tsp_req->getParameters().find("limit");
+        it != tsp_req->getParameters().end()) {
         std::size_t parsed_limit = limit;
         auto [ptr, ec] = std::from_chars(it->second.data(), it->second.data() + it->second.size(), parsed_limit);
         if (ec == std::errc()) {
@@ -531,7 +535,8 @@ drogon::Task<HttpResponsePtr> executeViewList(
     }
     sql += fmt::format(" LIMIT {}", limit);
 
-    if (auto it = tsp_req->getParameters().find("offset"); it != tsp_req->getParameters().end()) {
+    if (drogon::SafeStringMap<std::string>::const_iterator it = tsp_req->getParameters().find("offset");
+        it != tsp_req->getParameters().end()) {
         std::size_t offset = 0;
         auto [ptr, ec] = std::from_chars(it->second.data(), it->second.data() + it->second.size(), offset);
         if (ec == std::errc()) {
@@ -540,9 +545,9 @@ drogon::Task<HttpResponsePtr> executeViewList(
     }
 
     try {
-        auto result = co_await sgrn::datastore::core::execSqlCoroVec(db_res.value(), sql, binds);
+        drogon::orm::Result result = co_await sgrn::datastore::core::execSqlCoroVec(db_res.value(), sql, binds);
         if (tp_sink != nullptr) {
-            for (const auto& row : result) {
+            for (const drogon::orm::Row& row : result) {
                 tp_sink->add(row);
             }
             co_return tp_sink->makeResponse(tsp_req, k200OK);
@@ -553,7 +558,7 @@ drogon::Task<HttpResponsePtr> executeViewList(
         body.reserve(result.size() * 128);
         body += '[';
         bool first_row = true;
-        for (const auto& row : result) {
+        for (const drogon::orm::Row& row : result) {
             if (!first_row) {
                 body += ',';
             }
@@ -583,7 +588,7 @@ drogon::Task<HttpResponsePtr> executeViewList(
 
 drogon::Task<HttpResponsePtr> executeViewGet(
     const CrudViewSpec& t_spec, HttpRequestPtr tsp_req, std::string t_tenant, std::string t_id, TypedRowSink* tp_sink) {
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
@@ -591,7 +596,7 @@ drogon::Task<HttpResponsePtr> executeViewGet(
     std::string sql = fmt::format(
         "SELECT {} FROM {} WHERE {} = $1 AND {} = $2", selectList(t_spec), t_spec.read_relation, t_spec.pk.name, t_spec.tenant_column);
     try {
-        auto result = co_await db_res.value()->execSqlCoro(sql, t_id, t_tenant);
+        drogon::orm::Result result = co_await db_res.value()->execSqlCoro(sql, t_id, t_tenant);
         if (result.empty()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{"No matching row", k404NotFound, "NotFound"});
         }
@@ -614,7 +619,7 @@ drogon::Task<HttpResponsePtr> executeViewInsertBound(const CrudViewSpec& t_spec,
     // cannot set it, even if it includes a key with that name.
     std::vector<std::string> cols{std::string(t_spec.tenant_column)};
     std::vector<std::string> binds{t_tenant};
-    for (auto& field : t_fields) {
+    for (BoundField& field : t_fields) {
         cols.emplace_back(field.name);
         binds.push_back(std::move(field.value));
     }
@@ -632,12 +637,12 @@ drogon::Task<HttpResponsePtr> executeViewInsertBound(const CrudViewSpec& t_spec,
     std::string sql =
         fmt::format("INSERT INTO {} ({}) VALUES ({}) RETURNING {}", t_spec.write_table, col_list, placeholder_list, selectList(t_spec));
 
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
     try {
-        auto result = co_await sgrn::datastore::core::execSqlCoroVec(db_res.value(), sql, binds);
+        drogon::orm::Result result = co_await sgrn::datastore::core::execSqlCoroVec(db_res.value(), sql, binds);
         if (result.empty()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{"Insert returned no row", k500InternalServerError, "Database"});
         }
@@ -661,7 +666,7 @@ drogon::Task<HttpResponsePtr> executeViewUpdateBound(const CrudViewSpec& t_spec,
     std::string t_id, std::vector<BoundField> t_fields, std::string t_audit_json, TypedRowSink* tp_sink) {
     std::vector<std::string> binds;
     std::string set_clause;
-    for (auto& field : t_fields) {
+    for (BoundField& field : t_fields) {
         // The tenant column can never be updated, even if a generator bug
         // ever marked it updatable — defence in depth.
         if (field.name == t_spec.tenant_column) {
@@ -682,12 +687,12 @@ drogon::Task<HttpResponsePtr> executeViewUpdateBound(const CrudViewSpec& t_spec,
     std::string sql = fmt::format("UPDATE {} SET {} WHERE {} = ${} AND {} = ${} RETURNING {}", t_spec.write_table, set_clause,
         t_spec.pk.name, binds.size() - 1, t_spec.tenant_column, binds.size(), selectList(t_spec));
 
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
     try {
-        auto result = co_await sgrn::datastore::core::execSqlCoroVec(db_res.value(), sql, binds);
+        drogon::orm::Result result = co_await sgrn::datastore::core::execSqlCoroVec(db_res.value(), sql, binds);
         if (result.empty()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{"No matching row", k404NotFound, "NotFound"});
         }
@@ -718,18 +723,18 @@ std::string compactJson(const Json::Value& t_value) {
 } // namespace
 
 drogon::Task<HttpResponsePtr> executeViewInsert(const CrudViewSpec& t_spec, HttpRequestPtr tsp_req, std::string t_tenant) {
-    auto json = tsp_req->getJsonObject();
+    std::shared_ptr<Json::Value> json = tsp_req->getJsonObject();
     if (!json) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{"Expected JSON body", k400BadRequest, "Body"});
     }
 
     std::vector<BoundField> fields;
     Json::Value details(Json::objectValue);
-    for (const auto& field : t_spec.fields) {
+    for (const Field& field : t_spec.fields) {
         if (!field.insertable || !json->isMember(std::string(field.name))) {
             continue;
         }
-        auto bind_res = fieldValueToBind(field.name, field.type, (*json)[std::string(field.name)]);
+        Result<std::string> bind_res = fieldValueToBind(field.name, field.type, (*json)[std::string(field.name)]);
         if (bind_res.hasError()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{bind_res.error(), k400BadRequest, "Body"});
         }
@@ -741,21 +746,21 @@ drogon::Task<HttpResponsePtr> executeViewInsert(const CrudViewSpec& t_spec, Http
 
 drogon::Task<HttpResponsePtr> executeViewUpdate(
     const CrudViewSpec& t_spec, HttpRequestPtr tsp_req, std::string t_tenant, std::string t_id) {
-    auto json = tsp_req->getJsonObject();
+    std::shared_ptr<Json::Value> json = tsp_req->getJsonObject();
     if (!json) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{"Expected JSON body", k400BadRequest, "Body"});
     }
 
     std::vector<BoundField> fields;
     Json::Value details(Json::objectValue);
-    for (const auto& field : t_spec.fields) {
+    for (const Field& field : t_spec.fields) {
         if (!field.updatable || !json->isMember(std::string(field.name))) {
             continue;
         }
         if (field.name == t_spec.tenant_column) {
             continue;
         }
-        auto bind_res = fieldValueToBind(field.name, field.type, (*json)[std::string(field.name)]);
+        Result<std::string> bind_res = fieldValueToBind(field.name, field.type, (*json)[std::string(field.name)]);
         if (bind_res.hasError()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{bind_res.error(), k400BadRequest, "Body"});
         }
@@ -772,12 +777,12 @@ drogon::Task<HttpResponsePtr> executeViewDelete(
     const CrudViewSpec& t_spec, HttpRequestPtr tsp_req, std::string t_tenant, std::string t_id) {
     std::string sql = fmt::format("DELETE FROM {} WHERE {} = $1 AND {} = $2", t_spec.write_table, t_spec.pk.name, t_spec.tenant_column);
 
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
     try {
-        auto deleted_rows = co_await db_res.value()->execSqlCoro(sql, t_id, t_tenant);
+        drogon::orm::Result deleted_rows = co_await db_res.value()->execSqlCoro(sql, t_id, t_tenant);
         if (deleted_rows.affectedRows() > 0) {
             co_await auditCrudMutation(tsp_req, t_spec, "delete", t_id, "{}");
         }

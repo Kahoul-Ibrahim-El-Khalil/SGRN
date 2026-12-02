@@ -5,7 +5,7 @@ namespace sgrn::datastore::shell
 
 Result<void> DatastoreShell::cmdStats() {
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->storageStatsJson();
+    Result<std::string, std::string> r = client_->storageStatsJson();
     RETURN_IF(r.hasError(), r.error());
     printJsonPretty(r.value());
     return {};
@@ -13,7 +13,7 @@ Result<void> DatastoreShell::cmdStats() {
 
 Result<void> DatastoreShell::cmdInfo() {
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->storageConstraintsJson();
+    Result<std::string, std::string> r = client_->storageConstraintsJson();
     RETURN_IF(r.hasError(), r.error());
     printJsonPretty(r.value());
     return {};
@@ -21,10 +21,11 @@ Result<void> DatastoreShell::cmdInfo() {
 
 Result<void> DatastoreShell::cmdStorageOverview(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->tryStorageAdminOverview(shellUint(t_args, "--max-pages", 10));
+    Result<std::vector<sgrn::datastore::client::StorageBucketCensus>, std::string> r =
+        client_->tryStorageAdminOverview(shellUint(t_args, "--max-pages", 10));
     RETURN_IF(r.hasError(), r.error());
     std::vector<std::vector<std::string>> rows;
-    for (const auto& b : r.value()) {
+    for (const sgrn::datastore::client::StorageBucketCensus& b : r.value()) {
         rows.push_back({b.name, std::to_string(b.garage.objects) + (b.garage.truncated ? "+" : ""), std::to_string(b.garage.bytes),
             std::to_string(b.db.objects), std::to_string(b.db.bytes), std::to_string(b.db.files)});
     }
@@ -34,22 +35,22 @@ Result<void> DatastoreShell::cmdStorageOverview(const std::vector<std::string>& 
 
 Result<void> DatastoreShell::cmdStorageOrphans(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->tryStorageAdminOrphans(shellFlag(t_args, "--bucket"), shellFlag(t_args, "--prefix"),
-        shellUint(t_args, "--limit", 500), shellUint(t_args, "--max-pages", 10));
+    Result<sgrn::datastore::client::StorageOrphansReport, std::string> r = client_->tryStorageAdminOrphans(shellFlag(t_args, "--bucket"),
+        shellFlag(t_args, "--prefix"), shellUint(t_args, "--limit", 500), shellUint(t_args, "--max-pages", 10));
     RETURN_IF(r.hasError(), r.error());
-    const auto& rep = r.value();
+    const sgrn::datastore::client::StorageOrphansReport& rep = r.value();
     fmt::print("bucket '{}'{}: scanned {} garage keys{} | garage-only {} ({} bytes) | db-missing {} ({} unchecked)\n", rep.bucket,
         rep.prefix.empty() ? "" : " prefix '" + rep.prefix + "'", rep.garage_scanned, rep.garage_truncated ? " [truncated]" : "",
         rep.garage_only_count, rep.garage_only_bytes, rep.db_missing.size(), rep.db_missing_unchecked);
     if (!rep.garage_only.empty()) {
         std::vector<std::vector<std::string>> rows;
-        for (const auto& k : rep.garage_only)
+        for (const sgrn::datastore::client::StorageOrphanKey& k : rep.garage_only)
             rows.push_back({k.key, std::to_string(k.size), k.etag});
         printTable({"GARAGE-ONLY KEY (purge candidates)", "SIZE", "ETAG"}, std::move(rows), {1});
     }
     if (!rep.db_missing.empty()) {
         std::vector<std::vector<std::string>> rows;
-        for (const auto& k : rep.db_missing)
+        for (const sgrn::datastore::storage::StorageOrphanSize& k : rep.db_missing)
             rows.push_back({k.key, std::to_string(k.size)});
         printTable({"DB ROW WITHOUT GARAGE OBJECT (broken refs)", "SIZE"}, std::move(rows), {1});
     }
@@ -67,14 +68,14 @@ Result<void> DatastoreShell::cmdStoragePurge(const std::vector<std::string>& t_a
         }
     }
     const bool dry_run = !shellHasFlag(t_args, "--execute");
-    auto r = client_->tryStorageAdminPurge(
+    Result<sgrn::datastore::client::StoragePurgeResult, std::string> r = client_->tryStorageAdminPurge(
         shellFlag(t_args, "--bucket"), keys, shellFlag(t_args, "--prefix"), dry_run, shellUint(t_args, "--limit", 500));
     RETURN_IF(r.hasError(), r.error());
-    const auto& res = r.value();
+    const sgrn::datastore::client::StoragePurgeResult& res = r.value();
     if (res.dry_run) {
         fmt::print("DRY RUN — {} key(s) would be deleted (re-run with --execute to arm):\n", res.affected.size());
         std::vector<std::vector<std::string>> rows;
-        for (const auto& k : res.affected)
+        for (const std::string& k : res.affected)
             rows.push_back({k});
         printTable({"WOULD DELETE"}, std::move(rows));
     } else {
@@ -82,13 +83,13 @@ Result<void> DatastoreShell::cmdStoragePurge(const std::vector<std::string>& t_a
             "deleted {} key(s), {} error(s), {} skipped (re-referenced):\n", res.affected.size(), res.errors.size(), res.skipped.size());
         if (!res.affected.empty()) {
             std::vector<std::vector<std::string>> rows;
-            for (const auto& k : res.affected)
+            for (const std::string& k : res.affected)
                 rows.push_back({k});
             printTable({"DELETED"}, std::move(rows));
         }
     }
     if (!res.skipped.empty()) {
-        for (const auto& k : res.skipped)
+        for (const std::string& k : res.skipped)
             fmt::print("  skipped (now referenced): {}\n", k);
     }
     if (!res.errors.empty()) {
@@ -117,7 +118,8 @@ Result<void> DatastoreShell::cmdStorageSearch(const std::vector<std::string>& t_
     RETURN_ERROR_IF(!target.empty() && !prefix_val.empty(), "supply either a hash or --prefix, not both");
     RETURN_ERROR_IF(
         target.empty() && prefix_val.empty(), "missing object hash (usage: storage-search [--bucket B] <HASH> | --prefix PREFIX)");
-    auto r = client_->storageAdminSearchJson(shellFlag(t_args, "--bucket"), target, prefix_val, shellUint(t_args, "--limit", 100));
+    Result<std::string, std::string> r =
+        client_->storageAdminSearchJson(shellFlag(t_args, "--bucket"), target, prefix_val, shellUint(t_args, "--limit", 100));
     RETURN_IF(r.hasError(), r.error());
     printJsonPretty(r.value());
     return {};

@@ -150,13 +150,13 @@ void testTarWriterAndHygiene() {
 
     // Verify tar file properties
     CHECK(fs::exists(tar_tmp));
-    const auto tar_size = fs::file_size(tar_tmp);
+    const std::uintmax_t tar_size = fs::file_size(tar_tmp);
     // Every POSIX tar must be a multiple of 512 bytes
     CHECK(tar_size > 0);
     CHECK(tar_size % 512 == 0);
 
     // Verify streamed digest against independent file hash
-    auto file_digest = sgrn::utils::computeSha512File(tar_tmp, sgrn::utils::HashEncoding::hex);
+    const sgrn::Result<std::string> file_digest = sgrn::utils::computeSha512File(tar_tmp, sgrn::utils::HashEncoding::hex);
     CHECK(file_digest.hasValue());
     CHECK(file_digest.value() == computed_hash);
 
@@ -167,7 +167,7 @@ void testTarWriterAndHygiene() {
 
     // Check file permissions (owner only 0600)
     std::error_code ec;
-    auto perms = fs::status(tar_final, ec).permissions();
+    const fs::perms perms = fs::status(tar_final, ec).permissions();
     CHECK((perms & fs::perms::owner_read) != fs::perms::none);
     CHECK((perms & fs::perms::owner_write) != fs::perms::none);
     CHECK((perms & fs::perms::group_all) == fs::perms::none);

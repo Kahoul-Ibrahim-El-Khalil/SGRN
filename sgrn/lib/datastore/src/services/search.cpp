@@ -160,7 +160,7 @@ HydratedSqlGrants packHydratedGrants(const SearchActor& t_actor) {
         out.admin_domain_ids_csv += std::to_string(t_actor.admin_domain_ids[i]);
     }
     bool first = true;
-    for (const auto& g : t_actor.domain_permissions) {
+    for (const sgrn::datastore::filters::DomainPermissionGrant& g : t_actor.domain_permissions) {
         if (!(g.can_read && g.can_search))
             continue;
         if (!first) {
@@ -184,9 +184,9 @@ int32_t effectiveAdminLevel(const SearchActor& t_actor) {
 Task<Result<SearchResponse, BackendError>> SearchService::searchDocuments(const SearchActor& t_actor, const SearchQuery& t_query) {
     CO_RETURN_ERROR_IF(t_query.query.empty(), BackendError(BackendErrorKind::Validation, "Search query 'q' must not be empty"));
 
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     CO_RETURN_ERROR_IF(db_res.hasError(), db_res.error());
-    auto db = db_res.value();
+    drogon::orm::DbClientPtr db = db_res.value();
 
     const int32_t limit = std::clamp(t_query.limit, 1, 100);
     const int32_t offset = std::max(t_query.offset, 0);
@@ -200,7 +200,7 @@ Task<Result<SearchResponse, BackendError>> SearchService::searchDocuments(const 
     const int64_t file_filter = t_query.file_id.value_or(0);
     const std::string ext_filter = t_query.extension.value_or("");
     const int32_t svc_id = t_actor.automated_service_id.value_or(0);
-    const auto grants = packHydratedGrants(t_actor);
+    const HydratedSqlGrants grants = packHydratedGrants(t_actor);
 
     try {
         SearchResponse resp;
@@ -208,13 +208,13 @@ Task<Result<SearchResponse, BackendError>> SearchService::searchDocuments(const 
         resp.mode = mode;
 
         if (mode == "trigram") {
-            auto rows = co_await db->execSqlCoro(kSearchTrigramQuery, org_filter, t_query.query, domain_filter, dir_filter, path_filter,
-                file_filter, ext_filter, adm, t_actor.organisation, t_actor.user_id, t_actor.can_read_personal, svc_id,
+            drogon::orm::Result rows = co_await db->execSqlCoro(kSearchTrigramQuery, org_filter, t_query.query, domain_filter, dir_filter,
+                path_filter, file_filter, ext_filter, adm, t_actor.organisation, t_actor.user_id, t_actor.can_read_personal, svc_id,
                 grants.admin_domain_ids_csv, grants.domains_nl, grants.subpaths_nl, limit, offset);
             resp.hits = sgrn::orm::fromResult<SearchHit, kSearchTrigramQuery>(rows);
         } else {
-            auto rows = co_await db->execSqlCoro(kSearchFtsQuery, org_filter, t_query.query, domain_filter, dir_filter, path_filter,
-                file_filter, ext_filter, adm, t_actor.organisation, t_actor.user_id, t_actor.can_read_personal, svc_id,
+            drogon::orm::Result rows = co_await db->execSqlCoro(kSearchFtsQuery, org_filter, t_query.query, domain_filter, dir_filter,
+                path_filter, file_filter, ext_filter, adm, t_actor.organisation, t_actor.user_id, t_actor.can_read_personal, svc_id,
                 grants.admin_domain_ids_csv, grants.domains_nl, grants.subpaths_nl, limit, offset);
             resp.hits = sgrn::orm::fromResult<SearchHit, kSearchFtsQuery>(rows);
         }
@@ -229,17 +229,17 @@ Task<Result<SearchResponse, BackendError>> SearchService::searchDocuments(const 
 }
 
 Task<Result<IndexedDocumentContent, BackendError>> SearchService::getDocumentContent(const SearchActor& t_actor, int64_t t_file_id) {
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
 
     CO_IF_ERROR_PROPAGATE(db_res);
 
-    auto db = db_res.value();
+    drogon::orm::DbClientPtr db = db_res.value();
 
     try {
-        auto rows = co_await db->execSqlCoro(kGetDocumentContentQuery, t_file_id);
+        drogon::orm::Result rows = co_await db->execSqlCoro(kGetDocumentContentQuery, t_file_id);
         CO_RETURN_ERROR_IF(rows.empty(), BackendError(BackendErrorKind::NotFound, "Indexed document not found"));
 
-        const auto row = sgrn::orm::fromRow<DocumentContentCheckRow, kGetDocumentContentQuery>(rows[0]);
+        const DocumentContentCheckRow row = sgrn::orm::fromRow<DocumentContentCheckRow, kGetDocumentContentQuery>(rows[0]);
         CO_RETURN_ERROR_IF(!t_actor.canAccessFile(row.organisation, row.domain, row.domain_id, row.full_path, row.owner_user_id,
                                row.owner_service_id, /*t_for_indexing=*/false),
             BackendError(BackendErrorKind::Auth, "Access Denied: insufficient permissions to read this indexed document"));

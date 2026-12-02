@@ -52,7 +52,8 @@ StorageConfig StorageConfig::fromS3Json(const Json::Value& t_s3) {
     if (!t_s3.isObject())
         return cfg;
 
-    const auto parsed = sgrn::json::read<StorageConfig::StorageConfigJson>(t_s3.toStyledString());
+    const Result<StorageConfig::StorageConfigJson, sgrn::json::JsonError> parsed =
+        sgrn::json::read<StorageConfig::StorageConfigJson>(t_s3.toStyledString());
     if (parsed.hasError()) {
         WARN_LOG("Invalid storage config shape; using defaults: {}", parsed.error().message);
         return cfg;
@@ -66,7 +67,8 @@ StorageConfig StorageConfig::loadFromConfig() {
         std::ifstream config_file(config_path, std::ios::binary);
         if (config_file) {
             const std::string config_text((std::istreambuf_iterator<char>(config_file)), std::istreambuf_iterator<char>());
-            const auto parsed = sgrn::json::read<config_detail::ConfigFileWire>(config_text);
+            const Result<config_detail::ConfigFileWire, sgrn::json::JsonError> parsed =
+                sgrn::json::read<config_detail::ConfigFileWire>(config_text);
             if (!parsed.hasError()) {
                 return config_detail::normalize(StorageConfig::fromJsonConfig(parsed.value().custom_config.s3));
             }

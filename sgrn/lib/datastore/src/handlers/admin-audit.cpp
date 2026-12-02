@@ -100,10 +100,10 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetAuditLogs(HttpRequestPtr tsp_req
         int32_t limit = limit_raw.empty() ? 50 : std::stoi(limit_raw);
         int32_t offset = offset_raw.empty() ? 0 : std::stoi(offset_raw);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
 
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         static constexpr char kQuerySelect[] =
             "SELECT id, organisation, actor_type, actor_id, actor_name, action, target_type, target_id, ip::text AS ip, "
@@ -131,7 +131,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetAuditLogs(HttpRequestPtr tsp_req
         params.push_back(std::to_string(limit));
         params.push_back(std::to_string(offset));
 
-        auto res = co_await sgrn::datastore::core::execSqlCoroVec(db, query, params);
+        drogon::orm::Result res = co_await sgrn::datastore::core::execSqlCoroVec(db, query, params);
 
         detail::AuditLogsResponse resp{
             .audit_logs = sgrn::orm::fromResult<detail::AuditLogEntry, kQuerySelect>(res),
@@ -148,12 +148,9 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetAuditLogs(HttpRequestPtr tsp_req
 
 Task<HttpResponsePtr> AdminApiHandler::handlePurgeAuditLogs(HttpRequestPtr tsp_req) {
     try {
-        if (!sgrn::datastore::isPlatformAdmin(tsp_req)) {
-            co_return createTypedResponse(BackendErrorResponse{
-                "Forbidden: Platform administrator privileges required to purge audit logs", k403Forbidden, "AdminApi"});
-        }
-
-        const auto ctx = detail::requestContext(tsp_req);
+        // Platform-only: gated by PlatformAdminFilter on the route registration (see kRoutes);
+        // the handler does not re-check.
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const int32_t actor_id = ctx.actor_id;
         const std::string actor_name = ctx.actor_name;
 
@@ -166,28 +163,30 @@ Task<HttpResponsePtr> AdminApiHandler::handlePurgeAuditLogs(HttpRequestPtr tsp_r
 
         const std::string org_filter = tsp_req->getParameter("organisation");
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
 
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
 
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         int64_t purged_count = 0;
         std::vector<std::string> orgs_to_purge;
         if (!org_filter.empty()) {
             orgs_to_purge.push_back(org_filter);
         } else {
-            auto org_rows = co_await db->execSqlCoro(detail::kAuditOrganisationsQuery);
-            for (const auto& row : sgrn::orm::fromResult<detail::AuditOrganisationRow, detail::kAuditOrganisationsQuery>(org_rows)) {
+            drogon::orm::Result org_rows = co_await db->execSqlCoro(detail::kAuditOrganisationsQuery);
+            for (const detail::AuditOrganisationRow& row :
+                sgrn::orm::fromResult<detail::AuditOrganisationRow, detail::kAuditOrganisationsQuery>(org_rows)) {
                 orgs_to_purge.push_back(row.organisation);
             }
         }
 
         std::string purge_status_msg;
-        for (const auto& target_org : orgs_to_purge) {
-            auto res = co_await db->execSqlCoro(detail::kPurgeAuditLogsQuery, target_org, std::to_string(days));
+        for (const std::string& target_org : orgs_to_purge) {
+            drogon::orm::Result res = co_await db->execSqlCoro(detail::kPurgeAuditLogsQuery, target_org, std::to_string(days));
             if (!res.empty()) {
-                const auto row = sgrn::orm::fromRow<detail::AuditPurgeResultRow, detail::kPurgeAuditLogsQuery>(res[0]);
+                const detail::AuditPurgeResultRow row =
+                    sgrn::orm::fromRow<detail::AuditPurgeResultRow, detail::kPurgeAuditLogsQuery>(res[0]);
                 purged_count += row.purged_count;
                 if (purge_status_msg.empty()) {
                     purge_status_msg = row.status_message;
@@ -238,14 +237,15 @@ Task<HttpResponsePtr> AdminApiHandler::handleVerifyAuditLogs(HttpRequestPtr tsp_
             target_org = ""; // verify all
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
-        auto verify_res = co_await sgrn::datastore::audit::AuditLogger::verifyChain(db, target_org);
+        sgrn::datastore::audit::AuditVerificationResult verify_res =
+            co_await sgrn::datastore::audit::AuditLogger::verifyChain(db, target_org);
 
         // Audit the verification run
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const int32_t actor_id = ctx.actor_id;
         const std::string actor_name = ctx.actor_name;
 

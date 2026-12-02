@@ -200,11 +200,11 @@ Task<HttpResponsePtr> AdminApiHandler::handleListPermissions(HttpRequestPtr tsp_
             }
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         // Filters are ANDed; each absent filter matches everything. LIKE
         // patterns go through parameters (no string splicing of values).
@@ -218,7 +218,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleListPermissions(HttpRequestPtr tsp_
                                          "AND ($4 = '' OR p.organisation = $4) "
                                          "ORDER BY u.email, p.domain LIMIT $5";
 
-        auto rows = co_await db->execSqlCoro(kQuery, user_id, email, domain, organisation, static_cast<int64_t>(limit));
+        drogon::orm::Result rows = co_await db->execSqlCoro(kQuery, user_id, email, domain, organisation, static_cast<int64_t>(limit));
 
         const PermissionListResponse out{
             .permissions = sgrn::orm::fromResult<PermissionRow, kQuery>(rows),
@@ -236,11 +236,11 @@ Task<HttpResponsePtr> AdminApiHandler::handleListPermissions(HttpRequestPtr tsp_
 }
 
 Task<HttpResponsePtr> AdminApiHandler::handleGrantPermission(HttpRequestPtr tsp_req) {
-    auto req_res = parseTypedRequest<GrantPermissionRequest>(tsp_req);
+    Result<GrantPermissionRequest, std::string> req_res = parseTypedRequest<GrantPermissionRequest>(tsp_req);
     if (req_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
     }
-    const auto& req = req_res.value();
+    const GrantPermissionRequest& req = req_res.value();
 
     try {
         const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
@@ -250,11 +250,12 @@ Task<HttpResponsePtr> AdminApiHandler::handleGrantPermission(HttpRequestPtr tsp_
         int32_t actor_id = 0;
         std::string actor_name;
         if (tsp_req->attributes()->find("auth_context")) {
-            const auto& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
+            const filters::AuthContext& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
             actor_id = auth.user.id;
             actor_name = auth.user.email;
         } else if (tsp_req->attributes()->find("session_claims")) {
-            const auto& user = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user;
+            const ::sgrn::datastore::auth::SessionUserInfo& user =
+                tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user;
             actor_id = user.id;
             actor_name = user.email;
         }
@@ -262,7 +263,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleGrantPermission(HttpRequestPtr tsp_
         // Escalation guard: self-grant is strictly forbidden (checked before DB dependency)
         if ((actor_id > 0 && req.user_id.has_value() && *req.user_id == actor_id) ||
             (!actor_name.empty() && req.email.has_value() && sgrn::utils::strings::trim(*req.email) == actor_name)) {
-            auto db_res = sgrn::datastore::core::getDbClient();
+            Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
             if (!db_res.hasError()) {
                 co_await sgrn::datastore::audit::AuditLogger::log(db_res.value(), session_org, "user", actor_id, actor_name,
                     "permission.grant_rejected_self_grant", "user", std::to_string(actor_id), tsp_req->getPeerAddr().toIp(), req, "failed");
@@ -275,28 +276,28 @@ Task<HttpResponsePtr> AdminApiHandler::handleGrantPermission(HttpRequestPtr tsp_
         int32_t user_id = 0;
         std::string email;
         std::string user_org;
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         if (req.user_id.has_value() && *req.user_id > 0) {
             user_id = *req.user_id;
-            auto hit = co_await db->execSqlCoro(kUserByIdQuery, user_id);
+            drogon::orm::Result hit = co_await db->execSqlCoro(kUserByIdQuery, user_id);
             if (hit.empty()) {
                 co_return createTypedResponse(BackendErrorResponse{"No such user (or soft-deleted)", k404NotFound, "AdminApi"});
             }
-            const auto row = sgrn::orm::fromRow<UserEmailOrganisationRow, kUserByIdQuery>(hit[0]);
+            const UserEmailOrganisationRow row = sgrn::orm::fromRow<UserEmailOrganisationRow, kUserByIdQuery>(hit[0]);
             email = row.email;
             user_org = row.organisation;
         } else if (req.email.has_value() && !req.email->empty()) {
             email = sgrn::utils::strings::trim(*req.email);
-            auto hit = co_await db->execSqlCoro(kUserByEmailQuery, email);
+            drogon::orm::Result hit = co_await db->execSqlCoro(kUserByEmailQuery, email);
             if (hit.empty()) {
                 co_return createTypedResponse(BackendErrorResponse{"No such user (or soft-deleted)", k404NotFound, "AdminApi"});
             }
-            const auto row = sgrn::orm::fromRow<UserIdOrganisationRow, kUserByEmailQuery>(hit[0]);
+            const UserIdOrganisationRow row = sgrn::orm::fromRow<UserIdOrganisationRow, kUserByEmailQuery>(hit[0]);
             user_id = row.id;
             user_org = row.organisation;
         } else {
@@ -330,7 +331,8 @@ Task<HttpResponsePtr> AdminApiHandler::handleGrantPermission(HttpRequestPtr tsp_
         }
 
         // The FK would 500 on an unknown domain — pre-check for a clean 400.
-        auto dom = co_await db->execSqlCoro("SELECT 1 FROM core.domains WHERE organisation = $1 AND name = $2", organisation, domain);
+        drogon::orm::Result dom =
+            co_await db->execSqlCoro("SELECT 1 FROM core.domains WHERE organisation = $1 AND name = $2", organisation, domain);
         if (dom.empty()) {
             co_return createTypedResponse(
                 BackendErrorResponse{"Unknown domain '" + domain + "' in organisation '" + organisation + "'", k400BadRequest, "AdminApi"});
@@ -349,12 +351,12 @@ Task<HttpResponsePtr> AdminApiHandler::handleGrantPermission(HttpRequestPtr tsp_
         const bool can_index = req.can_index;
         const bool can_search = req.can_search;
 
-        auto before = co_await db->execSqlCoro(kPermissionCountQuery, user_id);
+        drogon::orm::Result before = co_await db->execSqlCoro(kPermissionCountQuery, user_id);
         const bool first_grant = !before.empty() && sgrn::orm::fromRow<CountRow, kPermissionCountQuery>(before[0]).count == "0";
 
-        auto upserted = co_await db->execSqlCoro(
+        drogon::orm::Result upserted = co_await db->execSqlCoro(
             kUpsertPermissionQuery, user_id, organisation, domain, subpath, can_read, can_write, can_delete, can_index, can_search);
-        const auto row = sgrn::orm::fromRowByName<PermissionGrantRow>(upserted[0]);
+        const PermissionGrantRow row = sgrn::orm::fromRowByName<PermissionGrantRow>(upserted[0]);
         PermissionGrantResponse out{
             .id = row.id,
             .user_id = user_id,
@@ -393,11 +395,11 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokePermission(HttpRequestPtr tsp
         const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         std::string revoke_sql;
         std::vector<std::string> revoke_binds;
@@ -411,7 +413,8 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokePermission(HttpRequestPtr tsp
                 co_return createTypedResponse(BackendErrorResponse{"id must be an integer", k400BadRequest, "AdminApi"});
             }
             if (!is_platform) {
-                auto hit = co_await db->execSqlCoro("SELECT organisation FROM core.user_domain_permissions WHERE id = $1", id);
+                drogon::orm::Result hit =
+                    co_await db->execSqlCoro("SELECT organisation FROM core.user_domain_permissions WHERE id = $1", id);
                 if (hit.empty() || sgrn::orm::fromRowByName<OrganisationRow>(hit[0]).organisation != session_org) {
                     co_return createTypedResponse(BackendErrorResponse{"No such permission grant", k404NotFound, "AdminApi"});
                 }
@@ -453,12 +456,12 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokePermission(HttpRequestPtr tsp
         // Drogon's vector-bind overload. Calling execSqlCoro directly with a
         // mutable vector lvalue resolves to the variadic template instead and
         // fails to compile (SqlBinder has no vector operator<<).
-        auto deleted = co_await sgrn::datastore::core::execSqlCoroVec(db, revoke_sql, revoke_binds);
+        drogon::orm::Result deleted = co_await sgrn::datastore::core::execSqlCoroVec(db, revoke_sql, revoke_binds);
         if (deleted.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"No such permission grant", k404NotFound, "AdminApi"});
         }
         const int32_t affected_user = sgrn::orm::fromRowByName<UserIdRow>(deleted[0]).user_id;
-        auto remaining =
+        drogon::orm::Result remaining =
             co_await db->execSqlCoro("SELECT COUNT(*) AS count FROM core.user_domain_permissions WHERE user_id = $1", affected_user);
 
         PermissionRevokeResponse out;
@@ -492,7 +495,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleListIndexAcl(HttpRequestPtr tsp_req
             }
             organisation = session_org;
         }
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
@@ -502,7 +505,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleListIndexAcl(HttpRequestPtr tsp_req
                                          "FROM core.index_acl "
                                          "WHERE ($1 = '' OR organisation = $1) "
                                          "ORDER BY id DESC LIMIT 200";
-        auto rows = co_await db_res.value()->execSqlCoro(kQuery, organisation);
+        drogon::orm::Result rows = co_await db_res.value()->execSqlCoro(kQuery, organisation);
         IndexAclListResponse out;
         out.entries = sgrn::orm::fromResult<IndexAclRow, kQuery>(rows);
         co_return createTypedResponse(tsp_req, out, k200OK);
@@ -514,7 +517,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleListIndexAcl(HttpRequestPtr tsp_req
 Task<HttpResponsePtr> AdminApiHandler::handleUpsertIndexAcl(HttpRequestPtr tsp_req) {
     try {
         UpsertIndexAclRequest req;
-        if (auto err = glz::read_json(req, tsp_req->body())) {
+        if (glz::error_ctx err = glz::read_json(req, tsp_req->body())) {
             co_return createTypedResponse(BackendErrorResponse{"Invalid JSON request body", k400BadRequest, "AdminApi"});
         }
         if (req.subject_type != "user" && req.subject_type != "role" && req.subject_type != "service") {
@@ -539,7 +542,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleUpsertIndexAcl(HttpRequestPtr tsp_r
                 BackendErrorResponse{"Forbidden: cannot manage index ACLs for another organisation", k403Forbidden, "AdminApi"});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
@@ -558,8 +561,8 @@ Task<HttpResponsePtr> AdminApiHandler::handleUpsertIndexAcl(HttpRequestPtr tsp_r
             "RETURNING id, subject_type, subject_id, organisation, target_type, target_id, "
             "          can_index, can_search, effect, granted_by, created_at::text AS created_at";
 
-        auto rows = co_await db_res.value()->execSqlCoro(kUpsertSql, req.subject_type, req.subject_id, organisation, req.target_type,
-            req.target_id, req.can_index, req.can_search, req.effect, grantor);
+        drogon::orm::Result rows = co_await db_res.value()->execSqlCoro(kUpsertSql, req.subject_type, req.subject_id, organisation,
+            req.target_type, req.target_id, req.can_index, req.can_search, req.effect, grantor);
         co_return createTypedResponse(tsp_req, sgrn::orm::fromRowByName<IndexAclRow>(rows[0]), k200OK);
     } catch (const drogon::orm::DrogonDbException& e) {
         co_return createTypedResponse(BackendErrorResponse{e.base().what(), k400BadRequest, "AdminApi"});
@@ -582,14 +585,14 @@ Task<HttpResponsePtr> AdminApiHandler::handleDeleteIndexAcl(HttpRequestPtr tsp_r
 
         const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
 
         static constexpr char kDeleteSql[] =
             "DELETE FROM core.index_acl WHERE id = $1::bigint AND ($2::boolean OR organisation = $3) RETURNING id";
-        auto rows = co_await db_res.value()->execSqlCoro(kDeleteSql, id, is_platform, session_org);
+        drogon::orm::Result rows = co_await db_res.value()->execSqlCoro(kDeleteSql, id, is_platform, session_org);
         if (rows.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"Index ACL entry not found", k404NotFound, "AdminApi"});
         }
@@ -602,7 +605,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleDeleteIndexAcl(HttpRequestPtr tsp_r
 Task<HttpResponsePtr> AdminApiHandler::handleGrantAdminAssignment(HttpRequestPtr tsp_req) {
     try {
         GrantAdminAssignmentRequest req;
-        if (auto err = glz::read_json(req, tsp_req->body())) {
+        if (glz::error_ctx err = glz::read_json(req, tsp_req->body())) {
             co_return createTypedResponse(BackendErrorResponse{"Invalid JSON request body", k400BadRequest, "AdminApi"});
         }
         if (req.user_id <= 0) {
@@ -620,7 +623,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleGrantAdminAssignment(HttpRequestPtr
                 BackendErrorResponse{"Forbidden: cannot assign admins for another organisation", k403Forbidden, "AdminApi"});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
@@ -632,7 +635,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleGrantAdminAssignment(HttpRequestPtr
             "RETURNING id, user_id, scope, organisation, domain_id, can_manage_users, can_manage_keys, granted_by, "
             "          created_at::text AS created_at";
 
-        auto rows = co_await db_res.value()->execSqlCoro(
+        drogon::orm::Result rows = co_await db_res.value()->execSqlCoro(
             kInsertSql, req.user_id, req.scope, organisation, req.domain_id, req.can_manage_users, req.can_manage_keys, grantor);
         sgrn::datastore::filters::AdminLevelCache::instance().invalidateUser(req.user_id);
         co_return createTypedResponse(tsp_req, sgrn::orm::fromRowByName<AdminAssignmentResult>(rows[0]), k200OK);
@@ -657,14 +660,14 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokeAdminAssignment(HttpRequestPt
 
         const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
 
         static constexpr char kDeleteSql[] =
             "DELETE FROM core.admin_assignments WHERE id = $1::bigint AND ($2::boolean OR organisation = $3) RETURNING user_id";
-        auto rows = co_await db_res.value()->execSqlCoro(kDeleteSql, id, is_platform, session_org);
+        drogon::orm::Result rows = co_await db_res.value()->execSqlCoro(kDeleteSql, id, is_platform, session_org);
         if (rows.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"Admin assignment not found", k404NotFound, "AdminApi"});
         }

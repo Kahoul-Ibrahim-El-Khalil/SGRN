@@ -86,12 +86,12 @@ int firstConfiguredPort(const std::string& t_sgrn_json_text) {
 bool verifyEnvPermissions(const std::filesystem::path& t_env_path, VerifyReport& t_report) {
     namespace fs = std::filesystem;
     std::error_code ec;
-    auto status = fs::status(t_env_path, ec);
+    const fs::file_status status = fs::status(t_env_path, ec);
     if (ec || !fs::exists(status)) {
         t_report.fail(fmt::format(".env not found at {}", t_env_path.string()));
         return false;
     }
-    const auto perms_val = static_cast<unsigned>(status.permissions()) & 0777;
+    const unsigned perms_val = static_cast<unsigned>(status.permissions()) & 0777;
     if (perms_val != 0600) {
         t_report.fail(fmt::format(".env permissions are 0{:o} (must be 0600)", perms_val));
         return false;
@@ -127,7 +127,7 @@ bool verifyPgHbaSecurity(const std::filesystem::path& t_pghba_path, VerifyReport
         while (iss >> tok) {
             tokens.push_back(tok);
         }
-        for (const auto& t : tokens) {
+        for (const std::string& t : tokens) {
             if (t == "trust") {
                 t_report.fail(fmt::format("pg_hba.conf contains 'trust' at line {}: '{}'", line_num, non_comment));
                 secure = false;
@@ -198,7 +198,7 @@ int verifyInstall(const std::string& t_base_dir, bool t_allow_insecure) {
 
     // 0. .env present + parseable + 0600 permissions
     fs::path env_path = fs::path(t_base_dir) / ".env";
-    if (auto env_result = sgrn::utils::env::loadFile(env_path); env_result.hasError()) {
+    if (const Result<void, std::string> env_result = sgrn::utils::env::loadFile(env_path); env_result.hasError()) {
         report.fail(fmt::format(".env not loadable ({}): run --generate-config first", env_path.string()));
     } else if (envHasPlaceholderSecret()) {
         report.fail(".env still contains change_me_* placeholder secrets — run --init or --rotate KEY=VALUE");
@@ -221,7 +221,7 @@ int verifyInstall(const std::string& t_base_dir, bool t_allow_insecure) {
     fs::path keys_dir = fs::path(t_base_dir) / "keys";
     fs::path keys_db = keys_dir / "keys.db";
     if (fs::exists(keys_dir)) {
-        auto perm_res = crypto::verifyKeyDbPermissions(keys_db.string());
+        const Result<void> perm_res = crypto::verifyKeyDbPermissions(keys_db.string());
         if (perm_res.hasError()) {
             report.fail(perm_res.error());
         } else {
@@ -230,7 +230,7 @@ int verifyInstall(const std::string& t_base_dir, bool t_allow_insecure) {
 
         fs::path garage_dir = fs::path(t_base_dir) / "Garage";
         fs::path pg_dir = fs::path(t_base_dir) / "Postgres";
-        auto iso_res = crypto::verifyKeyDbIsolation(keys_db.string(), garage_dir.string(), pg_dir.string());
+        const Result<void> iso_res = crypto::verifyKeyDbIsolation(keys_db.string(), garage_dir.string(), pg_dir.string());
         if (iso_res.hasError()) {
             report.fail(iso_res.error());
         } else {
@@ -243,7 +243,7 @@ int verifyInstall(const std::string& t_base_dir, bool t_allow_insecure) {
     fs::path systemd_stage = fs::path(t_base_dir) / "systemd";
     std::error_code iter_ec;
     if (fs::exists(systemd_stage, iter_ec)) {
-        for (const auto& entry : fs::directory_iterator(systemd_stage, iter_ec)) {
+        for (const fs::directory_entry& entry : fs::directory_iterator(systemd_stage, iter_ec)) {
             if (entry.is_regular_file() && entry.path().extension() == ".service" && fs::file_size(entry.path()) > 0)
                 staged_units.push_back(entry.path().filename().string());
         }
@@ -257,7 +257,7 @@ int verifyInstall(const std::string& t_base_dir, bool t_allow_insecure) {
 
     // 2. deployed units match staged templates (byte-level drift check).
     const fs::path systemd_dst_path = "/etc/systemd/system";
-    for (const auto& unit : staged_units) {
+    for (const std::string& unit : staged_units) {
         fs::path live = systemd_dst_path / unit;
         if (!fs::exists(live)) {
             report.fail(fmt::format("{} staged but NOT deployed — sudo sgrn_datastore --config-systemd", unit));
@@ -271,7 +271,7 @@ int verifyInstall(const std::string& t_base_dir, bool t_allow_insecure) {
     // 3. deployed SGRN units without a staged counterpart (retired service
     // lingering; --config-systemd's obsolete-unit sweep only clears its own
     // known list, so keep eyes on anything else here).
-    for (const auto& entry : fs::directory_iterator(systemd_dst_path, iter_ec)) {
+    for (const fs::directory_entry& entry : fs::directory_iterator(systemd_dst_path, iter_ec)) {
         std::string name = entry.path().filename().string();
         if (entry.is_regular_file() && name.starts_with("SGRN-") && name.ends_with(".service") &&
             std::find(staged_units.begin(), staged_units.end(), name) == staged_units.end()) {
@@ -296,7 +296,7 @@ int verifyInstall(const std::string& t_base_dir, bool t_allow_insecure) {
         fs::path sites_dir = fs::path(t_base_dir) / "nginx" / "sites-enabled";
         std::error_code sites_ec;
         if (fs::exists(sites_dir, sites_ec)) {
-            for (const auto& entry : fs::directory_iterator(sites_dir, sites_ec)) {
+            for (const fs::directory_entry& entry : fs::directory_iterator(sites_dir, sites_ec)) {
                 if (entry.is_regular_file() && entry.path().filename() != "nginx.service") {
                     has_sites = true;
                     break;
@@ -408,7 +408,7 @@ int verifyInstall(const std::string& t_base_dir, bool t_allow_insecure) {
         std::string sys_state = captureOutput("systemctl is-system-running 2>/dev/null");
         const bool systemd_up = sys_state.rfind("running", 0) == 0 || sys_state.rfind("degraded", 0) == 0;
         if (systemd_up) {
-            for (const auto& unit : staged_units) {
+            for (const std::string& unit : staged_units) {
                 const bool oneshot = unitType(unit) == "oneshot";
                 const std::string state = captureOutput(fmt::format("systemctl show -p ActiveState --value {} 2>/dev/null", unit));
                 const std::string trimmed = state.substr(0, state.find_first_of("\r\n"));

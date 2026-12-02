@@ -51,7 +51,7 @@ struct MoveDomainAuditDetails {
 Task<std::optional<std::string>> domainOrganisation(
     const drogon::orm::DbClientPtr& t_db, int32_t t_domain_id, const std::string& t_caller_org, bool t_is_platform) {
     static constexpr char kDomainOrganisationQuery[] = "SELECT organisation FROM core.domains WHERE id = $1";
-    auto rows = co_await t_db->execSqlCoro(kDomainOrganisationQuery, t_domain_id);
+    drogon::orm::Result rows = co_await t_db->execSqlCoro(kDomainOrganisationQuery, t_domain_id);
     if (rows.empty()) {
         co_return std::nullopt;
     }
@@ -83,7 +83,7 @@ using namespace detail;
 
 Task<HttpResponsePtr> AdminApiHandler::handleRenameDomain(HttpRequestPtr tsp_req, std::string t_id) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
         int32_t domain_id = 0;
@@ -93,7 +93,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleRenameDomain(HttpRequestPtr tsp_req
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
 
-        auto body_res = parseTypedRequest<RenameDomainRequest>(tsp_req);
+        Result<RenameDomainRequest, std::string> body_res = parseTypedRequest<RenameDomainRequest>(tsp_req);
         if (body_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
         }
@@ -102,13 +102,13 @@ Task<HttpResponsePtr> AdminApiHandler::handleRenameDomain(HttpRequestPtr tsp_req
             co_return createTypedResponse(BackendErrorResponse{"name must not be empty", k400BadRequest, "AdminApi"});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
-        const auto org = co_await domainOrganisation(db, domain_id, ctx.organisation, is_platform);
+        const std::optional<std::string> org = co_await domainOrganisation(db, domain_id, ctx.organisation, is_platform);
         if (!org.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
@@ -131,7 +131,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleRenameDomain(HttpRequestPtr tsp_req
 
 Task<HttpResponsePtr> AdminApiHandler::handleMoveDomain(HttpRequestPtr tsp_req, std::string t_id) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
         int32_t domain_id = 0;
@@ -141,29 +141,29 @@ Task<HttpResponsePtr> AdminApiHandler::handleMoveDomain(HttpRequestPtr tsp_req, 
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
 
-        auto body_res = parseTypedRequest<MoveDomainRequest>(tsp_req);
+        Result<MoveDomainRequest, std::string> body_res = parseTypedRequest<MoveDomainRequest>(tsp_req);
         if (body_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
         }
-        const auto& parent_id = body_res->parent_id;
+        const std::optional<int32_t>& parent_id = body_res->parent_id;
         if (parent_id.has_value() && *parent_id <= 0) {
             co_return createTypedResponse(BackendErrorResponse{"parent_id must be null or a positive integer", k400BadRequest, "AdminApi"});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
-        const auto org = co_await domainOrganisation(db, domain_id, ctx.organisation, is_platform);
+        const std::optional<std::string> org = co_await domainOrganisation(db, domain_id, ctx.organisation, is_platform);
         if (!org.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
         if (parent_id.has_value()) {
             // Same-org check up front so the caller gets the same answer for
             // "missing" and "other tenant" parent domains.
-            const auto parent_org = co_await domainOrganisation(db, *parent_id, ctx.organisation, is_platform);
+            const std::optional<std::string> parent_org = co_await domainOrganisation(db, *parent_id, ctx.organisation, is_platform);
             if (!parent_org.has_value() || *parent_org != *org) {
                 co_return createTypedResponse(
                     BackendErrorResponse{"parent domain must belong to the same organisation", k409Conflict, "AdminApi"});

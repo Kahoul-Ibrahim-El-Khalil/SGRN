@@ -51,7 +51,7 @@ std::string_view placeholderFor(std::string_view t_key) {
 void writeEnvFileWithValues(const fs::path& t_env_path, const std::string& t_user, const std::string& t_base_dir,
     const std::map<std::string, std::string>& t_values) {
     auto value_for = [&t_values](std::string_view t_key) {
-        const auto it = t_values.find(std::string(t_key));
+        const std::map<std::string, std::string>::const_iterator it = t_values.find(std::string(t_key));
         return it == t_values.end() ? std::string() : it->second;
     };
     auto or_default = [&value_for](std::string_view t_key, std::string_view t_default) {
@@ -59,7 +59,7 @@ void writeEnvFileWithValues(const fs::path& t_env_path, const std::string& t_use
         return v.empty() ? std::string(t_default) : v;
     };
     auto secret_for = [&t_values](std::string_view t_key) {
-        const auto it = t_values.find(std::string(t_key));
+        const std::map<std::string, std::string>::const_iterator it = t_values.find(std::string(t_key));
         return it == t_values.end() ? std::string(placeholderFor(t_key)) : it->second;
     };
 
@@ -219,7 +219,7 @@ void runSecretWizard(const std::string& t_base_dir, bool t_non_interactive) {
     }
 
     // ── Existing install: fix placeholders in place; upserts preserve the rest ──
-    if (auto env_result = sgrn::utils::env::loadFile(env_path); env_result.hasError()) {
+    if (const Result<void, std::string> env_result = sgrn::utils::env::loadFile(env_path); env_result.hasError()) {
         SGRN_ERROR("DatastoreInit", "Failed to load .env: {}", env_result.error());
         std::exit(EXIT_FAILURE);
     }

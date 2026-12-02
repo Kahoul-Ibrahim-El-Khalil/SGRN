@@ -104,7 +104,7 @@ constexpr std::string_view kFileMetadataColumns =
 // Anything not allowlisted is a client error (400), never silently ignored.
 bool appendFileFilter(
     std::string& t_sql, std::vector<std::string>& t_binds, const std::string& t_key, const std::string& t_raw, std::string& t_out_error) {
-    auto dot = t_raw.find('.');
+    const size_t dot = t_raw.find('.');
     if (dot == std::string::npos) {
         t_out_error = fmt::format("Unsupported filter: {}", t_key);
         return false;
@@ -190,7 +190,7 @@ bool parseFileOrder(const std::string& t_raw, std::string& t_out_sql, std::strin
     } else if (t_raw.size() > 4 && t_raw.compare(t_raw.size() - 4, 4, ".asc") == 0) {
         col = t_raw.substr(0, t_raw.size() - 4);
     }
-    auto it = kAllowed.find(col);
+    const std::unordered_map<std::string, std::string>::const_iterator it = kAllowed.find(col);
     if (it == kAllowed.end()) {
         return false;
     }
@@ -200,7 +200,7 @@ bool parseFileOrder(const std::string& t_raw, std::string& t_out_sql, std::strin
 }
 
 std::size_t parseClampedSize(const HttpRequestPtr& tsp_req, const char* tp_key, std::size_t t_default, std::size_t t_max) {
-    auto opt = tsp_req->getOptionalParameter<std::string>(tp_key);
+    std::optional<std::string> opt = tsp_req->getOptionalParameter<std::string>(tp_key);
     if (!opt.has_value()) {
         return t_default;
     }
@@ -229,7 +229,7 @@ Task<HttpResponsePtr> runFileMetadataQuery(HttpRequestPtr tsp_req, std::string t
 
     std::string order_sql = "file_id ASC";
     std::string order_key = "id ASC";
-    if (auto order_opt = tsp_req->getOptionalParameter<std::string>("order"); order_opt.has_value()) {
+    if (std::optional<std::string> order_opt = tsp_req->getOptionalParameter<std::string>("order"); order_opt.has_value()) {
         if (!parseFileOrder(*order_opt, order_sql, order_key)) {
             co_return createTypedResponse(BackendErrorResponse{"Unsupported sort column", k400BadRequest});
         }
@@ -237,16 +237,16 @@ Task<HttpResponsePtr> runFileMetadataQuery(HttpRequestPtr tsp_req, std::string t
     const std::size_t limit = parseClampedSize(tsp_req, "limit", 500, 500);
     const std::size_t offset = parseClampedSize(tsp_req, "offset", 0, 1000000);
 
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (!db_res.has_value()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
     try {
         const std::string paginated_sql = fmt::format("{} ORDER BY {} LIMIT {} OFFSET {}", t_sql, order_sql, limit, offset);
-        auto res = co_await sgrn::datastore::core::execSqlCoroVec(db_res.value(), paginated_sql, t_binds);
+        drogon::orm::Result res = co_await sgrn::datastore::core::execSqlCoroVec(db_res.value(), paginated_sql, t_binds);
 
-        auto files = sgrn::orm::fromResultByName<FileMetadataItem>(res);
-        for (auto& f : files) {
+        std::vector<FileMetadataItem> files = sgrn::orm::fromResultByName<FileMetadataItem>(res);
+        for (FileMetadataItem& f : files) {
             if (f.sha512.has_value() && !f.sha512->empty()) {
                 f.etag = '"' + *f.sha512 + '"';
             }
@@ -263,11 +263,12 @@ Task<HttpResponsePtr> StorageApiHandler::handleGetFilesMetadata(HttpRequestPtr t
     std::string org;
     int64_t session_id = 0;
     if (tsp_req->attributes()->find("auth_context")) {
-        const auto& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
+        const filters::AuthContext& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
         org = auth.user.organisation;
         session_id = auth.session_id;
     } else if (tsp_req->attributes()->find("session_claims")) {
-        const auto& session = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+        const ::sgrn::datastore::auth::SessionClaims& session =
+            tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
         if (session.user.organisation.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized});
         }
@@ -282,7 +283,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleGetFilesMetadata(HttpRequestPtr t
 
     // Back-compat: `?session_id=eq.current` scopes to the caller's own
     // session (previously expanded by the PostgREST proxy layer).
-    if (auto sid_opt = tsp_req->getOptionalParameter<std::string>("session_id"); sid_opt.has_value() && *sid_opt == "eq.current") {
+    if (std::optional<std::string> sid_opt = tsp_req->getOptionalParameter<std::string>("session_id");
+        sid_opt.has_value() && *sid_opt == "eq.current") {
         if (session_id <= 0) {
             co_return createTypedResponse(BackendErrorResponse{"Corrupted session: session_id missing", k500InternalServerError});
         }
@@ -363,8 +365,9 @@ std::string joinUploadTargetPath(std::string t_base_dir, std::string t_rel_name)
 // Returns nullopt (with t_out_error set) when the resolved path is invalid.
 std::optional<std::string> resolveSingleUploadTarget(const drogon::SafeStringMap<std::string>& t_form_params,
     const std::string& t_query_dir, const std::string& t_rel_name, std::string& t_out_error) {
-    if (auto it = t_form_params.find("path"); it != t_form_params.end() && !it->second.empty()) {
-        auto norm = normalizePath(it->second);
+    if (drogon::SafeStringMap<std::string>::const_iterator it = t_form_params.find("path");
+        it != t_form_params.end() && !it->second.empty()) {
+        std::optional<std::string> norm = normalizePath(it->second);
         if (!norm) {
             t_out_error = "Invalid path form field";
             return std::nullopt;
@@ -383,23 +386,24 @@ Task<HttpResponsePtr> StorageApiHandler::handleFileRequest(HttpRequestPtr tsp_re
             ERROR_LOG("User session not found");
             co_return createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized, "StorageApi"});
         }
-        auto session = tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+        ::sgrn::datastore::auth::SessionClaims session =
+            tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
 
         std::string path_str;
 
         if (method == Get) {
             // ── 2. Handle Download (GET) ─────────────────────────────────────
-            auto path_opt = tsp_req->getOptionalParameter<std::string>("path");
+            std::optional<std::string> path_opt = tsp_req->getOptionalParameter<std::string>("path");
             if (!path_opt.has_value()) {
                 co_return createTypedResponse(BackendErrorResponse{"Missing path parameter", k400BadRequest, "StorageApi"});
             }
 
-            auto norm = normalizePath(std::move(path_opt.value()));
+            std::optional<std::string> norm = normalizePath(std::move(path_opt.value()));
             if (!norm.has_value()) {
                 co_return createTypedResponse(BackendErrorResponse{"Invalid path", k400BadRequest, "StorageApi"});
             }
             path_str = std::move(*norm);
-            if (const auto version_param = tsp_req->getOptionalParameter<std::string>("version")) {
+            if (const std::optional<std::string> version_param = tsp_req->getOptionalParameter<std::string>("version")) {
                 int32_t version_no = 0;
                 const auto [end, error] = std::from_chars(version_param->data(), version_param->data() + version_param->size(), version_no);
                 if (error != std::errc{} || end != version_param->data() + version_param->size() || version_no <= 0) {
@@ -423,23 +427,23 @@ Task<HttpResponsePtr> StorageApiHandler::handleFileRequest(HttpRequestPtr tsp_re
 
             // Extract metadata from form parameters if provided
             if (file_upload.getParameters().contains("scope")) {
-                auto it = file_upload.getParameters().find("scope");
+                drogon::SafeStringMap<std::string>::const_iterator it = file_upload.getParameters().find("scope");
                 if (it != file_upload.getParameters().end()) {
                     scope = it->second;
                 }
             }
 
-            auto path_opt = tsp_req->getOptionalParameter<std::string>("path");
+            std::optional<std::string> path_opt = tsp_req->getOptionalParameter<std::string>("path");
             if (path_opt.has_value() && !path_opt->empty()) {
-                auto norm = normalizePath(std::move(*path_opt));
+                std::optional<std::string> norm = normalizePath(std::move(*path_opt));
                 if (norm.has_value()) {
                     path_str = std::move(*norm);
                 }
             }
             if (path_str.empty() && file_upload.getParameters().contains("path")) {
-                auto it = file_upload.getParameters().find("path");
+                drogon::SafeStringMap<std::string>::const_iterator it = file_upload.getParameters().find("path");
                 if (it != file_upload.getParameters().end()) {
-                    auto norm2 = normalizePath(it->second);
+                    std::optional<std::string> norm2 = normalizePath(it->second);
                     if (norm2.has_value()) {
                         path_str = std::move(*norm2);
                     }
@@ -467,14 +471,15 @@ Task<HttpResponsePtr> StorageApiHandler::handleFileRequest(HttpRequestPtr tsp_re
                 std::string file_rel_path = drogon::utils::urlDecode(files[0].getFileName());
 
                 // SEC: Sanitize the relative path segment before merging with the base path
-                auto safe_rel = sgrn::utils::strings::sanitizeRelativeFilename(file_rel_path);
+                std::optional<std::string> safe_rel = sgrn::utils::strings::sanitizeRelativeFilename(file_rel_path);
                 if (!safe_rel.has_value()) {
                     co_return createTypedResponse(BackendErrorResponse{"Invalid filename: path traversal detected", k400BadRequest});
                 }
                 file_rel_path = std::move(*safe_rel);
 
                 std::string path_error;
-                auto target_opt = resolveSingleUploadTarget(file_upload.getParameters(), path_str, file_rel_path, path_error);
+                std::optional<std::string> target_opt =
+                    resolveSingleUploadTarget(file_upload.getParameters(), path_str, file_rel_path, path_error);
                 if (!target_opt) {
                     co_return createTypedResponse(BackendErrorResponse{path_error, k400BadRequest, "StorageApi"});
                 }
@@ -503,14 +508,15 @@ Task<HttpResponsePtr> StorageApiHandler::handleFileRequest(HttpRequestPtr tsp_re
 
 Task<HttpResponsePtr> StorageApiHandler::handleAutomatedServiceFileRequest(HttpRequestPtr tsp_req) {
     try {
-        auto norm = normalizePath(tsp_req->getOptionalParameter<std::string>("path").value_or(""));
+        std::optional<std::string> norm = normalizePath(tsp_req->getOptionalParameter<std::string>("path").value_or(""));
         if (!norm.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{"Invalid path", k400BadRequest, "StorageApi"});
         }
         std::string path_str = std::move(*norm);
         const HttpMethod method = tsp_req->getMethod();
 
-        const auto session = tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+        const ::sgrn::datastore::auth::SessionClaims session =
+            tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
         if (session.user.id <= 0) {
             co_return createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized});
         }
@@ -527,7 +533,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleAutomatedServiceFileRequest(HttpR
                 co_return createTypedResponse(
                     BackendErrorResponse{"Failed to parse automated service multipart request body", k400BadRequest});
             }
-            const auto& files = parser.getFiles();
+            const std::vector<HttpFile>& files = parser.getFiles();
             if (files.empty()) {
                 co_return createTypedResponse(
                     BackendErrorResponse{"No file parts found in automated service multipart request", k400BadRequest});
@@ -542,14 +548,15 @@ Task<HttpResponsePtr> StorageApiHandler::handleAutomatedServiceFileRequest(HttpR
                 std::string file_rel_path = drogon::utils::urlDecode(files[0].getFileName());
 
                 // SEC: Sanitize the relative path segment before merging with the base path
-                auto safe_rel = sgrn::utils::strings::sanitizeRelativeFilename(file_rel_path);
+                std::optional<std::string> safe_rel = sgrn::utils::strings::sanitizeRelativeFilename(file_rel_path);
                 if (!safe_rel.has_value()) {
                     co_return createTypedResponse(BackendErrorResponse{"Invalid filename: path traversal detected", k400BadRequest});
                 }
                 file_rel_path = std::move(*safe_rel);
 
                 std::string path_error;
-                auto target_opt = resolveSingleUploadTarget(parser.getParameters(), path_str, file_rel_path, path_error);
+                std::optional<std::string> target_opt =
+                    resolveSingleUploadTarget(parser.getParameters(), path_str, file_rel_path, path_error);
                 if (!target_opt) {
                     co_return createTypedResponse(BackendErrorResponse{path_error, k400BadRequest, "StorageApi"});
                 }

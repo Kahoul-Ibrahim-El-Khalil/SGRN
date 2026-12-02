@@ -254,6 +254,28 @@ private:
     EVP_MD_CTX* ctx_ = nullptr;
 };
 
+// =======================================================
+//  Fast Non-Cryptographic ETag (FNV-1a 64-bit)
+// =======================================================
+
+constexpr uint64_t fnv1a64(const uint8_t* t_data, size_t t_size) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    for (size_t i = 0; i < t_size; ++i) {
+        h ^= static_cast<uint64_t>(t_data[i]);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+inline std::string computeEtag(const uint8_t* t_data, size_t t_size, size_t t_logical_size = 0) {
+    const size_t size_tag = t_logical_size > 0 ? t_logical_size : t_size;
+    return "\"" + std::to_string(size_tag) + "-" + std::to_string(fnv1a64(t_data, t_size)) + "\"";
+}
+
+inline std::string computeEtag(std::string_view t_data, size_t t_logical_size = 0) {
+    return computeEtag(reinterpret_cast<const uint8_t*>(t_data.data()), t_data.size(), t_logical_size);
+}
+
 } // namespace sgrn::utils
 
 #undef DEBUG_LOG

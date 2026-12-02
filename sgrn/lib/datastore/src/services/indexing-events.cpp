@@ -30,7 +30,7 @@ void IndexingEventHub::subscribe(drogon::ResponseStream* tsp_stream) {
 void IndexingEventHub::publishRefresh() {
     std::lock_guard lock(state_->mutex);
     constexpr std::string_view event = "event: indexing\ndata: {\"type\":\"refresh\"}\n\n";
-    for (auto* stream : state_->streams) {
+    for (drogon::ResponseStream* stream : state_->streams) {
         if (stream != nullptr && !stream->send(std::string(event)))
             stream->close();
     }

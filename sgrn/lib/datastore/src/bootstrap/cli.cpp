@@ -60,7 +60,7 @@ std::optional<int> dispatch(int t_argc, char** tp_argv) {
     }
 
     // Parse alignment flags before dispatching any subcommand.
-    auto maybe_flags = parseGlobalFlags(t_argc, tp_argv);
+    const std::optional<GlobalFlags> maybe_flags = parseGlobalFlags(t_argc, tp_argv);
     if (!maybe_flags)
         return EXIT_FAILURE;
     const GlobalFlags& flags = *maybe_flags;

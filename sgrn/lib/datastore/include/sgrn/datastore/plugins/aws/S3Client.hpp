@@ -173,7 +173,7 @@ private:
         std::string t_bucket, std::string t_key, uint32_t t_expiry_seconds, drogon::HttpMethod t_method);
 
     template <typename ReturnType, typename CallableType>
-    drogon::Task<Result<ReturnType, BackendError>> execute(CallableType&& t_fun) {
+    drogon::Task<Result<ReturnType, BackendError>> execute(CallableType t_fun) {
         std::shared_ptr<NativeS3Client> sp_client_copy;
         std::shared_ptr<sgrn::utils::ManagedThreadPool> sp_pool_copy;
         {
@@ -193,7 +193,7 @@ private:
         auto* p_pool = sp_pool_copy->get();
         co_return co_await sgrn::utils::runInPool(p_pool,
             [client_ = std::move(sp_client_copy), pool_guard_ = std::move(sp_pool_copy),
-                t_fun = std::forward<CallableType>(t_fun)]() mutable -> Result<ReturnType, BackendError> {
+                t_fun = std::move(t_fun)]() mutable -> Result<ReturnType, BackendError> {
                 try {
                     if constexpr (std::is_void_v<ReturnType>) {
                         auto res = t_fun(*client_);

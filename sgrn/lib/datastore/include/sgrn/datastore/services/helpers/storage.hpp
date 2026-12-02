@@ -200,7 +200,7 @@ Result<std::string, BackendError> computeSha512FromFile(const fs::path& t_file_p
 drogon::Task<Result<std::string, BackendError>> computeSha512FromFileAsync(fs::path t_file_path);
 
 // Compression Utilities
-drogon::Task<Result<std::string, BackendError>> compressInMemory(std::string&& t_data, uint8_t t_compression_level);
+drogon::Task<Result<std::string, BackendError>> compressInMemory(std::string t_data, uint8_t t_compression_level);
 Result<fs::path, BackendError> compressFile(const fs::path& t_input_path, const fs::path& t_output_path, uint8_t t_compression_level);
 drogon::Task<Result<fs::path, BackendError>> compressFileAsync(fs::path t_input_path, fs::path t_output_path, uint8_t t_compression_level);
 

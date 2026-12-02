@@ -55,14 +55,14 @@ std::string describeVersionState(const sgrn::datastore::client::FileVersionInfo&
 
 Result<void> DatastoreShell::cmdVersions(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!storage_, "not connected");
-    const auto operands = shellPositionals(t_args);
+    const std::vector<std::string> operands = shellPositionals(t_args);
     RETURN_ERROR_IF(operands.empty(), "missing file operand (versions <FILE>)");
 
     const std::string path = normalizePath(operands[0]);
-    auto r = storage_->listVersions(path, scope_);
+    Result<std::vector<sgrn::datastore::client::FileVersionInfo>, std::string> r = storage_->listVersions(path, scope_);
     RETURN_IF(r.hasError(), fmt::format("{}: {}", path, r.error()));
 
-    const auto& versions = r.value();
+    const std::vector<sgrn::datastore::client::FileVersionInfo>& versions = r.value();
     if (versions.empty()) {
         fmt::print("{}: no versions\n", path);
         return {};
@@ -71,7 +71,7 @@ Result<void> DatastoreShell::cmdVersions(const std::vector<std::string>& t_args)
     int64_t stored_total = 0;
     int64_t logical_total = 0;
     std::vector<std::vector<std::string>> rows;
-    for (const auto& v : versions) {
+    for (const sgrn::datastore::client::FileVersionInfo& v : versions) {
         stored_total += v.stored_size;
         logical_total += v.original_size;
         rows.push_back({fmt::format("v{}", v.version_no), describeVersionState(v), humanBytes(v.original_size), humanBytes(v.stored_size),
@@ -90,11 +90,11 @@ Result<void> DatastoreShell::cmdVersions(const std::vector<std::string>& t_args)
 
 Result<void> DatastoreShell::cmdVersionGet(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!storage_, "not connected");
-    const auto operands = shellPositionals(t_args);
+    const std::vector<std::string> operands = shellPositionals(t_args);
     RETURN_ERROR_IF(operands.size() < 2, "usage: version-get <FILE> <VERSION> [LOCAL]");
 
     const std::string remote = normalizePath(operands[0]);
-    auto version_no = parsePositiveInt(operands[1], "version");
+    Result<int32_t> version_no = parsePositiveInt(operands[1], "version");
     RETURN_IF(version_no.hasError(), version_no.error());
 
     const std::string default_name = versionedFileName(baseName(remote), version_no.value());
@@ -102,24 +102,25 @@ Result<void> DatastoreShell::cmdVersionGet(const std::vector<std::string>& t_arg
     if (std::filesystem::is_directory(local))
         local = (std::filesystem::path(local) / default_name).string();
 
-    const auto outcome = storage_->downloadVersion(remote, version_no.value(), local, scope_);
+    const sgrn::datastore::client::TransferOutcome outcome = storage_->downloadVersion(remote, version_no.value(), local, scope_);
     RETURN_ERROR_IF(!outcome.ok, fmt::format("{} (v{}): {}", remote, version_no.value(), outcome.detail));
     return {};
 }
 
 Result<void> DatastoreShell::cmdVersionRestore(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!storage_, "not connected");
-    const auto operands = shellPositionals(t_args, {"--comment"});
+    const std::vector<std::string> operands = shellPositionals(t_args, {"--comment"});
     RETURN_ERROR_IF(operands.size() < 2, "usage: version-restore <FILE> <VERSION> [--comment TEXT]");
 
     const std::string path = normalizePath(operands[0]);
-    auto version_no = parsePositiveInt(operands[1], "version");
+    Result<int32_t> version_no = parsePositiveInt(operands[1], "version");
     RETURN_IF(version_no.hasError(), version_no.error());
 
-    auto r = storage_->restoreVersion(path, version_no.value(), scope_, shellFlag(t_args, "--comment"));
+    Result<sgrn::datastore::client::FileVersionRestoreReceipt, std::string> r =
+        storage_->restoreVersion(path, version_no.value(), scope_, shellFlag(t_args, "--comment"));
     RETURN_IF(r.hasError(), fmt::format("{} (v{}): {}", path, version_no.value(), r.error()));
 
-    const auto& receipt = r.value();
+    const sgrn::datastore::client::FileVersionRestoreReceipt& receipt = r.value();
     if (receipt.created)
         fmt::print("{}: restored v{} as new current version v{}\n", path, version_no.value(), receipt.version_no);
     else
@@ -129,21 +130,24 @@ Result<void> DatastoreShell::cmdVersionRestore(const std::vector<std::string>& t
 
 Result<void> DatastoreShell::cmdVersionPrune(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!storage_, "not connected");
-    const auto operands = shellPositionals(t_args, {"--keep"});
+    const std::vector<std::string> operands = shellPositionals(t_args, {"--keep"});
     RETURN_ERROR_IF(operands.empty(), "usage: version-prune <FILE> --keep N [--execute]");
 
     const std::string keep_raw = shellFlag(t_args, "--keep");
     RETURN_ERROR_IF(keep_raw.empty(), "missing --keep N (the number of newest versions to retain, at least 1)");
-    auto keep = parsePositiveInt(keep_raw, "--keep");
+    Result<int32_t> keep = parsePositiveInt(keep_raw, "--keep");
     RETURN_IF(keep.hasError(), keep.error());
 
     const std::string path = normalizePath(operands[0]);
-    auto listing = storage_->listVersions(path, scope_);
+    Result<std::vector<sgrn::datastore::client::FileVersionInfo>, std::string> listing = storage_->listVersions(path, scope_);
     RETURN_IF(listing.hasError(), fmt::format("{}: {}", path, listing.error()));
 
     // Newest first; everything after the first `keep` entries is a prune candidate.
-    auto versions = listing.value();
-    std::sort(versions.begin(), versions.end(), [](const auto& t_a, const auto& t_b) { return t_a.version_no > t_b.version_no; });
+    std::vector<sgrn::datastore::client::FileVersionInfo> versions = listing.value();
+    std::sort(versions.begin(), versions.end(),
+        [](const sgrn::datastore::client::FileVersionInfo& t_a, const sgrn::datastore::client::FileVersionInfo& t_b) {
+            return t_a.version_no > t_b.version_no;
+        });
 
     const size_t keep_count = static_cast<size_t>(keep.value());
     if (versions.size() <= keep_count) {
@@ -162,7 +166,7 @@ Result<void> DatastoreShell::cmdVersionPrune(const std::vector<std::string>& t_a
         return {};
     }
 
-    auto r = storage_->trimVersions(path, keep.value(), scope_);
+    Result<sgrn::datastore::client::FileVersionTrimReceipt, std::string> r = storage_->trimVersions(path, keep.value(), scope_);
     RETURN_IF(r.hasError(), fmt::format("{}: {}", path, r.error()));
     fmt::print("{}: removed {} version(s), kept the newest {}\n", path, r.value().removed, keep_count);
     return {};

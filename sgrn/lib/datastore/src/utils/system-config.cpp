@@ -34,7 +34,7 @@ std::vector<std::string> splitDotted(const std::string& t_dotted) {
 }
 
 const FieldSpec* findSpec(const std::string& t_dotted) {
-    for (const auto& spec : systemConfigSchema()) {
+    for (const FieldSpec& spec : systemConfigSchema()) {
         if (spec.path == t_dotted) {
             return &spec;
         }
@@ -45,7 +45,7 @@ const FieldSpec* findSpec(const std::string& t_dotted) {
 // Recursively redact secret leaves in place.
 void redactSecrets(Json::Value& t_node) {
     if (t_node.isObject()) {
-        for (const auto& key : t_node.getMemberNames()) {
+        for (const std::string& key : t_node.getMemberNames()) {
             if (isSecretLeaf(key)) {
                 t_node[key] = "***";
             } else {
@@ -53,7 +53,7 @@ void redactSecrets(Json::Value& t_node) {
             }
         }
     } else if (t_node.isArray()) {
-        for (auto& item : t_node) {
+        for (Json::Value& item : t_node) {
             redactSecrets(item);
         }
     }
@@ -82,7 +82,7 @@ void collectLeaves(
     if (!t_update.isObject()) {
         return;
     }
-    for (const auto& key : t_update.getMemberNames()) {
+    for (const std::string& key : t_update.getMemberNames()) {
         const std::string dotted = t_prefix.empty() ? key : t_prefix + "." + key;
         const Json::Value& child = t_update[key];
         if (child.isObject()) {
@@ -144,7 +144,7 @@ std::string checkType(const FieldSpec& t_spec, const Json::Value& t_v) {
             if (!t_v.isArray()) {
                 return "expected an array of strings";
             }
-            for (const auto& item : t_v) {
+            for (const Json::Value& item : t_v) {
                 if (!item.isString()) {
                     return "expected an array of strings";
                 }
@@ -214,7 +214,7 @@ const std::vector<FieldSpec>& systemConfigSchema() {
 }
 
 bool isSecretPath(const std::string& t_dotted) {
-    const auto parts = splitDotted(t_dotted);
+    const std::vector<std::string> parts = splitDotted(t_dotted);
     if (parts.empty()) {
         return false;
     }
@@ -270,7 +270,7 @@ std::string applyAdminUpdate(Json::Value& t_file_root, const Json::Value& t_upda
     // Work on a copy so semantic failures leave the caller's root untouched.
     Json::Value merged = t_file_root;
     for (const auto& [dotted, value] : leaves) {
-        const auto parts = splitDotted(dotted);
+        const std::vector<std::string> parts = splitDotted(dotted);
         Json::Value* parent = navigateParent(merged, parts);
         if (parent == nullptr) {
             return "conflicting shape at '" + dotted + "' — an intermediate key is not an object";
@@ -332,7 +332,7 @@ std::string validateMimeType(const std::string& t_mime) {
     if (t_mime.size() > 128) {
         return "mime_type exceeds the 128-character limit";
     }
-    const auto slash = t_mime.find('/');
+    const std::string::size_type slash = t_mime.find('/');
     if (slash == std::string::npos || slash == 0 || slash + 1 >= t_mime.size()) {
         return "mime_type must look like type/subtype";
     }

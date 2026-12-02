@@ -178,11 +178,11 @@ std::string authAccountId(const drogon::HttpRequestPtr& t_req) {
     if (classifyPath(t_req->path()) != RateClass::Auth) {
         return {};
     }
-    auto probe_res = parseTypedRequest<AuthProbe>(t_req);
+    const Result<AuthProbe, std::string> probe_res = parseTypedRequest<AuthProbe>(t_req);
     if (!probe_res.has_value()) {
         return {};
     }
-    const auto& probe = probe_res.value();
+    const AuthProbe& probe = probe_res.value();
     if (!probe.email.empty()) {
         std::string lower = probe.email;
         std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });

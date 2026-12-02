@@ -4,6 +4,7 @@
 #include <sgrn/datastore/utils/respond.hpp>
 #include <sgrn/debug.hpp>
 #include <sgrn/utils/compression.hpp>
+#include <sgrn/utils/hashing.hpp>
 #include <cctype>
 #include <config_assets.hpp>
 #include <functional>
@@ -67,11 +68,23 @@ using DashboardAssetHandler = std::function<void(const drogon::HttpRequestPtr&, 
 struct CachedAssetResponses {
     drogon::HttpResponsePtr t_compressed;
     drogon::HttpResponsePtr plain;
+    drogon::HttpResponsePtr not_modified;
     drogon::HttpResponsePtr error;
+    std::string etag;
 
     std::once_flag plain_init;
     bool plain_init_failed = false;
 };
+
+inline std::string_view cacheControlForAsset(std::string_view t_virtual_path) {
+    if (t_virtual_path == "/index.html" || t_virtual_path == "/") {
+        return "no-cache";
+    }
+    if (t_virtual_path.rfind("/assets/", 0) == 0) {
+        return "public, max-age=31536000, immutable";
+    }
+    return "public, max-age=3600";
+}
 
 inline drogon::HttpResponsePtr makeErrorResponse(std::string_view t_message) {
     auto resp = drogon::HttpResponse::newHttpResponse();
@@ -80,10 +93,22 @@ inline drogon::HttpResponsePtr makeErrorResponse(std::string_view t_message) {
     return resp;
 }
 
-inline drogon::HttpResponsePtr makeResponse(const EmbeddedAsset& t_asset, std::string_view t_body, bool t_compressed) {
+inline drogon::HttpResponsePtr makeNotModifiedResponse(const EmbeddedAsset& t_asset, const std::string& t_etag) {
+    auto resp = drogon::HttpResponse::newHttpResponse();
+    resp->setStatusCode(drogon::k304NotModified);
+    resp->addHeader("Vary", "Accept-Encoding");
+    resp->addHeader("ETag", t_etag);
+    resp->addHeader("Cache-Control", std::string(cacheControlForAsset(t_asset.virtual_path)));
+    return resp;
+}
+
+inline drogon::HttpResponsePtr makeResponse(
+    const EmbeddedAsset& t_asset, std::string_view t_body, bool t_compressed, const std::string& t_etag) {
     auto resp = drogon::HttpResponse::newHttpResponse();
 
     resp->addHeader("Vary", "Accept-Encoding");
+    resp->addHeader("ETag", t_etag);
+    resp->addHeader("Cache-Control", std::string(cacheControlForAsset(t_asset.virtual_path)));
 
     if (t_compressed) {
         resp->addHeader("Content-Encoding", "zstd");
@@ -96,11 +121,12 @@ inline drogon::HttpResponsePtr makeResponse(const EmbeddedAsset& t_asset, std::s
     return resp;
 }
 
-inline drogon::HttpResponsePtr makeCompressedResponse(const EmbeddedAsset& t_asset) {
-    return makeResponse(t_asset, std::string_view{reinterpret_cast<const char*>(t_asset.compressed_data), t_asset.compressed_size}, true);
+inline drogon::HttpResponsePtr makeCompressedResponse(const EmbeddedAsset& t_asset, const std::string& t_etag) {
+    return makeResponse(
+        t_asset, std::string_view{reinterpret_cast<const char*>(t_asset.compressed_data), t_asset.compressed_size}, true, t_etag);
 }
 
-inline drogon::HttpResponsePtr makePlainResponse(const EmbeddedAsset& t_asset) {
+inline drogon::HttpResponsePtr makePlainResponse(const EmbeddedAsset& t_asset, const std::string& t_etag) {
     auto dec = sgrn::utils::compression::decompressStringZstd(t_asset.compressedView());
 
     if (dec.hasError()) {
@@ -109,19 +135,12 @@ inline drogon::HttpResponsePtr makePlainResponse(const EmbeddedAsset& t_asset) {
         return nullptr;
     }
 
-    auto resp = drogon::HttpResponse::newHttpResponse();
-
-    resp->addHeader("Vary", "Accept-Encoding");
-    resp->setContentTypeCodeAndCustomString(drogon::CT_CUSTOM, t_asset.content_type);
-
-    resp->setBody(std::move(dec.value()));
-
-    return resp;
+    return makeResponse(t_asset, dec.value(), false, t_etag);
 }
 
 inline drogon::HttpResponsePtr getPlainResponse(const EmbeddedAsset& t_asset, const std::shared_ptr<CachedAssetResponses>& tsp_cache) {
     std::call_once(tsp_cache->plain_init, [&] {
-        tsp_cache->plain = makePlainResponse(t_asset);
+        tsp_cache->plain = makePlainResponse(t_asset, tsp_cache->etag);
         tsp_cache->plain_init_failed = !tsp_cache->plain;
     });
 
@@ -136,17 +155,22 @@ inline DashboardAssetHandler getDashboardAssetHandler(size_t t_i) {
     const auto& t_asset = web::ASSETS[t_i];
 
     auto tsp_cache = std::make_shared<CachedAssetResponses>();
-
-    // The compressed variant is constructed eagerly because it is the hot path.
-    // Caching the HttpResponse avoids repeatedly copying the embedded asset bytes
-    // into newly allocated response body buffers on every request.
-
-    tsp_cache->t_compressed = makeCompressedResponse(t_asset);
+    tsp_cache->etag = t_asset.etag.empty()
+                          ? sgrn::utils::computeEtag(t_asset.compressed_data, t_asset.compressed_size, t_asset.original_size)
+                          : std::string(t_asset.etag);
+    tsp_cache->t_compressed = makeCompressedResponse(t_asset, tsp_cache->etag);
+    tsp_cache->not_modified = makeNotModifiedResponse(t_asset, tsp_cache->etag);
     tsp_cache->error = makeErrorResponse("Asset decompression failed");
 
     return [assetPtr = &t_asset, tsp_cache](
                const drogon::HttpRequestPtr& tsp_req, std::function<void(const drogon::HttpResponsePtr&)>&& tsp_callback) {
         try {
+            const std::string& if_none_match = tsp_req->getHeader("If-None-Match");
+            if (!if_none_match.empty() && if_none_match.find(tsp_cache->etag) != std::string::npos) {
+                tsp_callback(tsp_cache->not_modified);
+                return;
+            }
+
             const auto& accept_enc = tsp_req->getHeader("Accept-Encoding");
 
             const bool wants_zstd = accept_enc.find("zstd") != std::string::npos;

@@ -51,49 +51,52 @@ Task<HttpResponsePtr> StorageAdminHandler::handleAnalyticsOverview(HttpRequestPt
         const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
-        auto users = is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db,
-                                       "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
-                                       "COALESCE(SUM(total_entry_count),0) AS entries_used FROM core.users "
-                                       "WHERE deleted_at IS NULL",
-                                       {})
-                                 : co_await sgrn::datastore::core::execSqlCoroVec(db,
-                                       "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
-                                       "COALESCE(SUM(total_entry_count),0) AS entries_used FROM core.users "
-                                       "WHERE deleted_at IS NULL AND organisation = $1",
-                                       {session_org});
+        drogon::orm::Result users = is_platform
+                                        ? co_await sgrn::datastore::core::execSqlCoroVec(db,
+                                              "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
+                                              "COALESCE(SUM(total_entry_count),0) AS entries_used FROM core.users "
+                                              "WHERE deleted_at IS NULL",
+                                              {})
+                                        : co_await sgrn::datastore::core::execSqlCoroVec(db,
+                                              "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
+                                              "COALESCE(SUM(total_entry_count),0) AS entries_used FROM core.users "
+                                              "WHERE deleted_at IS NULL AND organisation = $1",
+                                              {session_org});
 
-        auto services = is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db,
-                                          "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
-                                          "COALESCE(SUM(total_entry_count),0) AS entries_used FROM "
-                                          "core.automated_services WHERE deleted_at IS NULL",
-                                          {})
-                                    : co_await sgrn::datastore::core::execSqlCoroVec(db,
-                                          "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
-                                          "COALESCE(SUM(total_entry_count),0) AS entries_used FROM "
-                                          "core.automated_services WHERE deleted_at IS NULL AND organisation = $1",
-                                          {session_org});
+        drogon::orm::Result services = is_platform
+                                           ? co_await sgrn::datastore::core::execSqlCoroVec(db,
+                                                 "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
+                                                 "COALESCE(SUM(total_entry_count),0) AS entries_used FROM "
+                                                 "core.automated_services WHERE deleted_at IS NULL",
+                                                 {})
+                                           : co_await sgrn::datastore::core::execSqlCoroVec(db,
+                                                 "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
+                                                 "COALESCE(SUM(total_entry_count),0) AS entries_used FROM "
+                                                 "core.automated_services WHERE deleted_at IS NULL AND organisation = $1",
+                                                 {session_org});
 
-        auto orgs = is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db,
-                                      "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
-                                      "COALESCE(SUM(total_entry_count),0) AS entries_used FROM core.organisations",
-                                      {})
-                                : co_await sgrn::datastore::core::execSqlCoroVec(db,
-                                      "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
-                                      "COALESCE(SUM(total_entry_count),0) AS entries_used FROM core.organisations WHERE "
-                                      "name = $1",
-                                      {session_org});
+        drogon::orm::Result orgs = is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db,
+                                                     "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
+                                                     "COALESCE(SUM(total_entry_count),0) AS entries_used FROM core.organisations",
+                                                     {})
+                                               : co_await sgrn::datastore::core::execSqlCoroVec(db,
+                                                     "SELECT COUNT(*) AS count, COALESCE(SUM(total_virtual_size),0) AS storage_used_bytes, "
+                                                     "COALESCE(SUM(total_entry_count),0) AS entries_used FROM core.organisations WHERE "
+                                                     "name = $1",
+                                                     {session_org});
 
-        auto domains = is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db, "SELECT COUNT(*) AS count FROM core.domains", {})
-                                   : co_await sgrn::datastore::core::execSqlCoroVec(
-                                         db, "SELECT COUNT(*) AS count FROM core.domains WHERE organisation = $1", {session_org});
+        drogon::orm::Result domains =
+            is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db, "SELECT COUNT(*) AS count FROM core.domains", {})
+                        : co_await sgrn::datastore::core::execSqlCoroVec(
+                              db, "SELECT COUNT(*) AS count FROM core.domains WHERE organisation = $1", {session_org});
 
-        auto files =
+        drogon::orm::Result files =
             is_platform
                 ? co_await sgrn::datastore::core::execSqlCoroVec(db, "SELECT COUNT(*) AS count FROM storage.files", {})
                 : co_await sgrn::datastore::core::execSqlCoroVec(db,
@@ -102,7 +105,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleAnalyticsOverview(HttpRequestPt
                       "WHERE COALESCE(u.organisation, s.organisation) = $1",
                       {session_org});
 
-        auto objects =
+        drogon::orm::Result objects =
             is_platform
                 ? co_await sgrn::datastore::core::execSqlCoroVec(db,
                       "SELECT COUNT(*) AS count, COALESCE(SUM(size),0) AS bytes_stored, "
@@ -116,27 +119,28 @@ Task<HttpResponsePtr> StorageAdminHandler::handleAnalyticsOverview(HttpRequestPt
                       "WHERE COALESCE(u.organisation, s.organisation) = $1",
                       {session_org});
 
-        auto formats = co_await sgrn::datastore::core::execSqlCoroVec(
+        drogon::orm::Result formats = co_await sgrn::datastore::core::execSqlCoroVec(
             db, "SELECT COUNT(*) AS count, COALESCE(SUM(CASE WHEN is_allowed THEN 1 ELSE 0 END),0) AS allowed FROM storage.formats", {});
 
-        auto grants =
+        drogon::orm::Result grants =
             is_platform
                 ? co_await sgrn::datastore::core::execSqlCoroVec(db, "SELECT COUNT(*) AS count FROM core.user_domain_permissions", {})
                 : co_await sgrn::datastore::core::execSqlCoroVec(
                       db, "SELECT COUNT(*) AS count FROM core.user_domain_permissions WHERE organisation = $1", {session_org});
 
-        const auto user_totals = sgrn::orm::fromSingleResultByName<AnalyticsEntityTotalsRow>(users).value_or(AnalyticsEntityTotalsRow{});
-        const auto service_totals =
+        const AnalyticsEntityTotalsRow user_totals =
+            sgrn::orm::fromSingleResultByName<AnalyticsEntityTotalsRow>(users).value_or(AnalyticsEntityTotalsRow{});
+        const AnalyticsEntityTotalsRow service_totals =
             sgrn::orm::fromSingleResultByName<AnalyticsEntityTotalsRow>(services).value_or(AnalyticsEntityTotalsRow{});
-        const auto organisation_totals =
+        const AnalyticsEntityTotalsRow organisation_totals =
             sgrn::orm::fromSingleResultByName<AnalyticsEntityTotalsRow>(orgs).value_or(AnalyticsEntityTotalsRow{});
-        const auto domain_totals = sgrn::orm::fromSingleResultByName<AnalyticsCountRow>(domains).value_or(AnalyticsCountRow{});
-        const auto file_totals = sgrn::orm::fromSingleResultByName<AnalyticsCountRow>(files).value_or(AnalyticsCountRow{});
-        const auto object_totals =
+        const AnalyticsCountRow domain_totals = sgrn::orm::fromSingleResultByName<AnalyticsCountRow>(domains).value_or(AnalyticsCountRow{});
+        const AnalyticsCountRow file_totals = sgrn::orm::fromSingleResultByName<AnalyticsCountRow>(files).value_or(AnalyticsCountRow{});
+        const AnalyticsObjectTotalsRow object_totals =
             sgrn::orm::fromSingleResultByName<AnalyticsObjectTotalsRow>(objects).value_or(AnalyticsObjectTotalsRow{});
-        const auto format_totals =
+        const AnalyticsFormatTotalsRow format_totals =
             sgrn::orm::fromSingleResultByName<AnalyticsFormatTotalsRow>(formats).value_or(AnalyticsFormatTotalsRow{});
-        const auto grant_totals = sgrn::orm::fromSingleResultByName<AnalyticsCountRow>(grants).value_or(AnalyticsCountRow{});
+        const AnalyticsCountRow grant_totals = sgrn::orm::fromSingleResultByName<AnalyticsCountRow>(grants).value_or(AnalyticsCountRow{});
 
         detail::AnalyticsOverviewResponse out;
         out.counts.users = user_totals.count;
@@ -152,7 +156,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleAnalyticsOverview(HttpRequestPt
         out.bytes.saved_by_compression = object_totals.bytes_virtual - object_totals.bytes_stored;
 
         // --- 30-day upload timeseries (day, files, virtual bytes) ---
-        auto series =
+        drogon::orm::Result series =
             is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kPlatformAnalyticsTimeseriesQuery, {})
                         : co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kOrganisationAnalyticsTimeseriesQuery, {session_org});
         out.timeseries_30d = is_platform
@@ -160,15 +164,15 @@ Task<HttpResponsePtr> StorageAdminHandler::handleAnalyticsOverview(HttpRequestPt
                                  : sgrn::orm::fromResult<AnalyticsTimeseriesEntry, detail::kOrganisationAnalyticsTimeseriesQuery>(series);
 
         // --- top extensions by file count ---
-        auto exts = is_platform
-                        ? co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kPlatformAnalyticsExtensionsQuery, {})
+        drogon::orm::Result exts =
+            is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kPlatformAnalyticsExtensionsQuery, {})
                         : co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kOrganisationAnalyticsExtensionsQuery, {session_org});
         out.top_extensions = is_platform
                                  ? sgrn::orm::fromResult<AnalyticsExtensionEntry, detail::kPlatformAnalyticsExtensionsQuery>(exts)
                                  : sgrn::orm::fromResult<AnalyticsExtensionEntry, detail::kOrganisationAnalyticsExtensionsQuery>(exts);
 
         // --- top uploaders (users + services in one list) ---
-        auto uploaders =
+        drogon::orm::Result uploaders =
             is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kPlatformAnalyticsUploadersQuery, {})
                         : co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kOrganisationAnalyticsUploadersQuery, {session_org});
         out.top_uploaders = is_platform
@@ -176,7 +180,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleAnalyticsOverview(HttpRequestPt
                                 : sgrn::orm::fromResult<AnalyticsUploaderEntry, detail::kOrganisationAnalyticsUploadersQuery>(uploaders);
 
         // --- most recent files ---
-        auto recent =
+        drogon::orm::Result recent =
             is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kPlatformAnalyticsRecentFilesQuery, {})
                         : co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kOrganisationAnalyticsRecentFilesQuery, {session_org});
         out.recent_files = is_platform ? sgrn::orm::fromResult<AnalyticsRecentFile, detail::kPlatformAnalyticsRecentFilesQuery>(recent)
@@ -200,11 +204,11 @@ Task<HttpResponsePtr> StorageAdminHandler::handleAnalyticsBreakdown(HttpRequestP
         const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         std::string sql;
         std::vector<std::string> binds = {escapeLike(search)};
@@ -260,7 +264,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleAnalyticsBreakdown(HttpRequestP
             }
             sql += "GROUP BY s.name, s.storage_limit, s.entry_count_limit ORDER BY 2 DESC LIMIT " + std::to_string(limit);
         }
-        auto rows = co_await sgrn::datastore::core::execSqlCoroVec(db, sql, binds);
+        drogon::orm::Result rows = co_await sgrn::datastore::core::execSqlCoroVec(db, sql, binds);
 
         if (kind == "domain" || kind == "organisation") {
             detail::AnalyticsBreakdownActorResponse out;
@@ -273,9 +277,9 @@ Task<HttpResponsePtr> StorageAdminHandler::handleAnalyticsBreakdown(HttpRequestP
         detail::AnalyticsBreakdownQuotaResponse out;
         out.kind = kind;
         out.count = static_cast<int64_t>(rows.size());
-        const auto quota_rows = sgrn::orm::fromResultByName<AnalyticsBreakdownQuotaDbRow>(rows);
+        const std::vector<AnalyticsBreakdownQuotaDbRow> quota_rows = sgrn::orm::fromResultByName<AnalyticsBreakdownQuotaDbRow>(rows);
         out.rows.reserve(quota_rows.size());
-        for (const auto& row : quota_rows) {
+        for (const AnalyticsBreakdownQuotaDbRow& row : quota_rows) {
             out.rows.push_back(
                 {row.slice, row.files, row.bytes_virtual, row.storage_cap < 0 ? std::nullopt : std::optional<int64_t>(row.storage_cap),
                     row.entry_cap < 0 ? std::nullopt : std::optional<int64_t>(row.entry_cap)});

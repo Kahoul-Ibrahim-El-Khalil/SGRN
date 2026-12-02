@@ -13,6 +13,8 @@ import {
     Building2,
 } from "lucide-react";
 import { PageLayout } from "@/components/PageLayout";
+import { HelpLink } from "@/components/HelpLink";
+import type { ContextualHelpKey } from "@/docs/docsCatalog";
 import { fetchOrganisations, fetchDomains, fetchStatuses } from "@/pages/signin/backend";
 import { UserConfigPanel } from "@/pages/admin/accounts_users";
 
@@ -105,6 +107,19 @@ const ADMIN_NAV_GROUPS: ReadonlyArray<{ group: string; items: ReadonlyArray<Admi
         ],
     },
 ];
+
+const ADMIN_HELP_TOPICS: Record<RegistrationMode, ContextualHelpKey> = {
+    user: "adminUsers",
+    domains: "adminDomains",
+    organisations: "adminOrganisations",
+    automated_service: "adminServices",
+    query_builder: "adminAuditLogs",
+    storage: "adminQuotas",
+    system: "adminSystemConfig",
+    permissions: "adminPermissions",
+    analytics: "adminQuotas",
+    indexing: "indexingSearch",
+};
 
 const ADMIN_MODES: readonly RegistrationMode[] = [
     "user",
@@ -242,9 +257,12 @@ export default function AdminTab() {
                                 const activeItem = ADMIN_NAV_GROUPS.flatMap((g) => g.items).find((it) => it.id === mode);
                                 const ActiveIcon = activeItem?.icon ?? Shield;
                                 return (
-                                    <div className="reg-header">
-                                        <ActiveIcon size={20} className="text-primary" />
-                                        <h2 className="reg-title">{activeItem?.label ?? "Admin"}</h2>
+                                    <div className="reg-header flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2">
+                                            <ActiveIcon size={20} className="text-primary" />
+                                            <h2 className="reg-title">{activeItem?.label ?? "Admin"}</h2>
+                                        </div>
+                                        <HelpLink topic={ADMIN_HELP_TOPICS[mode]} label="Docs" compact={false} />
                                     </div>
                                 );
                             })()}

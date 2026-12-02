@@ -87,9 +87,12 @@ local function _bun_install(name, workdir, stamp_dir, lockfiles)
     end)
 end
 
-local function _collect_web_inputs(src_dir, config_files, ts_dirs, lockfiles)
+local function _collect_web_inputs(src_dir, config_files, ts_dirs, lockfiles, extra_dirs)
     local inputs = _glob(path.join(src_dir, "src"))
     table.join2(inputs, _glob(path.join(src_dir, "public")))
+    for _, extra_dir in ipairs(extra_dirs or {}) do
+        table.join2(inputs, _glob(extra_dir))
+    end
     local abs_cfg = {}
     for _, f in ipairs(config_files) do table.insert(abs_cfg, path.join(src_dir, f)) end
     table.join2(inputs, _existing(abs_cfg))
@@ -138,7 +141,7 @@ local function _web_bundle(name, opt)
     local dist_dir = path.join(opt.web_dir, opt.dist_subdir)
     if config.get("web") ~= false then
         _bun_install(name, opt.web_dir, gendir(opt.out[1]), opt.lockfiles)
-        local inputs = _collect_web_inputs(opt.web_dir, opt.config_files, opt.ts_dirs, opt.lockfiles)
+        local inputs = _collect_web_inputs(opt.web_dir, opt.config_files, opt.ts_dirs, opt.lockfiles, opt.extra_dirs)
         local sentinel = path.join(dist_dir, ".build_done")
         _on_changed(name .. "-vite-build", inputs, {path.join(dist_dir, "index.html"), sentinel}, function ()
             cprint("${color.build.object}[web] %s", opt.build_comment)
@@ -241,5 +244,6 @@ function datastore_dashboard()
             "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json",
         },
         ts_dirs       = {bindings, types},
+        extra_dirs    = {_root("documentation", "datastore")},
     })
 end

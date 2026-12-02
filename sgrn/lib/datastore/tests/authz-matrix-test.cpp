@@ -204,7 +204,7 @@ void runAuthorizationMatrixTests() {
     };
 
     // Pre-cache admin levels in AdminLevelCache to simulate resolved DB levels
-    for (const auto& c : callers) {
+    for (const TestCaller& c : callers) {
         if (c.user_id > 0) {
             AdminLevelCache::instance().setCachedLevel(c.user_id, c.org, c.domain_id, c.level);
             // Also seed default org resolution for org admin
@@ -220,12 +220,12 @@ void runAuthorizationMatrixTests() {
     PlatformAdminFilter platform_filter;
     OrgAdminFilter org_filter;
 
-    for (const auto& c : callers) {
-        for (const auto& r : routes) {
+    for (const TestCaller& c : callers) {
+        for (const TestRoute& r : routes) {
             ++g_total_cases;
 
             // Scenario A: Caller targets their own organisation
-            auto req = makeAuthRequest(methodFromName(r.method), r.path, c, c.org);
+            HttpRequestPtr req = makeAuthRequest(methodFromName(r.method), r.path, c, c.org);
 
             bool filter_passed = false;
             HttpResponsePtr err_resp;
@@ -266,7 +266,7 @@ void runAuthorizationMatrixTests() {
             // Non-platform callers attempting to pass a foreign organisation parameter must be rejected with 403
             if (c.user_id > 0 && !c.is_platform) {
                 ++g_total_cases;
-                auto cross_req = makeAuthRequest(methodFromName(r.method), r.path, c, "ForeignTenantOrg");
+                HttpRequestPtr cross_req = makeAuthRequest(methodFromName(r.method), r.path, c, "ForeignTenantOrg");
 
                 bool cross_passed = false;
                 HttpResponsePtr cross_err;
@@ -305,8 +305,8 @@ void testSelfGrantPrevention() {
     payload["can_read"] = true;
     payload["can_write"] = true;
 
-    auto req = makeAuthRequest(Post, "/api/v1/admin/permissions", org_admin, "OrgA", payload);
-    auto resp = sync_wait(handler.handleGrantPermission(req));
+    HttpRequestPtr req = makeAuthRequest(Post, "/api/v1/admin/permissions", org_admin, "OrgA", payload);
+    HttpResponsePtr resp = sync_wait(handler.handleGrantPermission(req));
 
     CHECK(resp != nullptr);
     CHECK(resp->getStatusCode() == k403Forbidden);
@@ -324,8 +324,8 @@ void testSelfAssignRolePrevention() {
     payload["user_id"] = 2;
     payload["role_id"] = 10;
 
-    auto req = makeAuthRequest(Post, "/api/v1/admin/roles/assign", org_admin, "OrgA", payload);
-    auto resp = sync_wait(handler.handleAssignRole(req));
+    HttpRequestPtr req = makeAuthRequest(Post, "/api/v1/admin/roles/assign", org_admin, "OrgA", payload);
+    HttpResponsePtr resp = sync_wait(handler.handleAssignRole(req));
 
     CHECK(resp != nullptr);
     CHECK(resp->getStatusCode() == k403Forbidden);
@@ -347,8 +347,8 @@ void testAboveLevelGrantPrevention() {
     payload1["organisation"] = "OrgA";
     payload1["is_platform_admin"] = true;
 
-    auto req1 = makeAuthRequest(Post, "/api/v1/admin/users/register", org_admin, "OrgA", payload1);
-    auto resp1 = sync_wait(handler.handleRegisterUser(req1));
+    HttpRequestPtr req1 = makeAuthRequest(Post, "/api/v1/admin/users/register", org_admin, "OrgA", payload1);
+    HttpResponsePtr resp1 = sync_wait(handler.handleRegisterUser(req1));
 
     CHECK(resp1 != nullptr);
     CHECK(resp1->getStatusCode() == k403Forbidden);
@@ -363,8 +363,8 @@ void testAboveLevelGrantPrevention() {
     payload2["organisation"] = "OrgA";
     payload2["role"] = "platform_admin";
 
-    auto req2 = makeAuthRequest(Post, "/api/v1/admin/users/register", org_admin, "OrgA", payload2);
-    auto resp2 = sync_wait(handler.handleRegisterUser(req2));
+    HttpRequestPtr req2 = makeAuthRequest(Post, "/api/v1/admin/users/register", org_admin, "OrgA", payload2);
+    HttpResponsePtr resp2 = sync_wait(handler.handleRegisterUser(req2));
 
     CHECK(resp2 != nullptr);
     CHECK(resp2->getStatusCode() == k403Forbidden);
@@ -385,8 +385,8 @@ void testCrossTenantRegistrationPrevention() {
     payload["password"] = "SecretPassword123!";
     payload["organisation"] = "OrgB";
 
-    auto req = makeAuthRequest(Post, "/api/v1/admin/users/register", org_admin, "OrgA", payload);
-    auto resp = sync_wait(handler.handleRegisterUser(req));
+    HttpRequestPtr req = makeAuthRequest(Post, "/api/v1/admin/users/register", org_admin, "OrgA", payload);
+    HttpResponsePtr resp = sync_wait(handler.handleRegisterUser(req));
 
     CHECK(resp != nullptr);
     CHECK(resp->getStatusCode() == k403Forbidden);

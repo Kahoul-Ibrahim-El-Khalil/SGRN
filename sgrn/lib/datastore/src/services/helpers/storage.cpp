@@ -82,7 +82,7 @@ struct UserScopeRow {
 
 Result<FileHash, BackendError> computeHashInMemory(std::string_view t_data) {
     FileHash result;
-    auto hash = utils::computeSha512Data(t_data, utils::HashEncoding::base64url);
+    Result<std::string> hash = utils::computeSha512Data(t_data, utils::HashEncoding::base64url);
     RETURN_ERROR_IF(!hash.has_value(), BackendError(BackendErrorKind::Hashing, std::move(hash.error())));
     result.key = std::move(hash.value());
     result.sha512_hex = result.key;
@@ -91,14 +91,14 @@ Result<FileHash, BackendError> computeHashInMemory(std::string_view t_data) {
 }
 
 Result<std::string, BackendError> computeSha512InMemory(std::string_view t_data) {
-    auto hash = utils::computeSha512Data(t_data, utils::HashEncoding::base64url);
+    Result<std::string> hash = utils::computeSha512Data(t_data, utils::HashEncoding::base64url);
     RETURN_ERROR_IF(!hash.has_value(), BackendError(BackendErrorKind::Hashing, std::move(hash.error())));
     return std::move(hash.value());
 }
 
 Result<FileHash, BackendError> computeHashFromFile(const fs::path& t_file_path) {
     FileHash result;
-    auto hash = utils::computeSha512File(t_file_path, utils::HashEncoding::base64url);
+    Result<std::string> hash = utils::computeSha512File(t_file_path, utils::HashEncoding::base64url);
     RETURN_ERROR_IF(!hash.has_value(), BackendError(BackendErrorKind::Hashing, std::move(hash.error())));
     result.key = std::move(hash.value());
     result.sha512_hex = result.key;
@@ -107,55 +107,58 @@ Result<FileHash, BackendError> computeHashFromFile(const fs::path& t_file_path) 
 }
 
 Result<std::string, BackendError> computeSha512FromFile(const fs::path& t_file_path) {
-    auto hash = utils::computeSha512File(t_file_path, utils::HashEncoding::base64url);
+    Result<std::string> hash = utils::computeSha512File(t_file_path, utils::HashEncoding::base64url);
     RETURN_ERROR_IF(!hash.has_value(), BackendError(BackendErrorKind::Hashing, std::move(hash.error())));
     return std::move(hash.value());
 }
 
-Task<Result<FileHash, BackendError>> computeHashFromFileAsync(fs::path t_file_path) {
-    auto tp_res = core::getPlugin<plugins::Threadpool>();
+namespace
+{
+// Runs a blocking callable on the CPU pool owned by the Threadpool plugin and
+// maps any escaping exception to a BackendError of the given kind.
+//
+// Every parameter is taken BY VALUE on purpose: drogon::Task is lazy, so a
+// reference parameter would dangle as soon as a non-coroutine caller returns
+// this Task directly (which the wrappers below do to avoid their own frame).
+template <typename R, typename F>
+Task<Result<R, BackendError>> runOnCpuPool(BackendErrorKind t_kind, const char* t_what, F t_fn) {
+    Result<plugins::Threadpool*, BackendError> tp_res = core::getPlugin<plugins::Threadpool>();
     CO_RETURN_ERROR_IF(!tp_res, tp_res.error());
-    plugins::Threadpool* p_tp = tp_res.value();
-    co_return co_await utils::runInPool(p_tp->getPool(), [t_path = std::move(t_file_path)]() -> Result<FileHash, BackendError> {
+    co_return co_await tp_res.value()->run([fn = std::move(t_fn), t_kind, t_what]() mutable -> Result<R, BackendError> {
         try {
-            return computeHashFromFile(t_path);
+            return fn();
         } catch (const std::exception& ex) {
-            RETURN_ERROR(BackendError(BackendErrorKind::Hashing, std::format("Hash computation failed: {}", ex.what())));
+            return BackendError(t_kind, std::format("{}: {}", t_what, ex.what()));
         }
     });
 }
+} // namespace
+
+Task<Result<FileHash, BackendError>> computeHashFromFileAsync(fs::path t_file_path) {
+    return runOnCpuPool<FileHash>(BackendErrorKind::Hashing, "Hash computation failed",
+        [t_path = std::move(t_file_path)]() -> Result<FileHash, BackendError> { return computeHashFromFile(t_path); });
+}
 
 drogon::Task<Result<std::string, BackendError>> computeSha512FromFileAsync(fs::path t_file_path) {
-    auto tp_res = core::getPlugin<plugins::Threadpool>();
-    CO_RETURN_ERROR_IF(!tp_res, tp_res.error());
-    plugins::Threadpool* p_tp = tp_res.value();
-    co_return co_await utils::runInPool(p_tp->getPool(), [t_path = std::move(t_file_path)]() -> Result<std::string, BackendError> {
-        try {
-            return computeSha512FromFile(t_path);
-        } catch (const std::exception& ex) {
-            RETURN_ERROR(BackendError(BackendErrorKind::Hashing, std::format("SHA512 computation failed: {}", ex.what())));
-        }
-    });
+    return runOnCpuPool<std::string>(BackendErrorKind::Hashing, "SHA512 computation failed",
+        [t_path = std::move(t_file_path)]() -> Result<std::string, BackendError> { return computeSha512FromFile(t_path); });
 }
 
 // ============================================================================
 // Compression Utilities
 // ============================================================================
 
-Task<Result<std::string, BackendError>> compressInMemory(std::string&& t_data, uint8_t t_compression_level) {
-    auto tp_res = core::getPlugin<plugins::Threadpool>();
-    CO_RETURN_ERROR_IF(!tp_res, tp_res.error());
-    plugins::Threadpool* p_tp = tp_res.value();
-    co_return co_await utils::runInPool(
-        p_tp->getPool(), [buffer = std::move(t_data), level = t_compression_level]() -> Result<std::string, BackendError> {
-            auto comp_res = utils::compressStringZstd(buffer, level);
+Task<Result<std::string, BackendError>> compressInMemory(std::string t_data, uint8_t t_compression_level) {
+    return runOnCpuPool<std::string>(BackendErrorKind::Compression, "Compression failed",
+        [buffer = std::move(t_data), level = t_compression_level]() -> Result<std::string, BackendError> {
+            Result<std::string> comp_res = utils::compressStringZstd(buffer, level);
             RETURN_ERROR_IF(!comp_res, BackendError(BackendErrorKind::Compression, std::move(comp_res.error())));
             return std::move(comp_res.value());
         });
 }
 
 Result<fs::path, BackendError> compressFile(const fs::path& t_input_path, const fs::path& t_output_path, uint8_t t_compression_level) {
-    auto tp_res = sgrn::utils::compression::compressFileStreamingZstd(t_input_path, t_output_path, t_compression_level);
+    Result<size_t> tp_res = sgrn::utils::compression::compressFileStreamingZstd(t_input_path, t_output_path, t_compression_level);
     if (!tp_res.has_value()) {
         RETURN_ERROR(BackendError(BackendErrorKind::Runtime, std::format("Compression failed: {}", tp_res.error())));
     }
@@ -163,15 +166,9 @@ Result<fs::path, BackendError> compressFile(const fs::path& t_input_path, const 
 }
 
 Task<Result<fs::path, BackendError>> compressFileAsync(fs::path t_input_path, fs::path t_output_path, uint8_t t_compression_level) {
-    auto tp_res = core::getPlugin<plugins::Threadpool>();
-    if (!tp_res) {
-        CO_RETURN_ERROR(tp_res.error());
-    }
-
-    plugins::Threadpool* p_tp = tp_res.value();
-    co_return co_await p_tp->run(
+    return runOnCpuPool<fs::path>(BackendErrorKind::Runtime, "Compression failed",
         [in = std::move(t_input_path), out = std::move(t_output_path), level = t_compression_level]() -> Result<fs::path, BackendError> {
-            auto comp_res = utils::compression::compressFileStreamingZstd(in, out, level);
+            Result<size_t> comp_res = utils::compression::compressFileStreamingZstd(in, out, level);
             RETURN_ERROR_IF(comp_res.hasError(), BackendError(BackendErrorKind::Runtime, std::move(comp_res.error())));
             return out;
         });
@@ -194,7 +191,7 @@ Task<Result<int64_t, BackendError>> insertObject(drogon::orm::DbClientPtr tsp_db
         if (result.empty()) {
             CO_RETURN_ERROR(BackendError(BackendErrorKind::Database, "Failed to upsert object: no ID returned"));
         }
-        const auto row = sgrn::orm::fromRow<IdRow, kQuery>(result[0]);
+        const IdRow row = sgrn::orm::fromRow<IdRow, kQuery>(result[0]);
         if (!row.id) {
             CO_RETURN_ERROR(BackendError(BackendErrorKind::Database, "Failed to upsert object: no ID returned"));
         }
@@ -282,7 +279,7 @@ Task<Result<int64_t, BackendError>> insertFile(drogon::orm::DbClientPtr tsp_db_c
         }
 
         if (existing_res_opt && !existing_res_opt->empty()) {
-            const auto existing = sgrn::orm::fromRowByName<ExistingFileRow>((*existing_res_opt)[0]);
+            const ExistingFileRow existing = sgrn::orm::fromRowByName<ExistingFileRow>((*existing_res_opt)[0]);
             const int64_t file_id = existing.id;
             const bool old_is_encrypted = existing.is_encrypted;
             const std::string old_key_id = existing.key_id.value_or("");
@@ -291,7 +288,7 @@ Task<Result<int64_t, BackendError>> insertFile(drogon::orm::DbClientPtr tsp_db_c
                 co_await tsp_db_client->execSqlCoro(
                     "SELECT storage.snapshot_head_as_version($1, $2, $3)", file_id, t_user_id, t_automated_service_id);
             } else if (old_is_encrypted && !old_key_id.empty() && (!t_key_id.has_value() || *t_key_id != old_key_id)) {
-                if (auto ks = sgrn::datastore::crypto::getKeyStore()) {
+                if (sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore()) {
                     (void)ks->shred(old_key_id);
                 }
             }
@@ -515,7 +512,7 @@ Task<std::optional<Formats>> getFormat(drogon::orm::DbClientPtr tsp_db_client, s
         drogon::orm::Result tp_res = co_await tsp_db_client->execSqlCoro(kQuery, t_extension);
         if (tp_res.empty())
             co_return std::nullopt;
-        const auto row = sgrn::orm::fromRow<FormatRow, kQuery>(tp_res[0]);
+        const FormatRow row = sgrn::orm::fromRow<FormatRow, kQuery>(tp_res[0]);
         Formats fmt;
         fmt.setId(row.id);
         fmt.setExtension(row.extension);
@@ -650,7 +647,7 @@ Task<Result<ScopeContext, BackendError>> resolveScopeSession(drogon::orm::DbClie
         // A bare domain name is only meaningful inside the caller's
         // organisation.  Never let an admin's role turn a name shared by two
         // tenants into an arbitrary cross-tenant selector.
-        auto domain_rows = co_await tsp_db_client->execSqlCoro(
+        drogon::orm::Result domain_rows = co_await tsp_db_client->execSqlCoro(
             "SELECT organisation FROM core.domains WHERE name = $1 AND organisation = $2", target_domain, session_org);
         if (domain_rows.empty()) {
             CO_RETURN_ERROR(BackendError(BackendErrorKind::Auth, "Access Denied: domain is outside the caller organisation."));
@@ -692,7 +689,7 @@ Task<Result<ScopeContext, BackendError>> resolveScopeSession(drogon::orm::DbClie
                 static constexpr char kDomainPermissionsQuery[] =
                     "SELECT allowed_subpath, can_read, can_write, can_delete FROM core.user_domain_permissions "
                     "WHERE user_id = $1 AND organisation = $2 AND domain = $3";
-                auto perm_res =
+                drogon::orm::Result perm_res =
                     co_await tsp_db_client->execSqlCoro(kDomainPermissionsQuery, t_ctx.user_id.value(), session_org, target_domain);
                 if (perm_res.empty()) {
                     perm_cache.put(t_ctx.user_id.value(), session_org, target_domain, {false, "/", false, false, false});
@@ -700,7 +697,7 @@ Task<Result<ScopeContext, BackendError>> resolveScopeSession(drogon::orm::DbClie
                     CO_RETURN_ERROR(
                         BackendError(BackendErrorKind::Auth, "Access Denied: No domain capability permissions configured for this user."));
                 } else {
-                    const auto permissions = sgrn::orm::fromRow<DomainPermissionRow, kDomainPermissionsQuery>(perm_res[0]);
+                    const DomainPermissionRow permissions = sgrn::orm::fromRow<DomainPermissionRow, kDomainPermissionsQuery>(perm_res[0]);
                     t_ctx.allowed_subpath = permissions.allowed_subpath;
                     t_ctx.can_read = permissions.can_read;
                     t_ctx.can_write = permissions.can_write;
@@ -797,12 +794,12 @@ Task<Result<ScopeContext, BackendError>> resolveScopeSession(drogon::orm::DbClie
         std::optional<std::string> display_name;
         std::optional<int64_t> session_id;
         if (t_scope == StorageScope::AutomatedServices) {
-            const auto row = sgrn::orm::fromRowByName<ServiceScopeRow>((*tp_res)[0]);
+            const ServiceScopeRow row = sgrn::orm::fromRowByName<ServiceScopeRow>((*tp_res)[0]);
             t_ctx.owner_id = row.owner_id;
             display_name = row.display_name;
             session_id = row.session_id;
         } else {
-            const auto row = sgrn::orm::fromRowByName<UserScopeRow>((*tp_res)[0]);
+            const UserScopeRow row = sgrn::orm::fromRowByName<UserScopeRow>((*tp_res)[0]);
             t_ctx.owner_id = row.owner_id;
             session_id = row.session_id;
         }

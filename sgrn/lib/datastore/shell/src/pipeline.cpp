@@ -96,7 +96,7 @@ int DatastoreShell::executePipeline(const std::string& t_line) {
     size_t eq_pos = line.find('=');
     if (eq_pos != std::string::npos && line.find("==") == std::string::npos) {
         std::string lhs = line.substr(0, eq_pos);
-        auto lhs_words = splitWords(lhs);
+        std::vector<std::string> lhs_words = splitWords(lhs);
         if (!lhs_words.empty()) {
             target_var = lhs_words.back();
             line = line.substr(eq_pos + 1);
@@ -108,7 +108,7 @@ int DatastoreShell::executePipeline(const std::string& t_line) {
     std::string target_file;
     if (last_gt != std::string::npos && (last_gt == 0 || line[last_gt - 1] != '-')) {
         std::string trailing = line.substr(last_gt + 1);
-        auto trail_words = splitWords(trailing);
+        std::vector<std::string> trail_words = splitWords(trailing);
         if (!trail_words.empty()) {
             std::string token = trail_words.back();
             bool is_ident = !token.empty() && (std::isalpha(token[0]) || token[0] == '_');
@@ -173,7 +173,7 @@ int DatastoreShell::executePipeline(const std::string& t_line) {
         return t_cmd;
     };
 
-    auto stage1_words = splitWords(unwrapCmd(raw_stages[0]));
+    std::vector<std::string> stage1_words = splitWords(unwrapCmd(raw_stages[0]));
     if (stage1_words.empty())
         return 1;
 
@@ -184,7 +184,7 @@ int DatastoreShell::executePipeline(const std::string& t_line) {
             fmt::print(stderr, "cat: not connected\n");
             return 1;
         }
-        auto r = client_->doDownload(remote, scope_);
+        sgrn::datastore::client::DatastoreClient::DownloadResult r = client_->doDownload(remote, scope_);
         if (!r.ok) {
             fmt::print(stderr, "cat: {}: {}\n", remote, r.message.empty() ? "download failed" : r.message);
             return 1;

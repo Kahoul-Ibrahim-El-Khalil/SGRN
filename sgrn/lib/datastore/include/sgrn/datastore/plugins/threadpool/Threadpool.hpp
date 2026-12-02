@@ -81,7 +81,7 @@ public:
     ///
     ///   auto val = co_await tp->run([]() -> T { return blockingWork(); });
     template <typename F>
-    auto run(F&& t_fn) -> sgrn::utils::PoolAwaitable<std::invoke_result_t<std::decay_t<F>>> {
+    auto run(F&& t_fn) {
         return sgrn::utils::runInPool(pool_->get(), std::forward<F>(t_fn));
     }
 

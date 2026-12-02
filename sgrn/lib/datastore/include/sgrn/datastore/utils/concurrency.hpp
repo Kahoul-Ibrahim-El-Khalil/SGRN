@@ -14,16 +14,20 @@ namespace sgrn::utils
 {
 
 // ----------------------------------------------------------------------------
-// PoolAwaitable<T>
+// PoolAwaitable<T, F>
 //
 // Suspends the calling coroutine, posts the blocking callable to a worker loop
 // in the supplied DynamicThreadPool, then resumes the coroutine back on the
 // ORIGINAL calling event loop.
+//
+// The callable is stored inline (F) rather than type-erased in a std::function:
+// lambdas capturing a few strings overflow std::function's small buffer, which
+// cost one heap allocation per offload and forced the callable to be copyable.
 // ----------------------------------------------------------------------------
-template <typename T>
+template <typename T, typename F>
 class PoolAwaitable {
 public:
-    PoolAwaitable(std::function<T()> t_task, sgrn::utils::DynamicThreadPool* tp_pool)
+    PoolAwaitable(F t_task, sgrn::utils::DynamicThreadPool* tp_pool)
         : task_(std::move(t_task))
         , pool_(tp_pool) {
     }
@@ -64,7 +68,7 @@ public:
     }
 
 private:
-    std::function<T()> task_;
+    F task_;
     sgrn::utils::DynamicThreadPool* pool_ = nullptr;
     trantor::EventLoop* caller_loop_ = nullptr;
     std::coroutine_handle<> handle_;
@@ -75,9 +79,10 @@ private:
 };
 
 template <typename F>
-auto runInPool(sgrn::utils::DynamicThreadPool* tp_pool, F&& t_fn) -> PoolAwaitable<std::invoke_result_t<std::decay_t<F>>> {
-    using R = std::invoke_result_t<std::decay_t<F>>;
-    return PoolAwaitable<R>(std::forward<F>(t_fn), tp_pool);
+auto runInPool(sgrn::utils::DynamicThreadPool* tp_pool, F&& t_fn) {
+    using Fn = std::decay_t<F>;
+    using R = std::invoke_result_t<Fn&>;
+    return PoolAwaitable<R, Fn>(std::forward<F>(t_fn), tp_pool);
 }
 
 // ----------------------------------------------------------------------------

@@ -3,7 +3,7 @@
 namespace sgrn::datastore::shell
 {
 
-sgrn::Result<void> DatastoreShell::cmdSession() {
+Result<void> DatastoreShell::cmdSession() {
     fmt::print("{:<8} {}\n", "url:", url_.empty() ? "(not connected)" : url_);
     fmt::print("{:<8} {}\n", "auth:", connected() ? auth_desc_ : "-");
     fmt::print("{:<8} {}\n", "session:", connected() && client_->hasSessionToken() ? "active" : "none");
@@ -12,18 +12,18 @@ sgrn::Result<void> DatastoreShell::cmdSession() {
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdScope(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdScope(const std::vector<std::string>& t_args) {
     if (t_args.empty()) {
         fmt::print("scope: {}\n", sgrn::datastore::client::detail::storageScopeToString(scope_));
         return {};
     }
-    auto parsed = parseScope(t_args[0]);
+    std::optional<sgrn::datastore::client::StorageScope> parsed = parseScope(t_args[0]);
     RETURN_ERROR_IF(!parsed, fmt::format("unknown scope '{}' (personal|users|automated-services|domain|auto)", t_args[0]));
     scope_ = *parsed;
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdSwitch(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdSwitch(const std::vector<std::string>& t_args) {
     // `switch scope [NAME]` — switch the namespace scope; a missing or
     // empty NAME resets to the default (auto). Only `scope` is switchable
     // today; the subcommand slot keeps room for future targets.

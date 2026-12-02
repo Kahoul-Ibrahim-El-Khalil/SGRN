@@ -10,11 +10,11 @@ StoragePurgeResult purgeResultFromJson(const PurgeDryRunJson& t_w) {
     StoragePurgeResult r;
     r.dry_run = true;
     r.affected.reserve(t_w.would_delete.size());
-    for (const auto& k : t_w.would_delete) {
+    for (const sgrn::datastore::storage::PurgeKey& k : t_w.would_delete) {
         r.affected.push_back(k.key);
     }
     r.skipped.reserve(t_w.skipped.size());
-    for (const auto& s : t_w.skipped) {
+    for (const sgrn::datastore::storage::PurgeSkipped& s : t_w.skipped) {
         r.skipped.push_back(s.reason.empty() ? s.key : s.key + ": " + s.reason);
     }
     return r;
@@ -25,16 +25,16 @@ StoragePurgeResult purgeResultFromJson(const PurgeResponseJson& t_w) {
     r.dry_run = false;
     r.affected = t_w.deleted;
     if (t_w.errors && t_w.errors->is_array()) {
-        for (const auto& e : t_w.errors->get_array()) {
+        for (const sgrn::json::Value& e : t_w.errors->get_array()) {
             if (e.is_string()) {
                 r.errors.push_back(e.get_string());
-            } else if (auto text = sgrn::json::write(e); !text.hasError()) {
+            } else if (Result<std::string, sgrn::json::JsonError> text = sgrn::json::write(e); !text.hasError()) {
                 r.errors.push_back(std::move(text).value());
             }
         }
     }
     r.skipped.reserve(t_w.skipped.size());
-    for (const auto& s : t_w.skipped) {
+    for (const sgrn::datastore::storage::PurgeSkipped& s : t_w.skipped) {
         r.skipped.push_back(s.reason.empty() ? s.key : s.key + ": " + s.reason);
     }
     return r;

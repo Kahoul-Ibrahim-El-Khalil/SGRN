@@ -6,4 +6,5 @@
 #include <sgrn/datastore/wire/admin.hpp>
 #include <sgrn/datastore/wire/auth.hpp>
 #include <sgrn/datastore/wire/common.hpp>
+#include <sgrn/datastore/wire/indexing.hpp>
 #include <sgrn/datastore/wire/storage.hpp>

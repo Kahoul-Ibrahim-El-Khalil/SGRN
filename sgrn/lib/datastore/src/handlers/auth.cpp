@@ -39,17 +39,17 @@ struct AutomatedServiceSessionResponse {
 using namespace detail;
 
 Task<HttpResponsePtr> AuthApiHandler::handleSignIn(HttpRequestPtr tsp_req) {
-    auto req_res = parseTypedRequest<SignInRequest>(tsp_req);
+    Result<SignInRequest, std::string> req_res = parseTypedRequest<SignInRequest>(tsp_req);
     if (req_res.hasError() || req_res->email.empty() || req_res->password.empty()) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{AuthApiError::InvalidPayload});
     }
 
-    auto req = std::move(req_res.value());
+    SignInRequest req = std::move(req_res.value());
     co_return co_await performSignInProcess(tsp_req, std::move(req.email), std::move(req.password));
 }
 
 Task<HttpResponsePtr> AuthApiHandler::handleSignOut(HttpRequestPtr tsp_req) {
-    auto token_opt = getSgrnToken(tsp_req);
+    std::optional<std::string> token_opt = getSgrnToken(tsp_req);
     if (!token_opt.has_value()) {
         co_return HttpResponse::newRedirectionResponse("/");
     }
@@ -66,12 +66,12 @@ Task<HttpResponsePtr> AuthApiHandler::handleSignOut(HttpRequestPtr tsp_req) {
 }
 
 Task<HttpResponsePtr> AuthApiHandler::handleUpdatePassword(HttpRequestPtr tsp_req) {
-    auto req_res = parseTypedRequest<UpdatePasswordRequest>(tsp_req);
+    Result<UpdatePasswordRequest, std::string> req_res = parseTypedRequest<UpdatePasswordRequest>(tsp_req);
     if (req_res.hasError() || req_res->old_password.empty() || req_res->new_password.empty()) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{AuthApiError::InvalidPayload});
     }
 
-    auto req = std::move(req_res.value());
+    UpdatePasswordRequest req = std::move(req_res.value());
 
     // Extract email from request attributes (set by AuthFilter)
     std::string email;
@@ -86,12 +86,12 @@ Task<HttpResponsePtr> AuthApiHandler::handleUpdatePassword(HttpRequestPtr tsp_re
 }
 
 Task<HttpResponsePtr> AuthApiHandler::handleAutomatedServiceSignIn(drogon::HttpRequestPtr tsp_req) {
-    auto req_res = parseTypedRequest<ServiceSignInRequest>(tsp_req);
+    Result<ServiceSignInRequest, std::string> req_res = parseTypedRequest<ServiceSignInRequest>(tsp_req);
     if (req_res.hasError() || req_res->token.empty() || req_res->secret.empty()) {
         co_return createTypedResponse(BackendErrorResponse{AuthApiError::InvalidPayload});
     }
 
-    const auto& req = req_res.value();
+    const ServiceSignInRequest& req = req_res.value();
     const std::string& token = req.token;
     const std::string& secret = req.secret;
 
@@ -106,11 +106,11 @@ Task<HttpResponsePtr> AuthApiHandler::handleAutomatedServiceSignOut(HttpRequestP
 
     INFO_LOG("AuthApiHandler::handleAutomatedServiceSignOut — automated_service_id={}", automated_service_id);
 
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, sgrn::datastore::BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
-    auto db_client = db_res.value();
+    drogon::orm::DbClientPtr db_client = db_res.value();
 
     std::optional<std::string> token_opt = getBearerToken(tsp_req);
     if (token_opt.has_value() == false) {
@@ -143,7 +143,7 @@ Task<HttpResponsePtr> AuthApiHandler::handleGetAutomatedServiceSession(HttpReque
     // AutomatedServiceAuthFilter has already validated the typed session claims.
     const int32_t automated_service_id = tsp_req->getAttributes()->get<int32_t>("automated_service_id");
 
-    const auto& claims = tsp_req->getAttributes()->get<SessionClaims>("session_claims");
+    const SessionClaims& claims = tsp_req->getAttributes()->get<SessionClaims>("session_claims");
     std::optional<int64_t> session_id = claims.session_id != 0 ? std::optional<int64_t>(claims.session_id) : std::nullopt;
     co_return createTypedResponse(tsp_req, AutomatedServiceSessionResponse{automated_service_id, claims.user, session_id}, k200OK);
 }

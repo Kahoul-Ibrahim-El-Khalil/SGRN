@@ -46,9 +46,8 @@ QuotaPatch buildQuotaPatch(const QuotaUpdateRequest& req, std::size_t t_column_c
     std::vector<std::string> applied_fields;
 
     auto check_field = [&](std::size_t col_idx, const char* name, const char* pg_type, int64_t max_val, auto& opt) {
-        if (col_idx >= t_column_count || !opt.has_value()) {
-            return true;
-        }
+        RETURN_IF(col_idx >= t_column_count || !opt.has_value(), true);
+
         if (!patch.set_clause.empty()) {
             patch.set_clause += ", ";
         }
@@ -57,7 +56,7 @@ QuotaPatch buildQuotaPatch(const QuotaUpdateRequest& req, std::size_t t_column_c
             applied_fields.push_back(fmt::format("\"{}\": null", name));
             return true;
         }
-        auto val = **opt;
+        const int64_t val = **opt;
         if (val < 0 || val > max_val) {
             patch.error = fmt::format("{} must be null or an integer in [0, {}]", name, max_val);
             return false;
@@ -68,18 +67,17 @@ QuotaPatch buildQuotaPatch(const QuotaUpdateRequest& req, std::size_t t_column_c
         return true;
     };
 
-    if (!check_field(0, "storage_limit", "bigint", INT64_MAX, req.storage_limit))
-        return patch;
-    if (!check_field(1, "entry_count_limit", "bigint", INT64_MAX, req.entry_count_limit))
-        return patch;
-    if (!check_field(2, "rate_limit_rpm", "int", INT32_MAX, req.rate_limit_rpm))
-        return patch;
-    if (!check_field(3, "max_file_size_mb", "bigint", INT64_MAX, req.max_file_size_mb))
-        return patch;
-    if (!check_field(4, "preferred_chunk_size_mb", "int", 1024, req.preferred_chunk_size_mb))
-        return patch;
-    if (!check_field(5, "rate_limit_upload_rpm", "int", INT32_MAX, req.rate_limit_upload_rpm))
-        return patch;
+    RETURN_IF(!check_field(0, "storage_limit", "bigint", INT64_MAX, req.storage_limit), patch);
+
+    RETURN_IF(!check_field(1, "entry_count_limit", "bigint", INT64_MAX, req.entry_count_limit), patch);
+
+    RETURN_IF(!check_field(2, "rate_limit_rpm", "int", INT32_MAX, req.rate_limit_rpm), patch);
+
+    RETURN_IF(!check_field(3, "max_file_size_mb", "bigint", INT64_MAX, req.max_file_size_mb), patch);
+
+    RETURN_IF(!check_field(4, "preferred_chunk_size_mb", "int", 1024, req.preferred_chunk_size_mb), patch);
+
+    RETURN_IF(!check_field(5, "rate_limit_upload_rpm", "int", INT32_MAX, req.rate_limit_upload_rpm), patch);
 
     if (patch.set_clause.empty()) {
         patch.error = "no quota field supplied";
@@ -96,21 +94,20 @@ QuotaPatch buildQuotaPatch(const QuotaUpdateRequest& req, std::size_t t_column_c
 // other-tenant targets produce the identical error (no tenant enumeration).
 Task<HttpResponsePtr> applyQuotaUpdate(HttpRequestPtr tsp_req, const char* t_table, const char* t_key_column, std::string t_key_value,
     bool t_org_scoped, bool t_soft_deletable, const char* t_target_type, std::size_t t_column_count) {
-    const auto ctx = detail::requestContext(tsp_req);
-    auto req_res = parseTypedRequest<QuotaUpdateRequest>(tsp_req);
-    if (req_res.hasError()) {
-        co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
-    }
-    QuotaPatch patch = buildQuotaPatch(req_res.value(), t_column_count);
-    if (!patch.error.empty()) {
-        co_return createTypedResponse(BackendErrorResponse{patch.error, k400BadRequest, "AdminApi"});
-    }
+    const detail::RequestContext ctx = detail::requestContext(tsp_req);
+    Result<QuotaUpdateRequest, std::string> req_res = parseTypedRequest<QuotaUpdateRequest>(tsp_req);
 
-    auto db_res = sgrn::datastore::core::getDbClient();
-    if (db_res.hasError()) {
-        co_return createTypedResponse(BackendErrorResponse{db_res.error()});
-    }
-    auto db = db_res.value();
+    CO_RETURN_IF(req_res.hasError(), createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload}));
+
+    QuotaPatch patch = buildQuotaPatch(req_res.value(), t_column_count);
+
+    CO_RETURN_IF(!patch.error.empty(), createTypedResponse(BackendErrorResponse{patch.error, k400BadRequest, "AdminApi"}));
+
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
+
+    CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
+
+    drogon::orm::DbClientPtr db = db_res.value();
 
     std::vector<std::string> binds = std::move(patch.binds);
     binds.push_back(t_key_value);
@@ -124,7 +121,7 @@ Task<HttpResponsePtr> applyQuotaUpdate(HttpRequestPtr tsp_req, const char* t_tab
     }
 
     try {
-        auto res = co_await sgrn::datastore::core::execSqlCoroVec(db, sql, binds);
+        drogon::orm::Result res = co_await sgrn::datastore::core::execSqlCoroVec(db, sql, binds);
         if (res.affectedRows() == 0) {
             // Same answer for "missing" and "belongs to another tenant".
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
@@ -143,7 +140,7 @@ Task<HttpResponsePtr> applyQuotaUpdate(HttpRequestPtr tsp_req, const char* t_tab
 } // namespace detail
 
 Task<HttpResponsePtr> AdminApiHandler::handleUpdateOrgQuota(HttpRequestPtr tsp_req) {
-    const auto ctx = detail::requestContext(tsp_req);
+    const detail::RequestContext ctx = detail::requestContext(tsp_req);
     std::string target = ctx.organisation;
     if (sgrn::datastore::isPlatformAdmin(tsp_req)) { // platform admin may name another org via ?name=
         const std::string named = tsp_req->getParameter("name");
@@ -151,20 +148,19 @@ Task<HttpResponsePtr> AdminApiHandler::handleUpdateOrgQuota(HttpRequestPtr tsp_r
             target = named;
         }
     }
-    co_return co_await detail::applyQuotaUpdate(tsp_req, "core.organisations", "name", target, false, false, "organisation", 3);
+    return detail::applyQuotaUpdate(tsp_req, "core.organisations", "name", target, false, false, "organisation", 3);
 }
 
 Task<HttpResponsePtr> AdminApiHandler::handleUpdateUserQuota(HttpRequestPtr tsp_req, std::string t_id) {
-    co_return co_await detail::applyQuotaUpdate(tsp_req, "core.users", "id", std::move(t_id), true, true, "user", 6);
+    return detail::applyQuotaUpdate(tsp_req, "core.users", "id", std::move(t_id), true, true, "user", 6);
 }
 
 Task<HttpResponsePtr> AdminApiHandler::handleUpdateServiceQuota(HttpRequestPtr tsp_req, std::string t_id) {
-    co_return co_await detail::applyQuotaUpdate(
-        tsp_req, "core.automated_services", "id", std::move(t_id), true, true, "automated_service", 6);
+    return detail::applyQuotaUpdate(tsp_req, "core.automated_services", "id", std::move(t_id), true, true, "automated_service", 6);
 }
 
 Task<HttpResponsePtr> AdminApiHandler::handleUpdateDomainQuota(HttpRequestPtr tsp_req, std::string t_id) {
-    co_return co_await detail::applyQuotaUpdate(tsp_req, "core.domains", "id", std::move(t_id), true, false, "domain", 2);
+    return detail::applyQuotaUpdate(tsp_req, "core.domains", "id", std::move(t_id), true, false, "domain", 2);
 }
 
 } // namespace sgrn::datastore::handlers::admin

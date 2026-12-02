@@ -510,7 +510,7 @@ void checkNullRow(const Json::Value& r) {
 }
 
 void execSetup(drogon::orm::DbClientPtr t_client, const std::string& t_sql, const std::vector<std::string>& t_binds = {}) {
-    drogon::sync_wait(sgrn::datastore::core::execSqlCoroVec(t_client, t_sql, t_binds));
+    drogon::sync_wait(sgrn::datastore::core::execSqlCoroVecTask(t_client, t_sql, t_binds));
 }
 
 // Row id, tolerant of wire shape: the full row is identified by its text

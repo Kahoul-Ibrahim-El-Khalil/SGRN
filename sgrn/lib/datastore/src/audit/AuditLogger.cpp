@@ -89,9 +89,9 @@ drogon::Task<bool> AuditLogger::log(drogon::orm::DbClientPtr tsp_db_client, std:
     Json::StreamWriterBuilder writer;
     writer["indentation"] = "";
     std::string details_json = Json::writeString(writer, t_details);
-    co_return co_await logSerialized(std::move(tsp_db_client), std::move(t_organisation), std::move(t_actor_type), t_actor_id,
-        std::move(t_actor_name), std::move(t_action), std::move(t_target_type), std::move(t_target_id), std::move(t_ip),
-        std::move(details_json), std::move(t_status));
+    return logSerialized(std::move(tsp_db_client), std::move(t_organisation), std::move(t_actor_type), t_actor_id, std::move(t_actor_name),
+        std::move(t_action), std::move(t_target_type), std::move(t_target_id), std::move(t_ip), std::move(details_json),
+        std::move(t_status));
 }
 
 drogon::Task<AuditVerificationResult> AuditLogger::verifyChain(drogon::orm::DbClientPtr tsp_db_client, const std::string& t_organisation) {
@@ -111,9 +111,9 @@ drogon::Task<AuditVerificationResult> AuditLogger::verifyChain(drogon::orm::DbCl
         if (!t_organisation.empty()) {
             orgs_to_verify.push_back(t_organisation);
         } else {
-            auto org_res = co_await tsp_db_client->execSqlCoro(kOrganisationsQuery);
-            const auto org_rows = sgrn::orm::fromResult<OrganisationNameRow, kOrganisationsQuery>(org_res);
-            for (const auto& row : org_rows) {
+            const drogon::orm::Result org_res = co_await tsp_db_client->execSqlCoro(kOrganisationsQuery);
+            const std::vector<OrganisationNameRow> org_rows = sgrn::orm::fromResult<OrganisationNameRow, kOrganisationsQuery>(org_res);
+            for (const OrganisationNameRow& row : org_rows) {
                 orgs_to_verify.push_back(row.organisation);
             }
         }
@@ -124,8 +124,8 @@ drogon::Task<AuditVerificationResult> AuditLogger::verifyChain(drogon::orm::DbCl
             co_return result;
         }
 
-        for (const auto& org : orgs_to_verify) {
-            auto verify_res = co_await tsp_db_client->execSqlCoro(kVerifyChainQuery, org);
+        for (const std::string& org : orgs_to_verify) {
+            const drogon::orm::Result verify_res = co_await tsp_db_client->execSqlCoro(kVerifyChainQuery, org);
 
             if (verify_res.empty()) {
                 result.is_valid = false;
@@ -133,7 +133,7 @@ drogon::Task<AuditVerificationResult> AuditLogger::verifyChain(drogon::orm::DbCl
                 co_return result;
             }
 
-            const auto row = sgrn::orm::fromRow<AuditChainVerificationRow, kVerifyChainQuery>(verify_res[0]);
+            const AuditChainVerificationRow row = sgrn::orm::fromRow<AuditChainVerificationRow, kVerifyChainQuery>(verify_res[0]);
             result.total_rows += row.total_rows;
 
             if (!row.is_valid) {
@@ -145,10 +145,10 @@ drogon::Task<AuditVerificationResult> AuditLogger::verifyChain(drogon::orm::DbCl
             }
 
             // Verify checkpoints for this org
-            auto chk_res = co_await tsp_db_client->execSqlCoro(kCheckpointsQuery, org);
+            const drogon::orm::Result chk_res = co_await tsp_db_client->execSqlCoro(kCheckpointsQuery, org);
 
-            const auto checkpoints = sgrn::orm::fromResult<AuditCheckpointRow, kCheckpointsQuery>(chk_res);
-            for (const auto& checkpoint : checkpoints) {
+            const std::vector<AuditCheckpointRow> checkpoints = sgrn::orm::fromResult<AuditCheckpointRow, kCheckpointsQuery>(chk_res);
+            for (const AuditCheckpointRow& checkpoint : checkpoints) {
                 if (!checkpoint.signature.has_value() || !checkpoint.public_key.has_value()) {
                     continue;
                 }
@@ -190,14 +190,14 @@ drogon::Task<AuditCheckpointResult> AuditLogger::createCheckpoint(
 
     try {
         // Find latest audit record for organisation
-        auto latest_res = co_await tsp_db_client->execSqlCoro(kLatestAuditQuery, t_organisation);
+        const drogon::orm::Result latest_res = co_await tsp_db_client->execSqlCoro(kLatestAuditQuery, t_organisation);
 
         if (latest_res.empty()) {
             result.error = "No audit log records exist for organisation: " + t_organisation;
             co_return result;
         }
 
-        const auto latest = sgrn::orm::fromRow<LatestAuditRow, kLatestAuditQuery>(latest_res[0]);
+        const LatestAuditRow latest = sgrn::orm::fromRow<LatestAuditRow, kLatestAuditQuery>(latest_res[0]);
         const int64_t last_seq = latest.seq;
         const std::string& last_hash = latest.row_hash;
 
@@ -215,7 +215,7 @@ drogon::Task<AuditCheckpointResult> AuditLogger::createCheckpoint(
             co_return result;
         }
 
-        auto ins_res = co_await tsp_db_client->execSqlCoro(
+        const drogon::orm::Result ins_res = co_await tsp_db_client->execSqlCoro(
             kInsertCheckpointQuery, t_organisation, last_seq, last_hash, t_sink_target, sig_hex, pub_hex);
 
         result.success = true;
@@ -243,7 +243,7 @@ std::string AuditLogger::computeRowHash(const std::string& prev_hash, int64_t se
                               (actor_id.has_value() ? std::to_string(*actor_id) : "") + "|" + actor_name + "|" + action + "|" +
                               target_type + "|" + target_id + "|" + ip + "|" + details_str + "|" + status + "|" + timestamp_iso;
 
-    auto hash_res = sgrn::utils::computeSha256Data(canon, sgrn::utils::HashEncoding::hex);
+    const Result<std::string> hash_res = sgrn::utils::computeSha256Data(canon, sgrn::utils::HashEncoding::hex);
     return hash_res.hasValue() ? hash_res.value() : "";
 }
 
@@ -264,13 +264,13 @@ bool AuditLogger::verifyEd25519(const std::string& message, const std::string& s
 }
 
 int verifyAuditTrail(const std::string& t_organisation) {
-    auto db = drogon::app().hasDbClient("default") ? drogon::app().getDbClient() : nullptr;
+    const drogon::orm::DbClientPtr db = drogon::app().hasDbClient("default") ? drogon::app().getDbClient() : nullptr;
     if (!db) {
         fmt::print(stderr, "error: Database client not initialized\n");
         return 1;
     }
 
-    auto res = drogon::sync_wait(AuditLogger::verifyChain(db, t_organisation));
+    const AuditVerificationResult res = drogon::sync_wait(AuditLogger::verifyChain(db, t_organisation));
     if (res.is_valid) {
         fmt::print("audit verify: OK ({} rows verified, {} signed checkpoints valid)\n", res.total_rows, res.verified_checkpoints);
         return 0;

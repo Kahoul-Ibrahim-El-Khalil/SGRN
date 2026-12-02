@@ -62,7 +62,8 @@ struct VersionTarget {
 Task<HttpResponsePtr> resolveVersionTarget(svc::StorageService& t_svc, const ::sgrn::datastore::auth::SessionClaims& t_session,
     const std::string& t_scope_str, const std::string& t_path, bool t_need_write, VersionTarget& t_out) {
 
-    auto scope_res = co_await t_svc.resolveScopeSession(t_session, t_svc.parseScope(t_scope_str), t_path);
+    Result<svc::ScopeContext, BackendError> scope_res =
+        co_await t_svc.resolveScopeSession(t_session, t_svc.parseScope(t_scope_str), t_path);
 
     CO_RETURN_IF(scope_res.hasError(), createTypedResponse(BackendErrorResponse{scope_res.error()}));
 
@@ -71,11 +72,11 @@ Task<HttpResponsePtr> resolveVersionTarget(svc::StorageService& t_svc, const ::s
 
     CO_RETURN_IF(scope_res->is_virtual_root, createTypedResponse(BackendErrorResponse{"Not a file", k400BadRequest}));
 
-    auto db = t_svc.getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db = t_svc.getDbClient();
 
     CO_RETURN_IF(db.hasError(), createTypedResponse(BackendErrorResponse{db.error()}));
 
-    auto rec = co_await svc::helpers::fetchFileRecord(db.value(), *scope_res);
+    Result<svc::UserFileRecord, BackendError> rec = co_await svc::helpers::fetchFileRecord(db.value(), *scope_res);
 
     CO_RETURN_IF(rec.hasError(), createTypedResponse(BackendErrorResponse{rec.error()}));
 
@@ -112,22 +113,24 @@ Task<HttpResponsePtr> StorageApiHandler::handleListVersions(HttpRequestPtr tsp_r
     if (!tsp_req->attributes()->find("session_claims")) {
         co_return createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized});
     }
-    auto session = tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
-    auto norm = normalizeVersionPath(pathParam(tsp_req));
+    ::sgrn::datastore::auth::SessionClaims session =
+        tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+    std::optional<std::string> norm = normalizeVersionPath(pathParam(tsp_req));
 
     CO_RETURN_IF(!norm || *norm == "/", createTypedResponse(BackendErrorResponse{"Invalid path", k400BadRequest}));
 
     VersionTarget target;
 
-    if (auto err = co_await resolveVersionTarget(
+    if (HttpResponsePtr err = co_await resolveVersionTarget(
             storage_service_, session, tsp_req->getOptionalParameter<std::string>("scope").value_or("personal"), *norm, false, target)) {
         co_return err;
     }
-    auto db = storage_service_.getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db = storage_service_.getDbClient();
 
     CO_RETURN_IF(db.hasError(), createTypedResponse(BackendErrorResponse{db.error()}));
 
-    auto existing = co_await db.value()->execSqlCoro("SELECT 1 FROM storage.file_versions WHERE file_id = $1 LIMIT 1", target.file_id);
+    drogon::orm::Result existing =
+        co_await db.value()->execSqlCoro("SELECT 1 FROM storage.file_versions WHERE file_id = $1 LIMIT 1", target.file_id);
 
     // Listing must remain read-only. Materializing a legacy head as a version
     // changes history and quota state, so only a write-capable caller may do it.
@@ -135,7 +138,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleListVersions(HttpRequestPtr tsp_r
         co_await db.value()->execSqlCoro("SELECT storage.snapshot_head_as_version($1, $2, $3)", target.file_id, target.scope.user_id,
             target.scope.t_automated_service_id);
     }
-    auto rows = co_await db.value()->execSqlCoro(
+    drogon::orm::Result rows = co_await db.value()->execSqlCoro(
         "SELECT version_id, file_id, version_no, storage_kind, is_checkpoint, content_sha512, original_size, is_encrypted, comment, "
         "restored_from_version_id, created_by_user_id, created_by_service_id, created_at, is_current, stored_size "
         "FROM storage.file_version_details WHERE file_id = $1 ORDER BY version_no DESC",
@@ -149,16 +152,16 @@ Task<HttpResponsePtr> StorageApiHandler::handleDownloadVersion(
     ::sgrn::datastore::auth::SessionClaims t_session, std::string t_scope, std::string t_path, int32_t t_version_no) {
     VersionTarget target;
 
-    if (auto err = co_await resolveVersionTarget(storage_service_, t_session, t_scope, t_path, false, target)) {
+    if (HttpResponsePtr err = co_await resolveVersionTarget(storage_service_, t_session, t_scope, t_path, false, target)) {
         co_return err;
     }
 
-    auto db = storage_service_.getDbClient();
-    auto s3 = storage_service_.S3Client();
+    Result<drogon::orm::DbClientPtr, BackendError> db = storage_service_.getDbClient();
+    Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3 = storage_service_.S3Client();
 
     CO_RETURN_IF(db.hasError() || s3.hasError(), createTypedResponse(BackendErrorResponse{"Storage unavailable", k503ServiceUnavailable}));
 
-    auto v = co_await db.value()->execSqlCoro(
+    drogon::orm::Result v = co_await db.value()->execSqlCoro(
         "SELECT id, content_sha512, original_size FROM storage.file_versions WHERE file_id = $1 AND version_no = $2", target.file_id,
         t_version_no);
     // A read/download must not create version rows as a side effect.
@@ -171,7 +174,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleDownloadVersion(
     }
     CO_RETURN_IF(v.empty(), createTypedResponse(BackendErrorResponse{"Version not found", k404NotFound}));
 
-    auto content =
+    Result<std::string, BackendError> content =
         co_await svc::loadVersionContent(db.value(), s3.value(), svc::currentStorageConfig().default_bucket, v[0]["id"].as<int64_t>());
 
     CO_RETURN_IF(content.hasError(), createTypedResponse(BackendErrorResponse{content.error()}));
@@ -196,31 +199,33 @@ Task<HttpResponsePtr> StorageApiHandler::handleRestoreVersion(HttpRequestPtr tsp
     if (!tsp_req->attributes()->find("session_claims")) {
         co_return createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized});
     }
-    auto session = tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
-    auto body = parseTypedRequest<RestoreRequest>(tsp_req);
+    ::sgrn::datastore::auth::SessionClaims session =
+        tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+    Result<RestoreRequest, std::string> body = parseTypedRequest<RestoreRequest>(tsp_req);
 
     CO_RETURN_IF(body.hasError() || body->version_no <= 0,
         createTypedResponse(BackendErrorResponse{"path and version_no are required", k400BadRequest}));
 
-    auto norm = normalizeVersionPath(body->path);
+    std::optional<std::string> norm = normalizeVersionPath(body->path);
 
     CO_RETURN_IF(!norm, createTypedResponse(BackendErrorResponse{"Invalid path", k400BadRequest}));
 
     VersionTarget target;
-    if (auto err = co_await resolveVersionTarget(storage_service_, session, body->scope, *norm, true, target)) {
+    if (HttpResponsePtr err = co_await resolveVersionTarget(storage_service_, session, body->scope, *norm, true, target)) {
         co_return err;
     }
     { // explicit HTTP codes for the two expected failures
-        auto db = storage_service_.getDbClient();
-        auto v = co_await db.value()->execSqlCoro("SELECT (fv.id = f.current_version_id) AS is_current FROM storage.file_versions fv "
-                                                  "JOIN storage.files f ON f.id = fv.file_id WHERE fv.file_id = $1 AND fv.version_no = $2",
-            target.file_id, body->version_no);
+        Result<drogon::orm::DbClientPtr, BackendError> db = storage_service_.getDbClient();
+        drogon::orm::Result v =
+            co_await db.value()->execSqlCoro("SELECT (fv.id = f.current_version_id) AS is_current FROM storage.file_versions fv "
+                                             "JOIN storage.files f ON f.id = fv.file_id WHERE fv.file_id = $1 AND fv.version_no = $2",
+                target.file_id, body->version_no);
         CO_RETURN_IF(v.empty(), createTypedResponse(BackendErrorResponse{"Version not found", k404NotFound}));
 
         CO_RETURN_IF(v[0]["is_current"].as<bool>(), createTypedResponse(BackendErrorResponse{"Version is already current", k409Conflict}));
     }
-    auto res = co_await svc::restoreVersion(storage_service_, target.file_id, body->version_no, target.is_encrypted, target.scope.user_id,
-        target.scope.t_automated_service_id, body->comment);
+    Result<svc::RestoreResult, BackendError> res = co_await svc::restoreVersion(storage_service_, target.file_id, body->version_no,
+        target.is_encrypted, target.scope.user_id, target.scope.t_automated_service_id, body->comment);
 
     CO_RETURN_IF(res.hasError(), createTypedResponse(BackendErrorResponse{res.error()}));
 
@@ -233,20 +238,21 @@ Task<HttpResponsePtr> StorageApiHandler::handleTrimVersions(HttpRequestPtr tsp_r
     CO_RETURN_IF(
         !tsp_req->attributes()->find("session_claims"), createTypedResponse(BackendErrorResponse{"No session found", k401Unauthorized}));
 
-    auto session = tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+    ::sgrn::datastore::auth::SessionClaims session =
+        tsp_req->getAttributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
     const std::string keep_param = tsp_req->getOptionalParameter<std::string>("keep").value_or("");
     int keep = 0;
     const auto [end, error] = std::from_chars(keep_param.data(), keep_param.data() + keep_param.size(), keep);
     if (error != std::errc{} || end != keep_param.data() + keep_param.size()) {
         keep = 0;
     }
-    auto norm = normalizeVersionPath(pathParam(tsp_req));
+    std::optional<std::string> norm = normalizeVersionPath(pathParam(tsp_req));
 
     CO_RETURN_IF(!norm || keep < 1, createTypedResponse(BackendErrorResponse{"path and keep (>= 1) are required", k400BadRequest}));
 
     VersionTarget target;
 
-    if (auto err = co_await resolveVersionTarget(
+    if (HttpResponsePtr err = co_await resolveVersionTarget(
             storage_service_, session, tsp_req->getOptionalParameter<std::string>("scope").value_or("personal"), *norm, true, target)) {
         co_return err;
     }
@@ -254,7 +260,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleTrimVersions(HttpRequestPtr tsp_r
     CO_RETURN_IF(!target.scope.can_delete,
         createTypedResponse(BackendErrorResponse{"Delete privileges missing for this scope space.", k403Forbidden}));
 
-    auto res = co_await svc::trimVersions(storage_service_, target.file_id, keep, std::nullopt);
+    Result<int, BackendError> res = co_await svc::trimVersions(storage_service_, target.file_id, keep, std::nullopt);
 
     CO_RETURN_IF(res.hasError(), createTypedResponse(BackendErrorResponse{res.error()}));
 

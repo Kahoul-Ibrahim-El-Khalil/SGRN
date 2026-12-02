@@ -227,7 +227,7 @@ HydratedSqlGrants packHydratedGrants(const IndexingActor& t_actor) {
         out.admin_domain_ids_csv += std::to_string(t_actor.admin_domain_ids[i]);
     }
     bool first = true;
-    for (const auto& g : t_actor.domain_permissions) {
+    for (const sgrn::datastore::filters::DomainPermissionGrant& g : t_actor.domain_permissions) {
         if (!(g.can_index || g.can_write))
             continue;
         if (!first) {
@@ -254,18 +254,18 @@ std::string resolveOrgFilter(const IndexingActor& t_actor, const IndexingScope& 
 }
 
 Result<std::string, BackendError> decryptWithKey(const std::string& t_cipher, const std::string& t_key_id) {
-    auto ks = sgrn::datastore::crypto::getKeyStore();
+    sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore();
     RETURN_ERROR_IF(!ks, BackendError(BackendErrorKind::Runtime, "Key store unavailable"));
 
-    auto key = ks->get(t_key_id);
+    Result<sgrn::utils::crypto::KeyRecord> key = ks->get(t_key_id);
     RETURN_ERROR_IF(key.hasError(), BackendError(BackendErrorKind::Runtime, "File encryption key unavailable"));
 
     std::span<const uint8_t> cipher_span(reinterpret_cast<const uint8_t*>(t_cipher.data()), t_cipher.size());
-    auto dec = sgrn::utils::crypto::decryptBuffer(cipher_span, key.value().dek, t_key_id);
+    Result<std::vector<uint8_t>> dec = sgrn::utils::crypto::decryptBuffer(cipher_span, key.value().dek, t_key_id);
 
     RETURN_ERROR_IF(dec.hasError(), BackendError(BackendErrorKind::Runtime, "Decryption failed"));
 
-    const auto& plain = dec.value();
+    const std::vector<uint8_t>& plain = dec.value();
     return std::string(reinterpret_cast<const char*>(plain.data()), plain.size());
 }
 
@@ -281,7 +281,7 @@ Result<ExtractionOutput, BackendError> extractTextWithDocling(const std::string&
     // An explicit environment override remains authoritative.
     if (std::getenv("DOCLING_RS_MODELS_DIR") == nullptr) {
         if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
-            const auto models = std::filesystem::path(home) / ".local" / "share" / "sgrn" / "docling" / "models";
+            const std::filesystem::path models = std::filesystem::path(home) / ".local" / "share" / "sgrn" / "docling" / "models";
             ::setenv("DOCLING_RS_MODELS_DIR", models.c_str(), 0);
         }
     }
@@ -291,7 +291,7 @@ Result<ExtractionOutput, BackendError> extractTextWithDocling(const std::string&
 
     docling::DocumentConverter converter(options);
     std::span<const uint8_t> bytes_span(reinterpret_cast<const uint8_t*>(t_bytes.data()), t_bytes.size());
-    auto res = converter.convert(bytes_span, t_filename);
+    docling::ConversionResult res = converter.convert(bytes_span, t_filename);
     if (!res.has_value()) {
         return BackendError(BackendErrorKind::Runtime, "Docling conversion failed: " + res.error().message);
     }
@@ -379,10 +379,10 @@ drogon::Task<Result<void, BackendError>> IndexingService::syncFilePath(
 
 drogon::Task<Result<BootstrapResult, BackendError>> IndexingService::bootstrapDocuments(
     const IndexingActor& t_actor, const IndexingScope& t_scope) {
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
 
     CO_IF_ERROR_PROPAGATE(db_res);
-    auto db = db_res.value();
+    drogon::orm::DbClientPtr db = db_res.value();
 
     const int32_t adm = effectiveAdminLevel(t_actor);
     const std::string org_filter = resolveOrgFilter(t_actor, t_scope);
@@ -391,10 +391,10 @@ drogon::Task<Result<BootstrapResult, BackendError>> IndexingService::bootstrapDo
     const std::string path_filter = t_scope.path_prefix.value_or("");
     const int64_t file_filter = t_scope.file_id.value_or(0);
     const int32_t svc_id = t_actor.automated_service_id.value_or(0);
-    const auto grants = packHydratedGrants(t_actor);
+    const HydratedSqlGrants grants = packHydratedGrants(t_actor);
 
     try {
-        auto res = co_await db->execSqlCoro(
+        drogon::orm::Result res = co_await db->execSqlCoro(
             "INSERT INTO indexing.documents ("
             "  organisation, domain, file_id, full_path, "
             "  blob_sha512, mime_type, extension, size_bytes, original_size, permission_state"
@@ -456,21 +456,21 @@ drogon::Task<Result<BootstrapResult, BackendError>> IndexingService::bootstrapDo
 
 drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::indexFile(
     const IndexingActor& t_actor, int64_t t_file_id, bool t_force) {
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
 
     CO_IF_ERROR_PROPAGATE(db_res);
-    auto db = db_res.value();
+    drogon::orm::DbClientPtr db = db_res.value();
 
-    auto s3_res = sgrn::datastore::core::getPlugin<plugins::aws::S3Client>();
+    Result<plugins::aws::S3Client*, BackendError> s3_res = sgrn::datastore::core::getPlugin<plugins::aws::S3Client>();
     CO_IF_ERROR_PROPAGATE(s3_res);
-    auto* p_s3 = s3_res.value();
+    plugins::aws::S3Client* p_s3 = s3_res.value();
 
     try {
         // 1. Resolve file metadata and check hydrated session ACL in memory (zero permission SQL queries)
-        auto meta_res = co_await db->execSqlCoro(kFileMetaQuery, t_file_id);
+        drogon::orm::Result meta_res = co_await db->execSqlCoro(kFileMetaQuery, t_file_id);
         CO_RETURN_ERROR_IF(meta_res.empty(), BackendError(BackendErrorKind::NotFound, "File not found"));
 
-        const auto meta = sgrn::orm::fromRow<FileMetaRow, kFileMetaQuery>(meta_res[0]);
+        const FileMetaRow meta = sgrn::orm::fromRow<FileMetaRow, kFileMetaQuery>(meta_res[0]);
         CO_RETURN_ERROR_IF(!t_actor.canAccessFile(meta.organisation, meta.domain, meta.domain_id, meta.full_path, meta.owner_user_id,
                                meta.owner_service_id, /*t_for_indexing=*/true),
             BackendError(BackendErrorKind::Auth, "Access Denied: insufficient permissions to index this file"));
@@ -492,9 +492,9 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
 
         // 2. Return cached extraction if already extracted and !t_force
         if (!t_force) {
-            auto existing = co_await db->execSqlCoro(kExistingSummaryQuery, meta.organisation, meta.domain, t_file_id);
+            drogon::orm::Result existing = co_await db->execSqlCoro(kExistingSummaryQuery, meta.organisation, meta.domain, t_file_id);
             if (!existing.empty()) {
-                auto summary = sgrn::orm::fromRow<IndexedDocumentSummary, kExistingSummaryQuery>(existing[0]);
+                IndexedDocumentSummary summary = sgrn::orm::fromRow<IndexedDocumentSummary, kExistingSummaryQuery>(existing[0]);
                 if (summary.extraction_status == "extracted") {
                     co_await db->execSqlCoro("UPDATE indexing.jobs SET status = 'completed', locked_at = NULL, completed_at = now() "
                                              "WHERE job_type = 'index_file' AND file_id = $1",
@@ -506,22 +506,23 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
         }
 
         // 3. Upsert pending document row
-        auto doc_upsert = co_await db->execSqlCoro("INSERT INTO indexing.documents ("
-                                                   "  organisation, domain, file_id, full_path, blob_sha512, "
-                                                   "  mime_type, extension, size_bytes, original_size, extraction_status, updated_at"
-                                                   ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', now()) "
-                                                   "ON CONFLICT (organisation, domain, file_id) DO UPDATE SET "
-                                                   "  full_path = excluded.full_path, "
-                                                   "  mime_type = excluded.mime_type, "
-                                                   "  extension = excluded.extension, "
-                                                   "  size_bytes = excluded.size_bytes, "
-                                                   "  original_size = excluded.original_size, "
-                                                   "  extraction_status = 'pending', "
-                                                   "  extraction_error = NULL, "
-                                                   "  updated_at = now() "
-                                                   "RETURNING id",
-            meta.organisation, meta.domain, t_file_id, meta.full_path, stored_sha512, meta.mime_type.value_or(""), ext, meta.size_bytes,
-            meta.original_size);
+        drogon::orm::Result doc_upsert =
+            co_await db->execSqlCoro("INSERT INTO indexing.documents ("
+                                     "  organisation, domain, file_id, full_path, blob_sha512, "
+                                     "  mime_type, extension, size_bytes, original_size, extraction_status, updated_at"
+                                     ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', now()) "
+                                     "ON CONFLICT (organisation, domain, file_id) DO UPDATE SET "
+                                     "  full_path = excluded.full_path, "
+                                     "  mime_type = excluded.mime_type, "
+                                     "  extension = excluded.extension, "
+                                     "  size_bytes = excluded.size_bytes, "
+                                     "  original_size = excluded.original_size, "
+                                     "  extraction_status = 'pending', "
+                                     "  extraction_error = NULL, "
+                                     "  updated_at = now() "
+                                     "RETURNING id",
+                meta.organisation, meta.domain, t_file_id, meta.full_path, stored_sha512, meta.mime_type.value_or(""), ext, meta.size_bytes,
+                meta.original_size);
 
         const int64_t doc_id = sgrn::orm::fromRow<IdRow, "SELECT id">(doc_upsert[0]).id;
 
@@ -540,16 +541,16 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
         };
 
         // 4. Load object parts from S3
-        auto parts_res = co_await db->execSqlCoro(kObjectPartsQuery, t_file_id);
+        drogon::orm::Result parts_res = co_await db->execSqlCoro(kObjectPartsQuery, t_file_id);
         if (parts_res.empty()) {
             co_await mark_failed("File has no stored objects");
             co_return BackendError(BackendErrorKind::Runtime, "File has no stored objects");
         }
-        const auto parts = sgrn::orm::fromResult<ObjectPartRow, kObjectPartsQuery>(parts_res);
+        const std::vector<ObjectPartRow> parts = sgrn::orm::fromResult<ObjectPartRow, kObjectPartsQuery>(parts_res);
 
         std::string raw_bytes;
-        for (const auto& part : parts) {
-            auto obj = co_await p_s3->getObjectContent(part.bucket, part.key);
+        for (const ObjectPartRow& part : parts) {
+            Result<std::string, BackendError> obj = co_await p_s3->getObjectContent(part.bucket, part.key);
             if (obj.hasError()) {
                 co_await mark_failed("Failed to fetch object from storage: " + obj.error().message);
                 co_return obj.error();
@@ -565,7 +566,7 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
                 co_await mark_failed("Encrypted file has no key_id");
                 co_return BackendError(BackendErrorKind::Runtime, "Encrypted file has no key_id");
             }
-            auto dec = decryptWithKey(raw_bytes, *meta.key_id);
+            Result<std::string, BackendError> dec = decryptWithKey(raw_bytes, *meta.key_id);
             if (dec.hasError()) {
                 co_await mark_failed(dec.error().message);
                 co_return dec.error();
@@ -583,7 +584,8 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
                 co_await mark_failed(err);
                 co_return BackendError(BackendErrorKind::Runtime, err);
             }
-            auto inflated = sgrn::utils::compression::decompressStringZstd(raw_bytes, static_cast<size_t>(meta.original_size));
+            Result<std::string> inflated =
+                sgrn::utils::compression::decompressStringZstd(raw_bytes, static_cast<size_t>(meta.original_size));
             if (inflated.hasError()) {
                 const std::string err = "Decompression failed: " + inflated.error();
                 co_await mark_failed(err);
@@ -594,14 +596,14 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
 
         std::string content_sha512 = stored_sha512;
         if (content_sha512.empty()) {
-            auto hash_res = storage::helpers::computeHashInMemory(raw_bytes);
+            Result<storage::FileHash, BackendError> hash_res = storage::helpers::computeHashInMemory(raw_bytes);
             if (hash_res.hasValue()) {
                 content_sha512 = hash_res.value().key;
             }
         }
 
         // 5. Run Docling extraction on worker pool
-        auto extract_res = co_await sgrn::utils::runInPool(&plugins::aws::S3Client::getWorkerPool(),
+        Result<ExtractionOutput, BackendError> extract_res = co_await sgrn::utils::runInPool(&plugins::aws::S3Client::getWorkerPool(),
             [bytes = std::move(raw_bytes), filename = meta.name]() { return extractTextWithDocling(bytes, filename); });
 
         if (extract_res.hasError()) {
@@ -609,21 +611,22 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
             co_return extract_res.error();
         }
 
-        const auto& extracted = extract_res.value();
-        auto text_hash_res = storage::helpers::computeHashInMemory(extracted.text);
+        const ExtractionOutput& extracted = extract_res.value();
+        Result<storage::FileHash, BackendError> text_hash_res = storage::helpers::computeHashInMemory(extracted.text);
         if (!text_hash_res.hasValue()) {
             co_await mark_failed("Failed to hash extracted content");
             co_return BackendError(BackendErrorKind::Runtime, "Failed to hash extracted content");
         }
         const std::string text_sha512 = text_hash_res.value().key;
         const std::string content_key = "indexing/content/" + text_sha512;
-        const auto content_bucket = services::storage::currentStorageConfig().default_bucket;
-        auto content_put = co_await p_s3->uploadFromMemory(content_bucket, content_key, extracted.text, "text/plain; charset=utf-8");
+        const std::string content_bucket = services::storage::currentStorageConfig().default_bucket;
+        Result<void, BackendError> content_put =
+            co_await p_s3->uploadFromMemory(content_bucket, content_key, extracted.text, "text/plain; charset=utf-8");
         if (content_put.hasError()) {
             co_await mark_failed("Failed to store extracted content: " + content_put.error().message);
             co_return content_put.error();
         }
-        auto object_row = co_await db->execSqlCoro(
+        drogon::orm::Result object_row = co_await db->execSqlCoro(
             "INSERT INTO storage.objects (bucket, key, sha512, size, original_size, upload_mode) "
             "VALUES ($1, $2, $3, $4, $4, 'single') ON CONFLICT (bucket, key) DO UPDATE SET sha512 = excluded.sha512 "
             "RETURNING id",
@@ -659,7 +662,7 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
                                                        "          extractor_version, extracted_at::text AS extracted_at, extraction_error, "
                                                        "          $4::bigint AS text_length";
 
-        auto updated = co_await db->execSqlCoro(
+        drogon::orm::Result updated = co_await db->execSqlCoro(
             kUpdatedSummaryQuery, doc_id, content_sha512, extracted.extractor_version, static_cast<int64_t>(extracted.text.size()));
         co_await db->execSqlCoro("UPDATE indexing.jobs SET status = 'completed', locked_at = NULL, last_error = NULL, completed_at = now() "
                                  "WHERE job_type = 'index_file' AND file_id = $1",
@@ -676,9 +679,9 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
 
 drogon::Task<Result<BatchIndexResult, BackendError>> IndexingService::indexPending(
     const IndexingActor& t_actor, const IndexingScope& t_scope, int32_t t_limit) {
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     CO_RETURN_ERROR_IF(db_res.hasError(), db_res.error());
-    auto db = db_res.value();
+    drogon::orm::DbClientPtr db = db_res.value();
 
     const int32_t clamped_limit = std::clamp(t_limit, 1, 500);
     const int32_t adm = effectiveAdminLevel(t_actor);
@@ -688,19 +691,19 @@ drogon::Task<Result<BatchIndexResult, BackendError>> IndexingService::indexPendi
     const std::string path_filter = t_scope.path_prefix.value_or("");
     const int64_t file_filter = t_scope.file_id.value_or(0);
     const int32_t svc_id = t_actor.automated_service_id.value_or(0);
-    const auto grants = packHydratedGrants(t_actor);
+    const HydratedSqlGrants grants = packHydratedGrants(t_actor);
 
     try {
-        auto pending_res = co_await db->execSqlCoro(kPendingIdsQuery, org_filter, dom_filter, dir_filter, path_filter, file_filter, adm,
-            t_actor.organisation, t_actor.user_id, (t_actor.can_read_personal || t_actor.can_write_personal), svc_id,
+        drogon::orm::Result pending_res = co_await db->execSqlCoro(kPendingIdsQuery, org_filter, dom_filter, dir_filter, path_filter,
+            file_filter, adm, t_actor.organisation, t_actor.user_id, (t_actor.can_read_personal || t_actor.can_write_personal), svc_id,
             grants.admin_domain_ids_csv, grants.domains_nl, grants.subpaths_nl, clamped_limit);
 
-        const auto pending_rows = sgrn::orm::fromResult<FileIdRow, kPendingIdsQuery>(pending_res);
+        const std::vector<FileIdRow> pending_rows = sgrn::orm::fromResult<FileIdRow, kPendingIdsQuery>(pending_res);
 
         BatchIndexResult batch;
-        for (const auto& row : pending_rows) {
+        for (const FileIdRow& row : pending_rows) {
             ++batch.processed;
-            auto res = co_await indexFile(t_actor, row.file_id, true);
+            Result<IndexedDocumentSummary, BackendError> res = co_await indexFile(t_actor, row.file_id, true);
             if (res.hasValue()) {
                 ++batch.succeeded;
                 batch.documents.push_back(std::move(res.value()));
@@ -717,9 +720,9 @@ drogon::Task<Result<BatchIndexResult, BackendError>> IndexingService::indexPendi
 
 drogon::Task<Result<IndexingStatusResponse, BackendError>> IndexingService::getStatus(
     const IndexingActor& t_actor, const IndexingScope& t_scope) {
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     CO_RETURN_ERROR_IF(db_res.hasError(), db_res.error());
-    auto db = db_res.value();
+    drogon::orm::DbClientPtr db = db_res.value();
 
     const int32_t adm = effectiveAdminLevel(t_actor);
     const std::string org_filter = resolveOrgFilter(t_actor, t_scope);
@@ -728,13 +731,13 @@ drogon::Task<Result<IndexingStatusResponse, BackendError>> IndexingService::getS
     const std::string path_filter = t_scope.path_prefix.value_or("");
     const int64_t file_filter = t_scope.file_id.value_or(0);
     const int32_t svc_id = t_actor.automated_service_id.value_or(0);
-    const auto grants = packHydratedGrants(t_actor);
+    const HydratedSqlGrants grants = packHydratedGrants(t_actor);
 
     try {
         IndexingStatusResponse resp;
 
-        auto counts_res = co_await db->execSqlCoro(kCountsQuery, org_filter, dom_filter, dir_filter, path_filter, file_filter, adm,
-            t_actor.organisation, t_actor.user_id, (t_actor.can_read_personal || t_actor.can_write_personal), svc_id,
+        drogon::orm::Result counts_res = co_await db->execSqlCoro(kCountsQuery, org_filter, dom_filter, dir_filter, path_filter,
+            file_filter, adm, t_actor.organisation, t_actor.user_id, (t_actor.can_read_personal || t_actor.can_write_personal), svc_id,
             grants.admin_domain_ids_csv, grants.domains_nl, grants.subpaths_nl);
 
         if (!counts_res.empty()) {
@@ -742,9 +745,9 @@ drogon::Task<Result<IndexingStatusResponse, BackendError>> IndexingService::getS
         }
 
         if (t_scope.file_id.has_value()) {
-            auto doc_res = co_await db->execSqlCoro(kSingleDocQuery, *t_scope.file_id);
+            drogon::orm::Result doc_res = co_await db->execSqlCoro(kSingleDocQuery, *t_scope.file_id);
             if (!doc_res.empty()) {
-                const auto row = sgrn::orm::fromRow<SingleDocRow, kSingleDocQuery>(doc_res[0]);
+                const SingleDocRow row = sgrn::orm::fromRow<SingleDocRow, kSingleDocQuery>(doc_res[0]);
                 if (t_actor.canAccessFile(row.organisation, row.domain, row.domain_id, row.full_path, row.owner_user_id,
                         row.owner_service_id, /*t_for_indexing=*/true)) {
                     resp.document = IndexedDocumentSummary{
@@ -770,21 +773,21 @@ drogon::Task<Result<IndexingStatusResponse, BackendError>> IndexingService::getS
 }
 
 drogon::Task<Result<bool, BackendError>> IndexingService::removeDocument(const IndexingActor& t_actor, int64_t t_file_id) {
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     CO_RETURN_ERROR_IF(db_res.hasError(), db_res.error());
-    auto db = db_res.value();
+    drogon::orm::DbClientPtr db = db_res.value();
 
     try {
-        auto check_res = co_await db->execSqlCoro(kRemoveCheckQuery, t_file_id);
+        drogon::orm::Result check_res = co_await db->execSqlCoro(kRemoveCheckQuery, t_file_id);
         if (check_res.empty()) {
             co_return false;
         }
-        const auto row = sgrn::orm::fromRow<RemoveCheckRow, kRemoveCheckQuery>(check_res[0]);
+        const RemoveCheckRow row = sgrn::orm::fromRow<RemoveCheckRow, kRemoveCheckQuery>(check_res[0]);
         CO_RETURN_ERROR_IF(!t_actor.canAccessFile(row.organisation, row.domain, row.domain_id, row.full_path, row.owner_user_id,
                                row.owner_service_id, /*t_for_indexing=*/true, /*t_for_delete=*/true),
             BackendError(BackendErrorKind::Auth, "Access Denied: insufficient permissions to remove this indexed document"));
 
-        auto del_res = co_await db->execSqlCoro("DELETE FROM indexing.documents WHERE id = $1 RETURNING id", row.id);
+        drogon::orm::Result del_res = co_await db->execSqlCoro("DELETE FROM indexing.documents WHERE id = $1 RETURNING id", row.id);
         co_return !del_res.empty();
     } catch (const std::exception& ex) {
         co_return BackendError(BackendErrorKind::Database, ex.what());

@@ -37,7 +37,7 @@ bool isRotatableKey(const std::string& t_key) {
 }
 
 bool listContains(const std::vector<std::string>& t_keys, std::string_view t_key) {
-    for (const auto& key : t_keys) {
+    for (const std::string& key : t_keys) {
         if (key == t_key) {
             return true;
         }
@@ -97,7 +97,7 @@ int runRotation(const std::string& t_base_dir, const std::vector<std::pair<std::
         fmt::print(stderr, "error: {} not found — run --init first\n", env_path.string());
         return 1;
     }
-    if (auto env_result = sgrn::utils::env::loadFile(env_path); env_result.hasError()) {
+    if (const Result<void, std::string> env_result = sgrn::utils::env::loadFile(env_path); env_result.hasError()) {
         fmt::print(stderr, "error: cannot load {}: {}\n", env_path.string(), env_result.error());
         return 1;
     }

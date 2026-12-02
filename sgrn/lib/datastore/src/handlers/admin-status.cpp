@@ -52,11 +52,11 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetIndexingJobs(HttpRequestPtr tsp_
     try {
         const bool platform = sgrn::datastore::isPlatformAdmin(tsp_req);
         const std::string org = platform ? "" : sgrn::datastore::getSessionOrganisation(tsp_req);
-        auto db = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db = sgrn::datastore::core::getDbClient();
         if (db.hasError())
             co_return createTypedResponse(
                 tsp_req, BackendErrorResponse{db.error().message, k500InternalServerError, "AdminApi"}, k500InternalServerError);
-        auto rows =
+        drogon::orm::Result rows =
             co_await db.value()->execSqlCoro("SELECT j.id, j.job_type, j.file_id, j.status, j.attempts, j.available_at::text, "
                                              "j.locked_at::text, j.last_error, j.created_at::text, j.completed_at::text "
                                              "FROM indexing.jobs j JOIN storage.files f ON f.id = j.file_id "
@@ -67,7 +67,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetIndexingJobs(HttpRequestPtr tsp_
                                              "ORDER BY j.id DESC LIMIT 200",
                 org);
         Json::Value out(Json::arrayValue);
-        for (const auto& row : rows) {
+        for (const drogon::orm::Row& row : rows) {
             Json::Value item;
             item["id"] = row["id"].as<int64_t>();
             item["job_type"] = row["job_type"].as<std::string>();
@@ -110,13 +110,14 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetEndpoints(HttpRequestPtr tsp_req
 
 Task<HttpResponsePtr> AdminApiHandler::handleGetMetaProbeSessions(HttpRequestPtr tsp_req) {
     try {
-        const auto sessions = co_await sgrn::datastore::session::SessionStore::instance().getActiveSessions();
+        const std::vector<sgrn::datastore::session::ActiveSession> sessions =
+            co_await sgrn::datastore::session::SessionStore::instance().getActiveSessions();
         const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
         std::vector<detail::ActiveSessionResponse> response;
         response.reserve(sessions.size());
-        for (const auto& session : sessions) {
+        for (const sgrn::datastore::session::ActiveSession& session : sessions) {
             if (!is_platform && !session_org.empty() && session.organisation != session_org) {
                 continue;
             }
@@ -136,18 +137,18 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetMetaProbeSessions(HttpRequestPtr
 // core.session_notify_queue 'revoke' action, exactly like bulk revocations.
 Task<HttpResponsePtr> AdminApiHandler::handleRevokeSession(HttpRequestPtr tsp_req, std::string t_id) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
         const std::string token = sgrn::utils::strings::trim(std::move(t_id));
         if (token.empty()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         static constexpr char kSessionOwnerOrganisationsQuery[] =
             "SELECT s.token::text, u.organisation AS user_org, a.organisation AS service_org "
@@ -155,11 +156,12 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokeSession(HttpRequestPtr tsp_re
             "LEFT JOIN core.users u ON u.id = s.user_id "
             "LEFT JOIN core.automated_services a ON a.id = s.automated_service_id "
             "WHERE s.token = $1::uuid AND s.terminated_at IS NULL";
-        auto res = co_await sgrn::datastore::core::execSqlCoroVec(db, kSessionOwnerOrganisationsQuery, {token});
+        drogon::orm::Result res = co_await sgrn::datastore::core::execSqlCoroVec(db, kSessionOwnerOrganisationsQuery, {token});
         if (res.empty()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
-        const auto owner = sgrn::orm::fromRow<detail::SessionOwnerOrganisations, kSessionOwnerOrganisationsQuery>(res[0]);
+        const detail::SessionOwnerOrganisations owner =
+            sgrn::orm::fromRow<detail::SessionOwnerOrganisations, kSessionOwnerOrganisationsQuery>(res[0]);
         const std::string owner_org = owner.user_org.value_or(owner.service_org.value_or(""));
         if (!is_platform && owner_org != ctx.organisation) {
             // missing OR other tenant — same answer

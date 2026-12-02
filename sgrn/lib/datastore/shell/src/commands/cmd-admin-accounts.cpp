@@ -5,10 +5,10 @@ namespace sgrn::datastore::shell
 
 Result<void> DatastoreShell::cmdOrgs() {
     RETURN_ERROR_IF(!client_, "not connected");
-    auto res = client_->tryListOrganisations();
+    Result<std::vector<sgrn::datastore::client::IdNamePair>, std::string> res = client_->tryListOrganisations();
     RETURN_IF(res.hasError(), res.error());
     std::vector<std::vector<std::string>> rows;
-    for (const auto& o : res.value())
+    for (const sgrn::datastore::client::IdNamePair& o : res.value())
         rows.push_back({o.id, o.name});
     printTable({"ID", "NAME"}, std::move(rows), {0});
     return {};
@@ -17,10 +17,10 @@ Result<void> DatastoreShell::cmdOrgs() {
 Result<void> DatastoreShell::cmdDomains(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!t_args.empty(), "takes no arguments (scope comes from your session)");
     RETURN_ERROR_IF(!client_, "not connected");
-    auto res = client_->tryListDomains();
+    Result<std::vector<sgrn::datastore::client::IdNamePair>, std::string> res = client_->tryListDomains();
     RETURN_IF(res.hasError(), res.error());
     std::vector<std::vector<std::string>> rows;
-    for (const auto& d : res.value())
+    for (const sgrn::datastore::client::IdNamePair& d : res.value())
         rows.push_back({d.id, d.name});
     printTable({"ID", "NAME"}, std::move(rows), {0});
     return {};
@@ -29,10 +29,10 @@ Result<void> DatastoreShell::cmdDomains(const std::vector<std::string>& t_args) 
 Result<void> DatastoreShell::cmdStatuses(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(t_args.empty(), "missing organisation (statuses <org>)");
     RETURN_ERROR_IF(!client_, "not connected");
-    auto res = client_->tryListStatuses(t_args[0]);
+    Result<std::vector<sgrn::datastore::client::IdNamePair>, std::string> res = client_->tryListStatuses(t_args[0]);
     RETURN_IF(res.hasError(), res.error());
     std::vector<std::vector<std::string>> rows;
-    for (const auto& s : res.value())
+    for (const sgrn::datastore::client::IdNamePair& s : res.value())
         rows.push_back({s.id, s.name});
     printTable({"ID", "NAME"}, std::move(rows), {0});
     return {};
@@ -40,10 +40,10 @@ Result<void> DatastoreShell::cmdStatuses(const std::vector<std::string>& t_args)
 
 Result<void> DatastoreShell::cmdUsers() {
     RETURN_ERROR_IF(!client_, "not connected");
-    auto res = client_->tryListUsers();
+    Result<std::vector<sgrn::datastore::client::AdminUserEntry>, std::string> res = client_->tryListUsers();
     RETURN_IF(res.hasError(), res.error());
     std::vector<std::vector<std::string>> rows;
-    for (const auto& u : res.value())
+    for (const sgrn::datastore::client::AdminUserEntry& u : res.value())
         rows.push_back({std::to_string(u.id), u.email, u.first_name + " " + u.family_name, u.status, u.domain});
     printTable({"ID", "EMAIL", "NAME", "STATUS", "DOMAIN"}, std::move(rows), {0});
     return {};
@@ -98,7 +98,7 @@ Result<void> DatastoreShell::cmdUseradd(const std::vector<std::string>& t_args) 
                         u.status.empty(),
         "--first/--family/--email/--password/--org/--status are required");
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->registerUser(u);
+    Result<std::string, std::string> r = client_->registerUser(u);
     RETURN_IF(r.hasError(), r.error());
     fmt::print("{}\n", r.value());
     return {};
@@ -106,10 +106,10 @@ Result<void> DatastoreShell::cmdUseradd(const std::vector<std::string>& t_args) 
 
 Result<void> DatastoreShell::cmdServices() {
     RETURN_ERROR_IF(!client_, "not connected");
-    auto res = client_->tryListServices();
+    Result<std::vector<sgrn::datastore::client::ServiceEntry>, std::string> res = client_->tryListServices();
     RETURN_IF(res.hasError(), res.error());
     std::vector<std::vector<std::string>> rows;
-    for (const auto& s : res.value()) {
+    for (const sgrn::datastore::client::ServiceEntry& s : res.value()) {
         std::string created = s.created_at.size() > 10 ? s.created_at.substr(0, 10) : s.created_at;
         rows.push_back({std::to_string(s.id), s.name, s.is_active ? "active" : "inactive", s.domain, created, maskSecret(s.token)});
     }
@@ -155,7 +155,7 @@ Result<void> DatastoreShell::cmdServiceAdd(const std::vector<std::string>& t_arg
     }
     RETURN_ERROR_IF(s.name.empty(), "--name is required");
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->registerService(s);
+    Result<sgrn::datastore::client::ServiceCredentials, std::string> r = client_->registerService(s);
     RETURN_IF(r.hasError(), r.error());
     fmt::print("{}\n", r.value().message);
     if (!r.value().token.empty() || !r.value().token_secret.empty()) {
@@ -166,10 +166,10 @@ Result<void> DatastoreShell::cmdServiceAdd(const std::vector<std::string>& t_arg
 
 Result<void> DatastoreShell::cmdServiceRotate(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(t_args.empty(), "missing service (id or name)");
-    auto id = resolveServiceId(t_args[0]);
+    Result<int64_t> id = resolveServiceId(t_args[0]);
     RETURN_IF(id.hasError(), id.error());
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->rotateServiceToken(id.value());
+    Result<sgrn::datastore::client::ServiceCredentials, std::string> r = client_->rotateServiceToken(id.value());
     RETURN_IF(r.hasError(), r.error());
     fmt::print("{}\n", r.value().message);
     if (!r.value().token.empty() || !r.value().token_secret.empty()) {

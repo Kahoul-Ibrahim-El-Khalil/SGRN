@@ -107,6 +107,13 @@ rule("sgrn.base")
     end)
 
     on_config(function (target)
+        -- Unity builds merge many translation units into one compiler
+        -- invocation. On this codebase that multiplies peak compiler RAM and
+        -- is never wanted, so fail fast if a target opts into it.
+        if target:rule("c++.unity_build") or target:rule("c.unity_build") then
+            raise("unity builds are disabled for SGRN; remove the c[++].unity_build rule from target '%s'", target:name())
+        end
+
         local win = is_plat("windows", "mingw")
         local msvc = target:has_tool("cxx", "cl", "clang_cl")
         if msvc then

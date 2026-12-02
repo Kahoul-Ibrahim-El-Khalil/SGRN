@@ -179,7 +179,6 @@ public:
 
 private:
     drogon::Task<Result<UploadResponse, BackendError>> uploadFile(UploadContext t_context, drogon::HttpFile t_file);
-    drogon::Task<Result<std::string, BackendError>> downloadFile(std::string t_bucket, std::string t_key);
     drogon::Task<bool> objectExists(std::string t_bucket, std::string t_key);
     Result<bool, BackendError> validateFileSize(size_t t_size);
     Result<bool, BackendError> validateExtension(std::string_view t_filename);

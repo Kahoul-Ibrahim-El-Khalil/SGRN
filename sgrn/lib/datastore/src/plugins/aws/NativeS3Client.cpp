@@ -34,15 +34,15 @@ Result<std::string> deriveSigningKey(std::string_view t_secret_key, std::string_
 
     k_secret = "AWS4" + std::string(t_secret_key);
 
-    auto k_date = computeHmacSha256(k_secret, t_date_stamp, HashEncoding::raw);
+    Result<std::string> k_date = computeHmacSha256(k_secret, t_date_stamp, HashEncoding::raw);
 
     IF_ERROR_PROPAGATE(k_date);
 
-    auto k_region = computeHmacSha256(k_date.value(), t_region, HashEncoding::raw);
+    Result<std::string> k_region = computeHmacSha256(k_date.value(), t_region, HashEncoding::raw);
 
     IF_ERROR_PROPAGATE(k_region);
 
-    auto k_service = computeHmacSha256(k_region.value(), "s3", HashEncoding::raw);
+    Result<std::string> k_service = computeHmacSha256(k_region.value(), "s3", HashEncoding::raw);
 
     IF_ERROR_PROPAGATE(k_service);
 
@@ -116,10 +116,10 @@ NativeS3Client::NativeS3Client(std::string endpoint, std::string region, std::st
 
 NativeS3Client::~NativeS3Client() {
     // Release HttpClients before stopping their event loops so pending callbacks drain safely.
-    for (auto& w : http_workers_) {
+    for (HttpWorker& w : http_workers_) {
         w.client.reset();
     }
-    for (auto& w : http_workers_) {
+    for (HttpWorker& w : http_workers_) {
         if (w.loop_thread) {
             w.loop_thread->getLoop()->quit();
             w.loop_thread->wait();
@@ -172,8 +172,8 @@ Result<std::string, NativeS3ClientError> NativeS3Client::buildCanonicalQuery(con
     size_t total_len = t_query_params.size() * 2;
 
     for (const auto& [k, v] : t_query_params) {
-        auto ek = uriEncode(k, true);
-        auto ev = uriEncode(v, true);
+        std::string ek = uriEncode(k, true);
+        std::string ev = uriEncode(v, true);
         total_len += ek.size() + ev.size();
         encoded.emplace_back(std::move(ek), std::move(ev));
     }
@@ -231,7 +231,7 @@ S3Response NativeS3Client::performRequestOnce(S3Request t_request) {
 
     const std::string& canonical_uri = canonical_uri_res.value();
 
-    auto canonical_query_res = buildCanonicalQuery(t_request.query_params);
+    Result<std::string, NativeS3ClientError> canonical_query_res = buildCanonicalQuery(t_request.query_params);
     if (canonical_query_res.hasError())
         return makeInternalErrorResponse("build canonical query failed");
     const std::string& canonical_query = *canonical_query_res;
@@ -240,7 +240,7 @@ S3Response NativeS3Client::performRequestOnce(S3Request t_request) {
     if (unsigned_payload_) {
         payload_hash = "UNSIGNED-PAYLOAD";
     } else {
-        auto payload_hash_res = computeSha256Data(t_request.body, HashEncoding::hex);
+        Result<std::string> payload_hash_res = computeSha256Data(t_request.body, HashEncoding::hex);
 
         IF_HAS_ERROR_RETURN(payload_hash_res, makeInternalErrorResponse("SigV4 payload hash failed: " + payload_hash_res.error()));
 
@@ -302,7 +302,7 @@ S3Response NativeS3Client::performRequestOnce(S3Request t_request) {
     scope += region_;
     scope += "/s3/aws4_request";
 
-    auto canonical_hash_res = computeSha256Data(canonical_request, HashEncoding::hex);
+    Result<std::string> canonical_hash_res = computeSha256Data(canonical_request, HashEncoding::hex);
     if (canonical_hash_res.hasError())
         return makeInternalErrorResponse("SigV4 canonical hash failed: " + canonical_hash_res.error());
     const std::string& canonical_hash = *canonical_hash_res;
@@ -316,12 +316,12 @@ S3Response NativeS3Client::performRequestOnce(S3Request t_request) {
     string_to_sign.push_back('\n');
     string_to_sign += canonical_hash;
 
-    const auto signing_key_res = getSigningKey(date_stamp);
+    const Result<std::string, NativeS3ClientError> signing_key_res = getSigningKey(date_stamp);
 
     IF_HAS_ERROR_RETURN(signing_key_res, makeInternalErrorResponse("SigV4 signing key derivation failed"));
     const std::string& signing_key = *signing_key_res;
 
-    auto signature_res = computeHmacSha256(signing_key, string_to_sign, HashEncoding::hex);
+    Result<std::string> signature_res = computeHmacSha256(signing_key, string_to_sign, HashEncoding::hex);
 
     IF_HAS_ERROR_RETURN(signature_res, makeInternalErrorResponse("SigV4 HMAC signature failed: " + signature_res.error()));
 
@@ -424,7 +424,7 @@ Result<std::string, NativeS3ClientError> NativeS3Client::generatePresignedUrl(
     const uint32_t clamped_expiry = std::clamp<uint32_t>(expiry_seconds, 1U, kMaxPresignExpirySeconds);
     const auto [amz_date, date_stamp] = currentUtcTimestamps();
     const std::string method_str = httpMethodName(method);
-    auto canonical_uri_res = buildCanonicalUri(bucket, key);
+    Result<std::string, NativeS3ClientError> canonical_uri_res = buildCanonicalUri(bucket, key);
 
     IF_HAS_ERROR_RETURN(canonical_uri_res, NativeS3ClientError::FailedToBuildCanonicalUri);
 
@@ -445,7 +445,7 @@ Result<std::string, NativeS3ClientError> NativeS3Client::generatePresignedUrl(
         {"X-Amz-Expires", std::to_string(clamped_expiry)},
         {"X-Amz-SignedHeaders", "host"},
     };
-    auto canonical_query_res = buildCanonicalQuery(params);
+    Result<std::string, NativeS3ClientError> canonical_query_res = buildCanonicalQuery(params);
 
     IF_HAS_ERROR_RETURN(canonical_query_res, NativeS3ClientError::FailedToBuildCanonicalUri);
 
@@ -476,12 +476,12 @@ Result<std::string, NativeS3ClientError> NativeS3Client::generatePresignedUrl(
     string_to_sign.push_back('\n');
     string_to_sign += *canonical_hash_res;
 
-    auto signing_key_res = getSigningKey(date_stamp);
+    Result<std::string, NativeS3ClientError> signing_key_res = getSigningKey(date_stamp);
     IF_HAS_ERROR_RETURN(signing_key_res, NativeS3ClientError::SigningKeyDerivationFailed);
 
     const std::string& signing_key = signing_key_res.value();
 
-    auto signature_res = computeHmacSha256(signing_key, string_to_sign, HashEncoding::hex);
+    Result<std::string> signature_res = computeHmacSha256(signing_key, string_to_sign, HashEncoding::hex);
     IF_HAS_ERROR_RETURN(signature_res, NativeS3ClientError::HmacSignatureFailed);
 
     std::string url;

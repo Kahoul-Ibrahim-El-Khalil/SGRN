@@ -38,6 +38,7 @@
 /* ---- Admin dashboard spacing (unlayered; single source for admin-* / reg-* / roster-* / datagrid spacing) ---- */
 @import "./layers/admin.css";
 @import "./layers/search.css";
+@import "./layers/docs.css";
 
 /* ---- Preview modal (unlayered on purpose; keep as the last @import) ---- */
 @import "./layers/preview-modal.css";

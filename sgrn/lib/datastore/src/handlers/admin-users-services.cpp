@@ -163,7 +163,7 @@ drogon::Task<std::optional<UserTarget>> loadUserTarget(
     const drogon::orm::DbClientPtr& t_db, int32_t t_id, const std::string& t_caller_org, bool t_is_platform) {
     static constexpr char kQuery[] =
         "SELECT id, organisation, email, is_platform_admin, status FROM core.users WHERE id = $1 AND deleted_at IS NULL";
-    auto rows = co_await t_db->execSqlCoro(kQuery, t_id);
+    drogon::orm::Result rows = co_await t_db->execSqlCoro(kQuery, t_id);
     if (rows.empty()) {
         co_return std::nullopt;
     }
@@ -177,11 +177,11 @@ drogon::Task<std::optional<UserTarget>> loadUserTarget(
 // True when the user holds an organisation-scope admin assignment and nobody
 // else in that organisation can still administer it.
 drogon::Task<bool> isLastOrgAdmin(const drogon::orm::DbClientPtr& t_db, int32_t t_user_id) {
-    auto rows = co_await t_db->execSqlCoro(kOrgAdminStatusQuery, t_user_id);
+    drogon::orm::Result rows = co_await t_db->execSqlCoro(kOrgAdminStatusQuery, t_user_id);
     if (rows.empty()) {
         co_return false;
     }
-    const auto status = sgrn::orm::fromRow<OrgAdminStatus, kOrgAdminStatusQuery>(rows[0]);
+    const OrgAdminStatus status = sgrn::orm::fromRow<OrgAdminStatus, kOrgAdminStatusQuery>(rows[0]);
     co_return status.is_admin&& status.other_admins == 0;
 }
 
@@ -205,9 +205,9 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetUsers(HttpRequestPtr tsp_req) {
             target_org = org_param;
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         static constexpr char kAllUsers[] =
             "SELECT id, email, first_name, family_name, organisation FROM core.users WHERE deleted_at IS NULL ORDER BY id";
@@ -228,9 +228,9 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetUsers(HttpRequestPtr tsp_req) {
 }
 
 Task<HttpResponsePtr> AdminApiHandler::handleRegisterUser(HttpRequestPtr tsp_req) {
-    auto req_res = parseTypedRequest<RegisterUserRequest>(tsp_req);
+    Result<RegisterUserRequest, std::string> req_res = parseTypedRequest<RegisterUserRequest>(tsp_req);
     CO_RETURN_IF(req_res.hasError(), createTypedResponse(BackendErrorResponse{"Invalid JSON payload", k400BadRequest}));
-    const auto& req = req_res.value();
+    const RegisterUserRequest& req = req_res.value();
 
     RegisterUserPayload payload;
     payload.first_name = sgrn::utils::strings::toPascalCase(sgrn::utils::strings::trim(req.first_name));
@@ -273,12 +273,12 @@ Task<HttpResponsePtr> AdminApiHandler::handleRegisterUser(HttpRequestPtr tsp_req
     }
 
     try {
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
         payload.domain = sgrn::utils::strings::toLower(sgrn::utils::strings::trim(payload.domain));
         if (!payload.domain.empty()) {
-            auto dom = co_await db->execSqlCoro(
+            drogon::orm::Result dom = co_await db->execSqlCoro(
                 "SELECT 1 FROM core.domains WHERE organisation = $1 AND name = $2", payload.organisation, payload.domain);
             if (dom.empty()) {
                 co_return createTypedResponse(BackendErrorResponse{
@@ -286,11 +286,11 @@ Task<HttpResponsePtr> AdminApiHandler::handleRegisterUser(HttpRequestPtr tsp_req
             }
         }
         std::string role = req.role.empty() ? "user" : req.role;
-        auto result = co_await registerUser(db, payload, role);
+        Result<::sgrn::datastore::admin::RegisteredUser, BackendError> result = co_await registerUser(db, payload, role);
         CO_RETURN_IF(result.hasError(), createTypedResponse(BackendErrorResponse{result.error(), k400BadRequest}));
 
-        const auto user = std::move(result).value();
-        const auto ctx = detail::requestContext(tsp_req);
+        const ::sgrn::datastore::admin::RegisteredUser user = std::move(result).value();
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         co_await sgrn::datastore::audit::AuditLogger::log(db, ctx.organisation, "user", ctx.actor_id, ctx.actor_name, "user.created",
             "user", std::to_string(user.id), tsp_req->getPeerAddr().toIp(), req, "success");
 
@@ -304,9 +304,9 @@ Task<HttpResponsePtr> AdminApiHandler::handleRegisterUser(HttpRequestPtr tsp_req
 }
 
 Task<HttpResponsePtr> AdminApiHandler::handleRegisterAutomatedService(HttpRequestPtr tsp_req) {
-    auto req_res = parseTypedRequest<RegisterAutomatedServiceRequest>(tsp_req);
+    Result<RegisterAutomatedServiceRequest, std::string> req_res = parseTypedRequest<RegisterAutomatedServiceRequest>(tsp_req);
     CO_RETURN_IF(req_res.hasError(), createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload}));
-    const auto& req = req_res.value();
+    const RegisterAutomatedServiceRequest& req = req_res.value();
 
     std::string name = sgrn::utils::strings::trim(req.name);
     std::string kind = sgrn::utils::strings::trim(req.kind);
@@ -317,15 +317,15 @@ Task<HttpResponsePtr> AdminApiHandler::handleRegisterAutomatedService(HttpReques
 
     try {
         // Bind automated services to the creator's organisation by default.
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const std::string org = ctx.organisation;
         if (org.empty()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidSession});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         // Create automated service via DB function (generates token + token_secret securely).
         // `kind` is stored in metadata for compatibility with the older admin UI.
@@ -346,7 +346,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleRegisterAutomatedService(HttpReques
         std::optional<std::string> domain = req.domain;
         if (!domain.has_value()) {
             if (tsp_req->attributes()->find("auth_context")) {
-                const auto& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
+                const filters::AuthContext& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
                 if (auth.user.domain.has_value() && !auth.user.domain->empty()) {
                     domain = auth.user.domain;
                 }
@@ -357,12 +357,12 @@ Task<HttpResponsePtr> AdminApiHandler::handleRegisterAutomatedService(HttpReques
 
         static constexpr char kCreateAutomatedServiceQuery[] = "SELECT id AS automated_service_id, name, token, token_secret, organisation "
                                                                "FROM core.create_automated_service($1, $2::jsonb, $3, $4, $5)";
-        auto res = co_await db->execSqlCoro(kCreateAutomatedServiceQuery, name, meta_str, org, storage_limit, domain);
+        drogon::orm::Result res = co_await db->execSqlCoro(kCreateAutomatedServiceQuery, name, meta_str, org, storage_limit, domain);
 
         if (res.empty())
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::DbError});
 
-        const auto service = sgrn::orm::fromRow<ServiceRegistrationRow, kCreateAutomatedServiceQuery>(res[0]);
+        const ServiceRegistrationRow service = sgrn::orm::fromRow<ServiceRegistrationRow, kCreateAutomatedServiceQuery>(res[0]);
         ServiceRegistrationResponse resp{"Automated service registered successfully", service.automated_service_id, service.name,
             service.token, service.token_secret, service.organisation, kind};
 
@@ -391,11 +391,11 @@ Task<HttpResponsePtr> AdminApiHandler::handleRegisterAutomatedService(HttpReques
 
 Task<HttpResponsePtr> AdminApiHandler::handleUpdateAutomatedServiceMetadata(HttpRequestPtr tsp_req, std::string t_id) {
     const std::string id_str = std::move(t_id);
-    auto req_res = parseTypedRequest<UpdateAutomatedServiceMetadataRequest>(tsp_req);
+    Result<UpdateAutomatedServiceMetadataRequest, std::string> req_res = parseTypedRequest<UpdateAutomatedServiceMetadataRequest>(tsp_req);
     if (id_str.empty() || req_res.hasError() || (!req_res->metadata.has_value() && !req_res->description.has_value())) {
         co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
     }
-    const auto& req = req_res.value();
+    const UpdateAutomatedServiceMetadataRequest& req = req_res.value();
 
     int32_t automated_service_id;
     try {
@@ -405,9 +405,9 @@ Task<HttpResponsePtr> AdminApiHandler::handleUpdateAutomatedServiceMetadata(Http
     }
     const std::string org = sgrn::datastore::getSessionOrganisation(tsp_req);
 
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-    auto db = db_res.value();
+    drogon::orm::DbClientPtr db = db_res.value();
 
     try {
         // Description update rides the same PATCH: the service registry
@@ -422,12 +422,12 @@ Task<HttpResponsePtr> AdminApiHandler::handleUpdateAutomatedServiceMetadata(Http
         size_t affected = 0;
         if (has_description) {
             std::optional<std::string> desc_param = description.empty() ? std::nullopt : std::optional<std::string>(description);
-            auto r = co_await db->execSqlCoro(
+            drogon::orm::Result r = co_await db->execSqlCoro(
                 "UPDATE core.automated_services SET metadata = metadata || $1::jsonb, description = $3 WHERE id = $2 AND organisation = $4",
                 meta_str, automated_service_id, desc_param, org);
             affected = r.affectedRows();
         } else {
-            auto r = co_await db->execSqlCoro(
+            drogon::orm::Result r = co_await db->execSqlCoro(
                 "UPDATE core.automated_services SET metadata = metadata || $1::jsonb WHERE id = $2 AND organisation = $3", meta_str,
                 automated_service_id, org);
             affected = r.affectedRows();
@@ -446,7 +446,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleUpdateAutomatedServiceMetadata(Http
 }
 
 Task<HttpResponsePtr> AdminApiHandler::handleRotateAutomatedServiceToken(HttpRequestPtr tsp_req) {
-    auto req_res = parseTypedRequest<RotateAutomatedServiceTokenRequest>(tsp_req);
+    Result<RotateAutomatedServiceTokenRequest, std::string> req_res = parseTypedRequest<RotateAutomatedServiceTokenRequest>(tsp_req);
     if (req_res.hasError() || req_res->automated_service_id <= 0) {
         co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
     }
@@ -461,18 +461,18 @@ Task<HttpResponsePtr> AdminApiHandler::handleRotateAutomatedServiceToken(HttpReq
         co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidSession});
     }
 
-    auto db_res = sgrn::datastore::core::getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-    auto db = db_res.value();
+    drogon::orm::DbClientPtr db = db_res.value();
 
     try {
         static constexpr char kServiceRotationOwnerQuery[] =
             "SELECT organisation, token::text AS token FROM core.automated_services WHERE id = $1";
-        auto owner_res = co_await db->execSqlCoro(kServiceRotationOwnerQuery, automated_service_id);
+        drogon::orm::Result owner_res = co_await db->execSqlCoro(kServiceRotationOwnerQuery, automated_service_id);
         if (owner_res.empty()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
-        const auto owner = sgrn::orm::fromRow<ServiceRotationOwnerRow, kServiceRotationOwnerQuery>(owner_res[0]);
+        const ServiceRotationOwnerRow owner = sgrn::orm::fromRow<ServiceRotationOwnerRow, kServiceRotationOwnerQuery>(owner_res[0]);
         if (owner.organisation != org) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
@@ -481,12 +481,12 @@ Task<HttpResponsePtr> AdminApiHandler::handleRotateAutomatedServiceToken(HttpReq
         static constexpr char kRotateServiceCredentialsQuery[] =
             "SELECT id AS automated_service_id, name, token, token_secret, status, organisation, created_at, metadata::text AS metadata "
             "FROM core.rotate_automated_service_credentials($1, true)";
-        auto rotation = co_await db->execSqlCoro(kRotateServiceCredentialsQuery, automated_service_id);
+        drogon::orm::Result rotation = co_await db->execSqlCoro(kRotateServiceCredentialsQuery, automated_service_id);
         if (rotation.empty()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::DbError});
         }
 
-        const auto updated = sgrn::orm::fromRow<ServiceRotationRow, kRotateServiceCredentialsQuery>(rotation[0]);
+        const ServiceRotationRow updated = sgrn::orm::fromRow<ServiceRotationRow, kRotateServiceCredentialsQuery>(rotation[0]);
         const Json::Value metadata = parseMetadataValue(updated.metadata);
         Json::StreamWriterBuilder metadata_writer;
         metadata_writer["indentation"] = "";
@@ -518,7 +518,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleRotateAutomatedServiceToken(HttpReq
 
 Task<HttpResponsePtr> AdminApiHandler::handleSetUserStatus(HttpRequestPtr tsp_req, std::string t_id) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
         int32_t target_id = 0;
@@ -528,7 +528,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleSetUserStatus(HttpRequestPtr tsp_re
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
 
-        auto req_res = parseTypedRequest<SetStatusRequest>(tsp_req);
+        Result<SetStatusRequest, std::string> req_res = parseTypedRequest<SetStatusRequest>(tsp_req);
         if (req_res.hasError() || req_res->status.empty()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
         }
@@ -540,11 +540,11 @@ Task<HttpResponsePtr> AdminApiHandler::handleSetUserStatus(HttpRequestPtr tsp_re
             co_return createTypedResponse(BackendErrorResponse{"Forbidden: you cannot change your own status", k403Forbidden, "AdminApi"});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
-        auto target = co_await loadUserTarget(db, target_id, ctx.organisation, is_platform);
+        std::optional<UserTarget> target = co_await loadUserTarget(db, target_id, ctx.organisation, is_platform);
         if (!target.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
@@ -576,7 +576,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleSetUserStatus(HttpRequestPtr tsp_re
 
 Task<HttpResponsePtr> AdminApiHandler::handleDeleteUser(HttpRequestPtr tsp_req, std::string t_id) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
         int32_t target_id = 0;
@@ -589,11 +589,11 @@ Task<HttpResponsePtr> AdminApiHandler::handleDeleteUser(HttpRequestPtr tsp_req, 
             co_return createTypedResponse(BackendErrorResponse{"Forbidden: you cannot delete your own account", k403Forbidden, "AdminApi"});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
-        auto target = co_await loadUserTarget(db, target_id, ctx.organisation, is_platform);
+        std::optional<UserTarget> target = co_await loadUserTarget(db, target_id, ctx.organisation, is_platform);
         if (!target.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
@@ -621,7 +621,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleDeleteUser(HttpRequestPtr tsp_req, 
 
 Task<HttpResponsePtr> AdminApiHandler::handleResetUserPassword(HttpRequestPtr tsp_req, std::string t_id) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
         int32_t target_id = 0;
@@ -631,17 +631,17 @@ Task<HttpResponsePtr> AdminApiHandler::handleResetUserPassword(HttpRequestPtr ts
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
 
-        auto req_res = parseTypedRequest<ResetPasswordRequest>(tsp_req);
+        Result<ResetPasswordRequest, std::string> req_res = parseTypedRequest<ResetPasswordRequest>(tsp_req);
         if (req_res.hasError() || req_res->new_password.empty()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
         }
         const std::string& new_password = req_res->new_password;
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
-        auto target = co_await loadUserTarget(db, target_id, ctx.organisation, is_platform);
+        std::optional<UserTarget> target = co_await loadUserTarget(db, target_id, ctx.organisation, is_platform);
         if (!target.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
@@ -681,7 +681,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleResetUserPassword(HttpRequestPtr ts
 
 Task<HttpResponsePtr> AdminApiHandler::handleSetAutomatedServiceStatus(HttpRequestPtr tsp_req, std::string t_id) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
         int32_t service_id = 0;
@@ -691,7 +691,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleSetAutomatedServiceStatus(HttpReque
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
 
-        auto req_res = parseTypedRequest<SetStatusRequest>(tsp_req);
+        Result<SetStatusRequest, std::string> req_res = parseTypedRequest<SetStatusRequest>(tsp_req);
         if (req_res.hasError() || req_res->status.empty()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
         }
@@ -701,9 +701,9 @@ Task<HttpResponsePtr> AdminApiHandler::handleSetAutomatedServiceStatus(HttpReque
                 BackendErrorResponse{"status must be one of 'active', 'degraded', 'offline' or 'maintenance'", k400BadRequest, "AdminApi"});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         // Org-scoped unless platform admin. Token registration (SessionStore)
         // keys on status = 'active' AND deleted_at IS NULL, so a non-active
@@ -716,7 +716,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleSetAutomatedServiceStatus(HttpReque
             sql += " AND organisation = $3";
             binds.push_back(ctx.organisation);
         }
-        auto res = co_await sgrn::datastore::core::execSqlCoroVec(db, sql, binds);
+        drogon::orm::Result res = co_await sgrn::datastore::core::execSqlCoroVec(db, sql, binds);
         if (res.empty()) {
             // missing OR other tenant — same answer
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
@@ -748,7 +748,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleSetAutomatedServiceStatus(HttpReque
 
 Task<HttpResponsePtr> AdminApiHandler::handleDeleteAutomatedService(HttpRequestPtr tsp_req, std::string t_id) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
         int32_t service_id = 0;
@@ -758,9 +758,9 @@ Task<HttpResponsePtr> AdminApiHandler::handleDeleteAutomatedService(HttpRequestP
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         std::string sql =
             "UPDATE core.automated_services SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL RETURNING token::text";
@@ -769,7 +769,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleDeleteAutomatedService(HttpRequestP
             binds.push_back(ctx.organisation);
             sql += " AND organisation = $2";
         }
-        auto res = co_await sgrn::datastore::core::execSqlCoroVec(db, sql, binds);
+        drogon::orm::Result res = co_await sgrn::datastore::core::execSqlCoroVec(db, sql, binds);
         if (res.empty()) {
             // missing OR other tenant — same answer
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidUserId});

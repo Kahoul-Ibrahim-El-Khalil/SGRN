@@ -46,7 +46,7 @@ drogon::Task<AdminLevel> AdminLevelCache::resolveAdminLevel(
     // 1. Fast path: check in-process cache
     {
         std::shared_lock lock(m_mutex);
-        auto it = m_cache.find(key);
+        const std::unordered_map<CacheKey, CacheEntry, CacheKeyHash>::const_iterator it = m_cache.find(key);
         if (it != m_cache.end()) {
             if (std::chrono::steady_clock::now() < it->second.expiry) {
                 co_return it->second.level;
@@ -59,7 +59,7 @@ drogon::Task<AdminLevel> AdminLevelCache::resolveAdminLevel(
     bool db_queried = false;
 
     try {
-        auto db = drogon::app().hasDbClient("default") ? drogon::app().getDbClient() : nullptr;
+        const drogon::orm::DbClientPtr db = drogon::app().hasDbClient("default") ? drogon::app().getDbClient() : nullptr;
         if (db) {
             std::optional<drogon::orm::Result> res_opt;
             if (t_domain_id.has_value()) {
@@ -69,9 +69,10 @@ drogon::Task<AdminLevel> AdminLevelCache::resolveAdminLevel(
             }
 
             if (res_opt && !res_opt->empty()) {
-                const auto row = t_domain_id.has_value()
-                                     ? sgrn::orm::fromRow<detail::AdminLevelRow, detail::kAdminLevelQuery>((*res_opt)[0])
-                                     : sgrn::orm::fromRow<detail::AdminLevelRow, detail::kOrganisationAdminLevelQuery>((*res_opt)[0]);
+                const detail::AdminLevelRow row =
+                    t_domain_id.has_value()
+                        ? sgrn::orm::fromRow<detail::AdminLevelRow, detail::kAdminLevelQuery>((*res_opt)[0])
+                        : sgrn::orm::fromRow<detail::AdminLevelRow, detail::kOrganisationAdminLevelQuery>((*res_opt)[0]);
                 if (row.admin_level) {
                     resolved_level = static_cast<AdminLevel>(*row.admin_level);
                     db_queried = true;
@@ -104,7 +105,7 @@ drogon::Task<AdminLevel> AdminLevelCache::resolveAdminLevel(
 
 void AdminLevelCache::invalidateUser(int32_t t_user_id) {
     std::unique_lock lock(m_mutex);
-    for (auto it = m_cache.begin(); it != m_cache.end();) {
+    for (std::unordered_map<CacheKey, CacheEntry, CacheKeyHash>::iterator it = m_cache.begin(); it != m_cache.end();) {
         if (it->first.user_id == t_user_id) {
             it = m_cache.erase(it);
         } else {
@@ -168,13 +169,14 @@ void ScopeFilter::doFilter(const drogon::HttpRequestPtr& tsp_req, drogon::Filter
     bool is_platform_caller = false;
 
     if (tsp_req->attributes()->find("auth_context")) {
-        const auto& auth = tsp_req->attributes()->get<AuthContext>("auth_context");
+        const AuthContext& auth = tsp_req->attributes()->get<AuthContext>("auth_context");
         caller_user_id = auth.user.id;
         caller_email = auth.user.email;
         session_org = auth.user.organisation;
         is_platform_caller = auth.user.is_platform_admin || sgrn::datastore::auth::emailIsConfiguredPlatformAdmin(caller_email);
     } else if (tsp_req->attributes()->find("session_claims")) {
-        const auto& claims = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+        const ::sgrn::datastore::auth::SessionClaims& claims =
+            tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
         if (claims.user.id <= 0) {
             tsp_filter_callback(
                 createTypedResponse(BackendErrorResponse{"Unauthorized: Incomplete Session Claims", drogon::k401Unauthorized}));
@@ -209,7 +211,7 @@ void ScopeFilter::doFilter(const drogon::HttpRequestPtr& tsp_req, drogon::Filter
         }
 
         // Also check body if present and contains "organisation"
-        auto p_body = parseTypedRequest<detail::OrgBodyProbe>(tsp_req);
+        const Result<detail::OrgBodyProbe, std::string> p_body = parseTypedRequest<detail::OrgBodyProbe>(tsp_req);
         if (p_body.has_value() && p_body->organisation.has_value()) {
             const std::string& body_org = *p_body->organisation;
             if (!body_org.empty() && body_org != session_org) {

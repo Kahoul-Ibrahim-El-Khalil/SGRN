@@ -9,11 +9,15 @@
 #include <fmt/format.h>
 #include <sgrn/datastore/crypto/sqlite-key-provider.hpp>
 #include <sgrn/debug.hpp>
+#include <sgrn/utils/crypto/aead.hpp>
 #include <sgrn/utils/crypto/dek.hpp>
+#include <sgrn/utils/encoding.hpp>
+#include <sgrn/utils/env.hpp>
 #include <charconv>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <mutex>
 #include <openssl/crypto.h>
@@ -71,7 +75,7 @@ static std::string generateUuidV4() {
 
 // ── Permission and isolation checks ─────────────────────────────────────────
 
-::sgrn::Result<void> verifyKeyDbPermissions(const std::string& t_db_path) {
+Result<void> verifyKeyDbPermissions(const std::string& t_db_path) {
     struct stat st{};
     if (::stat(t_db_path.c_str(), &st) != 0) {
         // File doesn't exist yet — will be created with correct mode in open().
@@ -111,7 +115,7 @@ static std::string generateUuidV4() {
     return {};
 }
 
-::sgrn::Result<void> verifyKeyDbIsolation(
+Result<void> verifyKeyDbIsolation(
     const std::string& t_db_path, const std::string& t_garage_data_dir, const std::string& t_postgres_data_dir) {
     // Resolve to canonical absolute paths to prevent symlink tricks.
     std::error_code ec;
@@ -142,6 +146,87 @@ static std::string generateUuidV4() {
     return {};
 }
 
+// ── KEK envelope helpers (AES-256-GCM via sgrn::utils::crypto) ───────────────
+
+static std::optional<std::pair<Dek, std::string>> loadMasterKek() {
+    auto parseKeyString = [](std::string_view sv) -> std::optional<Dek> {
+        while (!sv.empty() && (sv.back() == '\n' || sv.back() == '\r' || sv.back() == ' ')) {
+            sv.remove_suffix(1);
+        }
+        if (sv.size() == 32) {
+            Result<Dek> r = Dek::fromBytes(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(sv.data()), 32));
+            return r.hasValue() ? std::optional<Dek>(std::move(r.value())) : std::nullopt;
+        }
+        std::optional<std::vector<uint8_t>> bytes = sgrn::utils::encoding::fromHex(sv);
+        if (!bytes || bytes->size() != 32) {
+            return std::nullopt;
+        }
+        Result<Dek> r = Dek::fromBytes(*bytes);
+        OPENSSL_cleanse(bytes->data(), bytes->size());
+        return r.hasValue() ? std::optional<Dek>(std::move(r.value())) : std::nullopt;
+    };
+
+    if (const std::string hex_env = sgrn::utils::env::get("SGRN_KEK_HEX"); !hex_env.empty()) {
+        if (std::optional<Dek> k = parseKeyString(hex_env)) {
+            return std::make_pair(std::move(*k), std::string("env:SGRN_KEK_HEX"));
+        }
+        SGRN_ERROR("SqliteKeyProvider", "SGRN_KEK_HEX is set but invalid (expected 64 hex chars)");
+        return std::nullopt;
+    }
+    if (const std::string file_env = sgrn::utils::env::get("SGRN_KEK_FILE"); !file_env.empty()) {
+        std::ifstream ifs(file_env, std::ios::binary);
+        if (!ifs) {
+            SGRN_ERROR("SqliteKeyProvider", "Cannot open SGRN_KEK_FILE");
+            return std::nullopt;
+        }
+        std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        std::optional<Dek> k = parseKeyString(raw);
+        OPENSSL_cleanse(raw.data(), raw.size());
+        if (k) {
+            return std::make_pair(std::move(*k), std::string("file:SGRN_KEK_FILE"));
+        }
+        SGRN_ERROR("SqliteKeyProvider", "SGRN_KEK_FILE is invalid (expected 32 raw bytes or 64 hex chars)");
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+static Result<std::vector<uint8_t>> wrapDekAes256Gcm(const Dek& t_dek, const Dek& t_kek) {
+    // Format: 12-byte IV || 16-byte GCM tag || 32-byte ciphertext (60 bytes total)
+    std::array<uint8_t, kNonceSize> nonce{};
+    if (RAND_bytes(nonce.data(), static_cast<int>(nonce.size())) != 1) {
+        return ::sgrn::Error("Key wrap RNG failed");
+    }
+    std::vector<uint8_t> ct;
+    std::array<uint8_t, kTagSize> tag{};
+    Result<void> enc = encryptChunkGcm(std::span<const uint8_t>(t_dek.data(), t_dek.size()), t_kek, nonce, {}, ct, tag);
+    RETURN_ERROR_IF(enc.hasError(), enc.error());
+
+    std::vector<uint8_t> out;
+    out.reserve(kNonceSize + kTagSize + ct.size());
+    out.insert(out.end(), nonce.begin(), nonce.end());
+    out.insert(out.end(), tag.begin(), tag.end());
+    out.insert(out.end(), ct.begin(), ct.end());
+    return out;
+}
+
+static Result<Dek> unwrapDekAes256Gcm(std::span<const uint8_t> t_blob, const Dek& t_kek) {
+    if (t_blob.size() != kNonceSize + kTagSize + 32) {
+        return ::sgrn::Error("Key store: invalid wrapped DEK length");
+    }
+    std::vector<uint8_t> plain;
+    Result<void> dec = decryptChunkGcm(
+        t_blob.subspan(kNonceSize + kTagSize), t_kek, t_blob.subspan<0, kNonceSize>(), {}, t_blob.subspan<kNonceSize, kTagSize>(), plain);
+    if (dec.hasError()) {
+        if (!plain.empty())
+            OPENSSL_cleanse(plain.data(), plain.size());
+        return ::sgrn::Error("Key unwrap failed: KEK mismatch or tampered key record");
+    }
+    Result<Dek> dek_res = Dek::fromBytes(plain);
+    OPENSSL_cleanse(plain.data(), plain.size());
+    return dek_res;
+}
+
 // ── SqliteKeyProvider ────────────────────────────────────────────────────────
 
 SqliteKeyProvider::SqliteKeyProvider(sqlite3* t_db, uint32_t t_default_chunk_size)
@@ -156,7 +241,7 @@ SqliteKeyProvider::~SqliteKeyProvider() {
     }
 }
 
-::sgrn::Result<void> SqliteKeyProvider::applyPragmas() {
+Result<void> SqliteKeyProvider::applyPragmas() {
     const char* pragmas[] = {
         "PRAGMA journal_mode=WAL;",
         "PRAGMA synchronous=FULL;",
@@ -172,7 +257,7 @@ SqliteKeyProvider::~SqliteKeyProvider() {
     return {};
 }
 
-::sgrn::Result<void> SqliteKeyProvider::ensureSchema() {
+Result<void> SqliteKeyProvider::ensureSchema() {
     const char* ddl = R"sql(
         CREATE TABLE IF NOT EXISTS file_keys (
             key_id      TEXT    PRIMARY KEY,
@@ -202,7 +287,7 @@ SqliteKeyProvider::~SqliteKeyProvider() {
     return {};
 }
 
-::sgrn::Result<std::unique_ptr<SqliteKeyProvider>> SqliteKeyProvider::open(const std::string& t_db_path, uint32_t t_chunk_size_bytes) {
+Result<std::unique_ptr<SqliteKeyProvider>> SqliteKeyProvider::open(const std::string& t_db_path, uint32_t t_chunk_size_bytes) {
     // Ensure the directory exists with mode 0700
     fs::path dir = fs::path(t_db_path).parent_path();
     std::error_code ec;
@@ -215,7 +300,7 @@ SqliteKeyProvider::~SqliteKeyProvider() {
     }
 
     // Check permissions (fails if already exists with wrong mode)
-    auto perm_res = verifyKeyDbPermissions(t_db_path);
+    const Result<void> perm_res = verifyKeyDbPermissions(t_db_path);
     RETURN_ERROR_IF(perm_res.hasError(), perm_res.error());
 
     // Open database
@@ -239,10 +324,10 @@ SqliteKeyProvider::~SqliteKeyProvider() {
 
     auto provider = std::unique_ptr<SqliteKeyProvider>(new SqliteKeyProvider(raw_db, t_chunk_size_bytes));
 
-    auto pragma_res = provider->applyPragmas();
+    const Result<void> pragma_res = provider->applyPragmas();
     RETURN_ERROR_IF(pragma_res.hasError(), pragma_res.error());
 
-    auto schema_res = provider->ensureSchema();
+    const Result<void> schema_res = provider->ensureSchema();
     RETURN_ERROR_IF(schema_res.hasError(), schema_res.error());
 
     return provider;
@@ -250,16 +335,30 @@ SqliteKeyProvider::~SqliteKeyProvider() {
 
 // ── createPending (with object_key) ─────────────────────────────────────────
 
-::sgrn::Result<KeyRecord> SqliteKeyProvider::createPending(const std::string& t_object_key, const std::string& t_wrap_scheme) {
+Result<KeyRecord> SqliteKeyProvider::createPending(const std::string& t_object_key, const std::string& t_wrap_scheme) {
     RETURN_ERROR_IF(t_object_key.empty(), "SqliteKeyProvider::createPending requires an object_key");
 
-    // Only 'none' is implemented; fail closed on unknown schemes.
-    const std::string scheme = t_wrap_scheme.empty() ? "none" : t_wrap_scheme;
-    RETURN_ERROR_IF(scheme != "none", fmt::format("Unsupported wrap_scheme '{}' — only 'none' is implemented", scheme));
+    const std::optional<std::pair<Dek, std::string>> kek = loadMasterKek();
+    std::string scheme = t_wrap_scheme.empty() ? (kek.has_value() ? "kek-aes256gcm" : "none") : t_wrap_scheme;
+    RETURN_ERROR_IF(scheme != "none" && scheme != "kek-aes256gcm",
+        fmt::format("Unsupported wrap_scheme '{}' — expected 'none' or 'kek-aes256gcm'", scheme));
+    RETURN_ERROR_IF(scheme == "kek-aes256gcm" && !kek.has_value(),
+        "wrap_scheme 'kek-aes256gcm' requested but no SGRN_KEK_HEX or SGRN_KEK_FILE is configured");
 
     // Generate DEK
-    auto dek_res = Dek::generate();
+    Result<Dek> dek_res = Dek::generate();
     RETURN_ERROR_IF(dek_res.hasError(), "DEK generation failed");
+
+    std::vector<uint8_t> stored_blob;
+    std::optional<std::string> kek_ref;
+    if (scheme == "kek-aes256gcm") {
+        Result<std::vector<uint8_t>> wrapped = wrapDekAes256Gcm(dek_res.value(), kek->first);
+        RETURN_ERROR_IF(wrapped.hasError(), wrapped.error());
+        stored_blob = std::move(wrapped.value());
+        kek_ref = kek->second;
+    } else {
+        stored_blob.assign(dek_res.value().data(), dek_res.value().data() + dek_res.value().size());
+    }
 
     std::string key_id = generateUuidV4();
     RETURN_ERROR_IF(key_id.empty(), "Failed to generate UUID for key_id");
@@ -267,14 +366,19 @@ SqliteKeyProvider::~SqliteKeyProvider() {
     {
         std::lock_guard lock(m_mutex);
         StmtGuard sg;
-        const char* sql = "INSERT INTO file_keys (key_id, object_key, dek, wrap_scheme, algorithm, chunk_size, state) "
-                          "VALUES (?, ?, ?, ?, 'AES-256-GCM', ?, 'pending')";
+        const char* sql = "INSERT INTO file_keys (key_id, object_key, dek, wrap_scheme, kek_ref, algorithm, chunk_size, state) "
+                          "VALUES (?, ?, ?, ?, ?, 'AES-256-GCM', ?, 'pending')";
         RETURN_ERROR_IF(sqlite3_prepare_v2(m_db, sql, -1, &sg.stmt, nullptr) != SQLITE_OK, sqliteDiag(m_db, "Key store insert prepare"));
         sqlite3_bind_text(sg.stmt, 1, key_id.c_str(), -1, SQLITE_STATIC);
         sqlite3_bind_text(sg.stmt, 2, t_object_key.c_str(), -1, SQLITE_STATIC);
-        sqlite3_bind_blob(sg.stmt, 3, dek_res.value().data(), static_cast<int>(dek_res.value().size()), SQLITE_STATIC);
+        sqlite3_bind_blob(sg.stmt, 3, stored_blob.data(), static_cast<int>(stored_blob.size()), SQLITE_STATIC);
         sqlite3_bind_text(sg.stmt, 4, scheme.c_str(), -1, SQLITE_STATIC);
-        sqlite3_bind_int(sg.stmt, 5, static_cast<int>(m_default_chunk_size));
+        if (kek_ref.has_value()) {
+            sqlite3_bind_text(sg.stmt, 5, kek_ref->c_str(), -1, SQLITE_STATIC);
+        } else {
+            sqlite3_bind_null(sg.stmt, 5);
+        }
+        sqlite3_bind_int(sg.stmt, 6, static_cast<int>(m_default_chunk_size));
         RETURN_ERROR_IF(sqlite3_step(sg.stmt) != SQLITE_DONE, sqliteDiag(m_db, "Key store insert"));
     }
 
@@ -293,7 +397,7 @@ SqliteKeyProvider::~SqliteKeyProvider() {
 
 // ── activate ────────────────────────────────────────────────────────────────
 
-::sgrn::Result<void> SqliteKeyProvider::activate(const std::string& t_key_id, const std::string& t_file_id) {
+Result<void> SqliteKeyProvider::activate(const std::string& t_key_id, const std::string& t_file_id) {
     RETURN_ERROR_IF(t_key_id.empty() || t_file_id.empty(), "key_id and file_id are required for activation");
 
     int64_t file_id_int = 0;
@@ -381,7 +485,7 @@ SqliteKeyProvider::~SqliteKeyProvider() {
 
 // ── get ──────────────────────────────────────────────────────────────────────
 
-::sgrn::Result<KeyRecord> SqliteKeyProvider::get(const std::string& t_key_id) {
+Result<KeyRecord> SqliteKeyProvider::get(const std::string& t_key_id) {
     RETURN_ERROR_IF(t_key_id.empty(), "key_id is required");
     std::lock_guard lock(m_mutex);
 
@@ -401,15 +505,23 @@ SqliteKeyProvider::~SqliteKeyProvider() {
 
     const std::string scheme = reinterpret_cast<const char*>(sqlite3_column_text(sg.stmt, 1));
     // Fail closed on unknown wrap schemes — NEVER expose raw bytes of a wrapped key.
-    RETURN_ERROR_IF(scheme != "none", fmt::format("Unsupported wrap_scheme '{}' — cannot unwrap key", scheme));
+    RETURN_ERROR_IF(scheme != "none" && scheme != "kek-aes256gcm", fmt::format("Unsupported wrap_scheme '{}' — cannot unwrap key", scheme));
 
-    // Read raw DEK bytes — constructed directly into Dek, never logged.
     const void* blob = sqlite3_column_blob(sg.stmt, 0);
     const int blob_len = sqlite3_column_bytes(sg.stmt, 0);
-    RETURN_ERROR_IF(blob == nullptr || blob_len != 32, "Key store: invalid DEK length (expected 32 bytes)");
+    RETURN_ERROR_IF(blob == nullptr || blob_len <= 0, "Key store: empty DEK blob");
 
-    auto dek_res = Dek::fromBytes(std::span<const uint8_t>(static_cast<const uint8_t*>(blob), static_cast<size_t>(blob_len)));
-    RETURN_ERROR_IF(dek_res.hasError(), "Key store: DEK construction failed");
+    Result<Dek> dek_res = ::sgrn::Error("Uninitialized DEK");
+    if (scheme == "kek-aes256gcm") {
+        const std::optional<std::pair<Dek, std::string>> kek = loadMasterKek();
+        RETURN_ERROR_IF(!kek.has_value(), "Key store: key is wrapped with 'kek-aes256gcm' but no Master KEK is configured");
+        dek_res =
+            unwrapDekAes256Gcm(std::span<const uint8_t>(static_cast<const uint8_t*>(blob), static_cast<size_t>(blob_len)), kek->first);
+    } else {
+        RETURN_ERROR_IF(blob_len != 32, "Key store: invalid DEK length (expected 32 bytes)");
+        dek_res = Dek::fromBytes(std::span<const uint8_t>(static_cast<const uint8_t*>(blob), static_cast<size_t>(blob_len)));
+    }
+    RETURN_ERROR_IF(dek_res.hasError(), dek_res.error());
 
     KeyRecord record;
     record.key_id = t_key_id;
@@ -434,7 +546,7 @@ SqliteKeyProvider::~SqliteKeyProvider() {
 
 // ── shred ────────────────────────────────────────────────────────────────────
 
-::sgrn::Result<void> SqliteKeyProvider::shred(const std::string& t_key_id) {
+Result<void> SqliteKeyProvider::shred(const std::string& t_key_id) {
     RETURN_ERROR_IF(t_key_id.empty(), "key_id is required for shredding");
     std::lock_guard lock(m_mutex);
 
@@ -460,7 +572,7 @@ SqliteKeyProvider::~SqliteKeyProvider() {
 
 // ── listForReconcile ─────────────────────────────────────────────────────────
 
-::sgrn::Result<std::vector<KeyRecord>> SqliteKeyProvider::listForReconcile() {
+Result<std::vector<KeyRecord>> SqliteKeyProvider::listForReconcile() {
     std::lock_guard lock(m_mutex);
     StmtGuard sg;
     const char* sql = "SELECT key_id, file_id, object_key, wrap_scheme, algorithm, chunk_size, state, created_at "
@@ -499,7 +611,7 @@ SqliteKeyProvider::~SqliteKeyProvider() {
 
 // ── getChunkSize ─────────────────────────────────────────────────────────────
 
-::sgrn::Result<uint32_t> SqliteKeyProvider::getChunkSize(const std::string& t_key_id) {
+Result<uint32_t> SqliteKeyProvider::getChunkSize(const std::string& t_key_id) {
     std::lock_guard lock(m_mutex);
     StmtGuard sg;
     const char* sql = "SELECT chunk_size FROM file_keys WHERE key_id=?";

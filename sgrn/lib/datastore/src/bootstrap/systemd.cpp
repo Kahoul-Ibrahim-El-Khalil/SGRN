@@ -61,7 +61,7 @@ void removeObsoleteUnits(const std::filesystem::path& t_data_dir) {
     static constexpr std::string_view kObsoleteDataFiles[] = {"systemd/SGRN-postgrest.service", "systemd/SGRN-minio.service",
         "systemd/SGRN-redis.service", "systemd/SGRN-api.service", "systemd/SGRN-postgres.service", "postgrest.conf"};
 
-    for (auto unit : kObsoleteUnits) {
+    for (const std::string_view unit : kObsoleteUnits) {
         SGRN_INFO("DatastoreInit", "Removing obsolete unit {} (if present)...", unit);
         execute(fmt::format("systemctl disable --now {} 2>/dev/null || true", unit));
         std::error_code ec;
@@ -69,7 +69,7 @@ void removeObsoleteUnits(const std::filesystem::path& t_data_dir) {
         if (!ec)
             SGRN_INFO("DatastoreInit", "  -> Removed /etc/systemd/system/{}", unit);
     }
-    for (auto rel : kObsoleteDataFiles) {
+    for (const std::string_view rel : kObsoleteDataFiles) {
         std::error_code ec;
         fs::remove(fs::path(t_data_dir) / rel, ec);
         if (!ec)
@@ -83,7 +83,7 @@ void removeObsoleteUnits(const std::filesystem::path& t_data_dir) {
 
 std::vector<std::string> orderServicesForRestart(std::vector<std::string> t_services) {
     std::vector<std::string> ordered;
-    for (auto& svc : t_services) {
+    for (std::string& svc : t_services) {
         if (std::find(ordered.begin(), ordered.end(), svc) == ordered.end())
             ordered.push_back(std::move(svc));
     }
@@ -154,7 +154,7 @@ bool restartChangedServices(const std::vector<std::string>& t_services) {
         return false;
     }
     bool ok = true;
-    for (const auto& svc : t_services) {
+    for (const std::string& svc : t_services) {
         ok = restartOneService(svc) && ok;
     }
     // Crash-loops report success to `restart` (the job queues while the
@@ -164,7 +164,7 @@ bool restartChangedServices(const std::vector<std::string>& t_services) {
     // (containers), where is-active can never succeed.
     if (execute("systemctl is-system-running --quiet 2>/dev/null") == 0) {
         std::this_thread::sleep_for(std::chrono::seconds(3));
-        for (const auto& svc : t_services) {
+        for (const std::string& svc : t_services) {
             if (execute(fmt::format("systemctl is-active --quiet {}", svc)) != 0) {
                 SGRN_ERROR("DatastoreInit", "Service {} is not active after restart — it may be crash-looping.", svc);
                 logUnitStatus(svc);
@@ -179,7 +179,7 @@ bool restartChangedServices(const std::vector<std::string>& t_services) {
 
 bool enableServices(const std::vector<std::string>& t_services) {
     bool ok = true;
-    for (const auto& svc : t_services) {
+    for (const std::string& svc : t_services) {
         if (execute(fmt::format("systemctl enable {} 2>/dev/null", svc)) != 0) {
             SGRN_WARN("DatastoreInit", "Could not enable {} for boot (continuing).", svc);
             ok = false;

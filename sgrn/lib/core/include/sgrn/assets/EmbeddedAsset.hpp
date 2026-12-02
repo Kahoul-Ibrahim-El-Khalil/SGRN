@@ -99,6 +99,9 @@ struct EmbeddedAsset {
     /// Semantic category.
     AssetKind kind;
 
+    /// Precomputed HTTP ETag in .rodata (e.g. "\"1480583-a1b2c3d4e5f60718\"").
+    std::string_view etag{};
+
     // -------------------------------------------------------
     // Convenience accessors — no allocation, no copy.
     // -------------------------------------------------------

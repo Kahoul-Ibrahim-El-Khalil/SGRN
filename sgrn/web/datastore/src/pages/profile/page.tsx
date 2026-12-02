@@ -20,6 +20,7 @@ import { useNavigate } from "react-router-dom";
 import { Lock, Loader2, User, Mail, Shield, Building2, Phone, HardDrive, Zap } from "lucide-react";
 
 import { PageLayout } from "@/components/PageLayout";
+import { HelpLink } from "@/components/HelpLink";
 import { useAuth } from "@/contexts/AuthContext";
 import { useEvent } from "@/contexts/EventContext";
 import { authenticatedFetch, jsonBody, processResponse } from "@/backend/api/fetcher";
@@ -380,9 +381,12 @@ interface PasswordFormProps {
 function PasswordForm({ fields, loading, onChange, onSubmit }: PasswordFormProps) {
     return (
         <div className="reg-card profile-security-widget">
-            <div className="reg-header">
-                <Lock size={18} className="text-primary" />
-                <h3 className="reg-title">Security Credentials</h3>
+            <div className="reg-header flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                    <Lock size={18} className="text-primary" />
+                    <h3 className="reg-title">Security Credentials</h3>
+                </div>
+                <HelpLink topic="userProfile" label="Account guide" compact={false} />
             </div>
             <form onSubmit={onSubmit} className="reg-form">
                 <div className="credential-field credential-field--narrow">

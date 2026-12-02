@@ -38,17 +38,18 @@ void registerCallbackRoute(T* tp_arg_self, const std::string& t_arg_route, Metho
 
 // Register an async (coroutine-style) handler.
 //
-// WORKAROUND: GCC crash (gimple_add_tmp_var).
-// The coroutine task must be stored in a named variable before co_awaiting it;
-// do not combine into a single expression.
+// The handler forwards the member function's Task directly instead of
+// `co_return co_await`-ing it, so no extra coroutine frame is allocated per
+// request. (The old named-variable form worked around a GCC crash in
+// gimple_add_tmp_var when the call and co_await were combined; returning the
+// Task avoids the coroutine path entirely.)
 template <typename T, typename Method>
 void registerCoroutineRoute(T* tp_arg_self, const std::string& t_arg_route, Method t_arg_method,
     std::initializer_list<drogon::HttpMethod> t_arg_methods, std::vector<std::string> t_arg_filters = {}) {
     drogon::app().registerHandler(
         t_arg_route,
         [tp_arg_self, t_arg_method](drogon::HttpRequestPtr tsp_http_req) -> drogon::Task<drogon::HttpResponsePtr> {
-            auto task_result = (tp_arg_self->*t_arg_method)(tsp_http_req);
-            co_return co_await task_result;
+            return (tp_arg_self->*t_arg_method)(tsp_http_req);
         },
         makeConstraints(t_arg_methods, t_arg_filters));
 }

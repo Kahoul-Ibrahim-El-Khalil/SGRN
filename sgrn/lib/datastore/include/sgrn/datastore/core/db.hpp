@@ -16,9 +16,20 @@ namespace sgrn::datastore::core
 // The installed Drogon version provides:
 //   template <typename T>
 //   internal::SqlAwaiter execSqlCoro(const std::string&, const std::vector<T>&)
-// so this is a thin forwarding coroutine, not a new binding primitive.
+// so this is a thin forwarder, not a new binding primitive. Returning the
+// SqlAwaiter directly keeps this a plain function instead of allocating a
+// coroutine frame per query.
 template <typename ClientPtr>
-inline drogon::Task<drogon::orm::Result> execSqlCoroVec(ClientPtr client, const std::string& sql, const std::vector<std::string>& binds) {
+inline auto execSqlCoroVec(ClientPtr client, const std::string& sql, const std::vector<std::string>& binds) {
+    return client->execSqlCoro(sql, binds);
+}
+
+// Task-returning form for callers that need an awaitable with
+// `operator co_await` (notably drogon::sync_wait in tests). Production code
+// should prefer execSqlCoroVec above, which avoids the extra coroutine frame.
+template <typename ClientPtr>
+inline drogon::Task<drogon::orm::Result> execSqlCoroVecTask(
+    ClientPtr client, const std::string& sql, const std::vector<std::string>& binds) {
     co_return co_await client->execSqlCoro(sql, binds);
 }
 

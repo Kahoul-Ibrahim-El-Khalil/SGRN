@@ -100,20 +100,30 @@ export function useStorageAdmin() {
 
     const purgeStorageOrphans = (t_dryRun: boolean) => {
         if (!orphanReport) return;
+        // Send exactly the keys shown in the report; an empty prefix is refused server-side.
+        const keys = orphanReport.garage_only.map((k) => k.key);
+        if (keys.length === 0) {
+            showEvent("info", "No garage-only keys to purge.");
+            return;
+        }
         return purging.run(async () => {
             try {
                 const response = await authenticatedFetch(AdminBackendApiEndpoints.STORAGE_PURGE_ORPHANS, {
                     method: "POST",
                     ...jsonBody<PurgeOrphansRequest>({
                         bucket: orphanReport.bucket,
-                        prefix: orphanReport.prefix ?? "",
+                        keys,
+                        limit: keys.length,
                         dry_run: t_dryRun,
                     }),
                 });
                 const payload = await expectOk<PurgeResult>(response, "Purge failed");
                 setPurgeResult(payload);
                 if (!t_dryRun) {
-                    showEvent("success", `Purged ${payload.deleted?.length ?? 0} orphan key(s)`);
+                    const deleted = payload.deleted?.length ?? 0;
+                    const failed = payload.errors?.length ?? 0;
+                    const skipped = payload.skipped?.length ?? 0;
+                    showEvent(failed > 0 ? "error" : "success", `Purged ${deleted} key(s), ${skipped} skipped, ${failed} failed`);
                     void scanStorageOrphans();
                 }
             } catch (error) {

@@ -106,7 +106,7 @@ void StorageAdminHandler::registerGarageProxy() {
     drogon::app().registerHandlerViaRegex("^/api/v1/admin/garage(/.*)?$",
         [this](const drogon::HttpRequestPtr& tsp_req, std::function<void(const drogon::HttpResponsePtr&)>&& t_cb, std::string t_subpath) {
             drogon::async_run([this, tsp_req, cb = std::move(t_cb), sub = std::move(t_subpath)]() mutable -> drogon::Task<void> {
-                auto resp = co_await handleGarageProxy(tsp_req, std::move(sub));
+                drogon::HttpResponsePtr resp = co_await handleGarageProxy(tsp_req, std::move(sub));
                 cb(resp);
             });
         },

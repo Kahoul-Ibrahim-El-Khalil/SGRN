@@ -31,6 +31,7 @@
 #       --virtual-prefix /sql
 # =============================================================================
 import argparse
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -65,6 +66,9 @@ MIME_MAP = {
     ".woff": "font/woff",
     ".woff2": "font/woff2",
     ".json": "application/json",
+    ".md":   "text/markdown; charset=utf-8",
+    ".yaml": "application/yaml; charset=utf-8",
+    ".yml":  "application/yaml; charset=utf-8",
     ".txt":  "text/plain; charset=utf-8",
     ".sql":  "text/plain; charset=utf-8",
     ".toml": "text/plain; charset=utf-8",
@@ -189,14 +193,17 @@ def generateAssetHeader(
         f.write("// Payload compressed with Zstd. High entropy by design (IP protection).\n")
         f.write("#pragma once\n")
         f.write("#include <cstdint>\n")
-        f.write("#include <cstddef>\n\n")
+        f.write("#include <cstddef>\n")
+        f.write("#include <string_view>\n\n")
         f.write(f"namespace {namespace} {{\n\n")
         f.write(f"// .rodata — Zstd-compressed payload for {rel_path}\n")
         f.write(f"inline constexpr uint8_t {symbol}_DATA[] = {{\n")
         f.write(bytesToCppArray(compressed))
         f.write("\n};\n\n")
         f.write(f"inline constexpr size_t {symbol}_COMPRESSED_SIZE = sizeof({symbol}_DATA);\n")
-        f.write(f"inline constexpr size_t {symbol}_ORIGINAL_SIZE   = {original_size};\n\n")
+        f.write(f"inline constexpr size_t {symbol}_ORIGINAL_SIZE   = {original_size};\n")
+        etag_hash = hashlib.sha256(compressed).hexdigest()[:16]
+        f.write(f'inline constexpr std::string_view {symbol}_ETAG = "\\"{original_size}-{etag_hash}\\"";\n\n')
         f.write(f"}} // namespace {namespace}\n")
 
     return symbol, header_stem
@@ -222,7 +229,8 @@ def generateMasterHeader(
         f.write(f"// Namespace : {namespace}\n")
         f.write(f"// Kind      : {kind}\n")
         f.write("#pragma once\n")
-        f.write("#include <sgrn/assets/EmbeddedAsset.hpp>\n\n")
+        f.write("#include <sgrn/assets/EmbeddedAsset.hpp>\n")
+        f.write("#include <string_view>\n\n")
         for _, header_stem, _, _ in assets:
             f.write(f'#include "{header_stem}.hpp"\n')
         f.write(f"\nnamespace {namespace} {{\n\n")
@@ -234,7 +242,7 @@ def generateMasterHeader(
             vpath = f"{virtual_prefix}/{virtual_path}".replace("//", "/")
             f.write(f'    {{"{vpath}", "{mime}",\n')
             f.write(f"      {symbol}_DATA, {symbol}_COMPRESSED_SIZE, {symbol}_ORIGINAL_SIZE,\n")
-            f.write(f"      {kind_cpp}}},\n")
+            f.write(f"      {kind_cpp}, {symbol}_ETAG}},\n")
         f.write("};\n\n")
 
         # Registry — also in .rodata (constexpr)

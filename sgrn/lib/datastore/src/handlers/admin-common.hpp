@@ -50,7 +50,7 @@ struct RequestContext {
 
 inline RequestContext requestContext(const drogon::HttpRequestPtr& t_req) {
     if (t_req && t_req->attributes()->find("auth_context")) {
-        const auto& auth = t_req->attributes()->get<filters::AuthContext>("auth_context");
+        const filters::AuthContext& auth = t_req->attributes()->get<filters::AuthContext>("auth_context");
         return {
             auth.user.organisation,
             auth.user.id,
@@ -58,7 +58,8 @@ inline RequestContext requestContext(const drogon::HttpRequestPtr& t_req) {
         };
     }
     if (t_req && t_req->attributes()->find("session_claims")) {
-        const auto& user = t_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user;
+        const ::sgrn::datastore::auth::SessionUserInfo& user =
+            t_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user;
         return {user.organisation, user.id, user.email};
     }
     return {};

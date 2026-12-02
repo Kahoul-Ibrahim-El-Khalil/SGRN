@@ -1,3 +1,16 @@
+---
+title: Generated CRUD Contract (Deep Dive)
+description: Detailed wire format, filter operators, pagination, and SQL codegen contract for generated CRUD views.
+section: api
+audience:
+  - developer
+tags:
+  - crud
+  - codegen
+  - filters
+order: 10
+---
+
 # Generated CRUD views (HTTP contract)
 
 These endpoints are **compile-time generated** from `crud/manifest.json` +
@@ -245,8 +258,8 @@ From `crud/manifest.json` (regenerate after manifest changes):
 hand-written under `/api/v1/auth/…`).
 
 Tables without manifest entries (e.g. `core.organisations`, all of `storage.*`)
-use hand-written handlers instead — see [storage.md](storage.md) and
-[admin.md](admin.md).
+use hand-written handlers instead — see [api/storage.md](api/storage.md) and
+[api/administration.md](api/administration.md).
 
 ---
 

@@ -1,0 +1,1665 @@
+openapi: 3.1.0
+info:
+  title: SGRN Datastore HTTP API
+  version: 1.0.0
+  description: >
+    Authoritative HTTP REST API for SGRN Datastore (C++23 / Drogon), covering
+    authentication, user & automated-service storage, resumable chunked uploads,
+    HTTP Range downloads, file versioning, Drive operations, indexing & search,
+    administration, and compile-time generated CRUD views.
+servers:
+  - url: http://localhost:5001
+    description: Local development server (bun run dev)
+  - url: https://localhost
+    description: Production reverse proxy (Nginx)
+security: []
+tags:
+  - name: Auth
+    description: User and automated-service authentication
+  - name: Query
+    description: Public lookup and user profile endpoints
+  - name: Storage
+    description: Direct and resumable file transfers, presigned URLs, and automated-service objects
+  - name: Drive
+    description: Virtual folder navigation, move, copy, delete, zip, and bulk actions
+  - name: Versioning
+    description: Immutable file version history, download, restore, and retention
+  - name: Indexing
+    description: Document extraction queue and SSE progress events
+  - name: Search
+    description: Full-text and trigram document search
+  - name: Admin
+    description: Organisation and platform administration
+  - name: CRUD
+    description: Compile-time generated REST-over-Postgres views
+components:
+  securitySchemes:
+    UserBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: UUID
+      description: User session token obtained from POST /api/v1/auth/user/signin
+    ServiceBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: UUID
+      description: Automated service session token obtained from POST /api/v1/auth/automated-service/signin
+  schemas:
+    BackendErrorResponse:
+      type: object
+      required: [error, status]
+      properties:
+        error:
+          type: string
+        status:
+          type: integer
+        scope:
+          type: string
+    IdName:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+    SignInRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+    ServiceSignInRequest:
+      type: object
+      required: [token, secret]
+      properties:
+        token:
+          type: string
+        secret:
+          type: string
+    UpdatePasswordRequest:
+      type: object
+      required: [old_password, new_password]
+      properties:
+        old_password:
+          type: string
+        new_password:
+          type: string
+    UploadInitRequest:
+      type: object
+      required: [path, total_size]
+      properties:
+        path:
+          type: string
+        scope:
+          type: string
+          enum: [auto, personal, users, automated_services, domain]
+        total_size:
+          type: integer
+          format: int64
+        chunk_size:
+          type: integer
+          format: int64
+        mime_type:
+          type: string
+        encrypt:
+          type: boolean
+    VersionRestoreRequest:
+      type: object
+      required: [path, version_no]
+      properties:
+        path:
+          type: string
+        scope:
+          type: string
+        version_no:
+          type: integer
+        comment:
+          type: string
+    DriveMkdirRequest:
+      type: object
+      required: [path]
+      properties:
+        path:
+          type: string
+        scope:
+          type: string
+    DriveMoveRequest:
+      type: object
+      required: [id, type]
+      properties:
+        id:
+          type: integer
+          format: int64
+        type:
+          type: string
+          enum: [file, folder]
+        new_path:
+          type: string
+        target_parent_id:
+          type: integer
+          format: int64
+        scope:
+          type: string
+    DriveCopyRequest:
+      type: object
+      required: [source_id]
+      properties:
+        source_id:
+          type: integer
+          format: int64
+        type:
+          type: string
+          enum: [file, folder]
+        new_name:
+          type: string
+        target_parent_id:
+          type: integer
+          format: int64
+        target_domain:
+          type: string
+        version:
+          type: integer
+        recursive:
+          type: boolean
+    SearchRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+        mode:
+          type: string
+          enum: [fts, trigram]
+        organisation:
+          type: string
+        domain:
+          type: string
+        path_prefix:
+          type: string
+        extension:
+          type: string
+        limit:
+          type: integer
+        offset:
+          type: integer
+    QuotaUpdateRequest:
+      type: object
+      properties:
+        storage_limit_bytes:
+          type: [integer, "null"]
+        entry_count_limit:
+          type: [integer, "null"]
+        rate_limit_rpm:
+          type: [integer, "null"]
+        rate_limit_upload_rpm:
+          type: [integer, "null"]
+        max_file_size_mb:
+          type: [integer, "null"]
+        preferred_chunk_size_mb:
+          type: [integer, "null"]
+  responses:
+    Unauthorized:
+      description: Missing, malformed, expired, or revoked session token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/BackendErrorResponse"
+    Forbidden:
+      description: Insufficient permissions or cross-organisation access denied
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/BackendErrorResponse"
+    BadRequest:
+      description: Invalid request parameters or JSON payload
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/BackendErrorResponse"
+
+paths:
+  /api/v1/auth/user/signin:
+    post:
+      tags: [Auth]
+      summary: Sign in as a human user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignInRequest"
+      responses:
+        "200":
+          description: Session token and user claims
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/user/signout:
+    post:
+      tags: [Auth]
+      summary: Terminate current user session
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "302":
+          description: Redirects to /
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/user/password:
+    post:
+      tags: [Auth]
+      summary: Update current user password
+      security: [{ UserBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePasswordRequest"
+      responses:
+        "200":
+          description: Password updated
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/automated-service/signin:
+    post:
+      tags: [Auth]
+      summary: Sign in as an automated service
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServiceSignInRequest"
+      responses:
+        "200":
+          description: Service session token and metadata
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/automated-service/signout:
+    post:
+      tags: [Auth]
+      summary: Sign out an automated service session
+      security: [{ ServiceBearerAuth: [] }]
+      responses:
+        "200":
+          description: Session terminated
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/automated-service/session:
+    get:
+      tags: [Auth]
+      summary: Inspect current automated service session
+      security: [{ ServiceBearerAuth: [] }]
+      responses:
+        "200":
+          description: Automated service session details
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/query/organisations:
+    get:
+      tags: [Query]
+      summary: List organisations (public lookup)
+      responses:
+        "200":
+          description: Array of {id, name}
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/IdName"
+
+  /api/v1/query/statuses:
+    get:
+      tags: [Query]
+      summary: List allowed user lifecycle statuses
+      responses:
+        "200":
+          description: Array of {id, name}
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/IdName"
+
+  /api/v1/query/user/info:
+    get:
+      tags: [Query]
+      summary: Fetch user profile details
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: User profile details
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Query]
+      summary: Update authenticated user's profile fields
+      security: [{ UserBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                first_name: { type: string }
+                family_name: { type: string }
+                phone_number: { type: string }
+      responses:
+        "200":
+          description: Updated user info
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/endpoints:
+    get:
+      tags: [Admin]
+      summary: Return cached list of registered backend endpoints
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: Endpoint list
+
+  /api/v1/storage/info:
+    get:
+      tags: [Storage]
+      summary: Public server storage constraints and limits
+      responses:
+        "200":
+          description: Storage configuration constraints
+
+  /api/v1/storage/stats:
+    get:
+      tags: [Drive]
+      summary: Current user's storage telemetry and quota
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: File count, original/compressed bytes, storage_limit
+
+  /api/v1/storage/files:
+    get:
+      tags: [Storage]
+      summary: Download a file (supports HTTP Range)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+        - name: scope
+          in: query
+          schema: { type: string }
+        - name: Range
+          in: header
+          schema: { type: string, example: "bytes=0-1048575" }
+      responses:
+        "200":
+          description: Complete file bytes
+        "206":
+          description: Partial content (HTTP Range)
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: File not found
+    post:
+      tags: [Storage]
+      summary: Direct upload of a file (supports Content-Encoding zstd)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+        - name: scope
+          in: query
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: File uploaded
+        "413":
+          description: File size or quota exceeded
+
+  /api/v1/storage/files/metadata:
+    get:
+      tags: [Drive]
+      summary: Query file metadata from storage.file_details
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: File metadata list
+
+  /api/v1/storage/files/presign:
+    get:
+      tags: [Storage]
+      summary: Generate presigned S3 download URL
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+        - name: scope
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Presigned URL
+
+  /api/v1/storage/files/versions:
+    get:
+      tags: [Versioning]
+      summary: List versions of a file, or download a specific version (?version=N)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+        - name: scope
+          in: query
+          schema: { type: string }
+        - name: version
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Version list or binary version content
+    delete:
+      tags: [Versioning]
+      summary: Trim older versions keeping newest N
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+        - name: scope
+          in: query
+          schema: { type: string }
+        - name: keep
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: Version trim receipt
+
+  /api/v1/storage/files/versions/restore:
+    post:
+      tags: [Versioning]
+      summary: Restore a historical version as a new current version
+      security: [{ UserBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VersionRestoreRequest"
+      responses:
+        "200":
+          description: Restore receipt
+
+  /api/v1/storage/upload/init:
+    post:
+      tags: [Storage]
+      summary: Initialize a resumable chunked upload session
+      security: [{ UserBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadInitRequest"
+      responses:
+        "200":
+          description: Upload session initialized ({upload_id, total_chunks})
+
+  /api/v1/storage/upload/chunk:
+    put:
+      tags: [Storage]
+      summary: Upload a binary chunk
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: upload_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: chunk_index
+          in: query
+          required: true
+          schema: { type: integer, minimum: 0 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Chunk accepted
+    post:
+      tags: [Storage]
+      summary: Upload a binary chunk (POST alias)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: upload_id
+          in: query
+          required: true
+          schema: { type: string }
+        - name: chunk_index
+          in: query
+          required: true
+          schema: { type: integer, minimum: 0 }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Chunk accepted
+
+  /api/v1/storage/upload/status:
+    get:
+      tags: [Storage]
+      summary: Query resumable upload progress and uploaded chunk indices
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: upload_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Upload session status
+
+  /api/v1/storage/upload/complete:
+    post:
+      tags: [Storage]
+      summary: Finalize resumable upload and commit object/file
+      security: [{ UserBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upload_id]
+              properties:
+                upload_id: { type: string }
+      responses:
+        "200":
+          description: Upload finalized
+
+  /api/v1/storage/upload/abort:
+    delete:
+      tags: [Storage]
+      summary: Abort a resumable upload session
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: upload_id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Upload session aborted
+
+  /api/v1/storage/drive/list:
+    get:
+      tags: [Drive]
+      summary: List virtual folders and files in a scope/path
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: path
+          in: query
+          schema: { type: string, default: "/" }
+        - name: scope
+          in: query
+          schema: { type: string, default: "personal" }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20 }
+        - name: search
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Paginated Drive listing
+
+  /api/v1/storage/drive/mkdir:
+    post:
+      tags: [Drive]
+      summary: Create a virtual folder
+      security: [{ UserBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DriveMkdirRequest"
+      responses:
+        "200":
+          description: Folder created
+
+  /api/v1/storage/drive/move:
+    patch:
+      tags: [Drive]
+      summary: Move or rename a file or folder
+      security: [{ UserBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DriveMoveRequest"
+      responses:
+        "200":
+          description: Item moved
+
+  /api/v1/storage/drive/copy:
+    post:
+      tags: [Drive]
+      summary: Copy a file (or version) or recursively copy a folder
+      security: [{ UserBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DriveCopyRequest"
+      responses:
+        "200":
+          description: Copy completed
+
+  /api/v1/storage/drive/delete:
+    delete:
+      tags: [Drive]
+      summary: Delete a file or folder
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: type
+          in: query
+          required: true
+          schema: { type: string, enum: [file, folder] }
+        - name: scope
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Item deleted
+
+  /api/v1/storage/drive/zip:
+    get:
+      tags: [Drive]
+      summary: Download a directory tree as a ZIP archive
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+        - name: scope
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: ZIP stream
+
+  /api/v1/storage/drive/bulk:
+    post:
+      tags: [Drive]
+      summary: Execute bulk move, copy, or delete operations
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: Bulk operation summary
+
+  /api/v1/storage/automated-service/files:
+    get:
+      tags: [Storage]
+      summary: Download an automated-service file (supports Range)
+      security: [{ ServiceBearerAuth: [] }]
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: File content
+        "206":
+          description: Partial content
+    post:
+      tags: [Storage]
+      summary: Upload an automated-service file (supports Content-Encoding zstd)
+      security: [{ ServiceBearerAuth: [] }]
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Uploaded
+
+  /api/v1/storage/automated-service/metadata:
+    get:
+      tags: [Storage]
+      summary: Query automated-service file metadata
+      security: [{ ServiceBearerAuth: [] }]
+      responses:
+        "200":
+          description: Metadata list
+
+  /api/v1/automated-service/objects:
+    get:
+      tags: [Storage]
+      summary: List objects owned by the authenticated automated service
+      security: [{ ServiceBearerAuth: [] }]
+      responses:
+        "200":
+          description: Object list
+    post:
+      tags: [Storage]
+      summary: Create/register an automated-service object
+      security: [{ ServiceBearerAuth: [] }]
+      responses:
+        "200":
+          description: Object created
+
+  /api/v1/automated-service/objects/{name}:
+    patch:
+      tags: [Storage]
+      summary: Rename an automated-service object
+      security: [{ ServiceBearerAuth: [] }]
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [new_name]
+              properties:
+                new_name: { type: string }
+      responses:
+        "200":
+          description: Object renamed
+    delete:
+      tags: [Storage]
+      summary: Delete an automated-service object
+      security: [{ ServiceBearerAuth: [] }]
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Object deleted
+
+  /api/v1/indexing/bootstrap:
+    post:
+      tags: [Indexing]
+      summary: Enqueue unindexed storage files for extraction
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: Enqueued count
+
+  /api/v1/indexing/index:
+    post:
+      tags: [Indexing]
+      summary: Index a single file by file_id
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: Indexing result
+
+  /api/v1/indexing/pending:
+    post:
+      tags: [Indexing]
+      summary: Process pending indexing jobs
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: Processed/succeeded counts
+
+  /api/v1/indexing/status:
+    get:
+      tags: [Indexing]
+      summary: Return indexing queue counts
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: Status counts
+
+  /api/v1/indexing/queue:
+    get:
+      tags: [Indexing]
+      summary: List indexing queue jobs
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: Queue list
+    delete:
+      tags: [Indexing]
+      summary: Clear indexing queue
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: Queue cleared
+
+  /api/v1/indexing/document:
+    delete:
+      tags: [Indexing]
+      summary: Remove an indexed document
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: Document removed
+
+  /api/v1/admin/indexing/events:
+    get:
+      tags: [Indexing, Admin]
+      summary: SSE stream of live indexing events (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: text/event-stream
+
+  /api/v1/admin/indexing/jobs:
+    get:
+      tags: [Indexing, Admin]
+      summary: List admin indexing jobs (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200":
+          description: Job list
+
+  /api/v1/search:
+    get:
+      tags: [Search]
+      summary: Full-text or trigram search (query params)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+        - name: mode
+          in: query
+          schema: { type: string, enum: [fts, trigram] }
+      responses:
+        "200":
+          description: Search hits
+    post:
+      tags: [Search]
+      summary: Full-text or trigram search (JSON body)
+      security: [{ UserBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SearchRequest"
+      responses:
+        "200":
+          description: Search hits
+
+  /api/v1/search/document:
+    get:
+      tags: [Search]
+      summary: Fetch extracted document content by file_id
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: file_id
+          in: query
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Extracted document text and metadata
+
+  /api/v1/admin/status:
+    get:
+      tags: [Admin]
+      summary: Admin status probe (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Status payload }
+
+  /api/v1/admin/users:
+    get:
+      tags: [Admin]
+      summary: List organisation users (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: User list }
+
+  /api/v1/admin/users/register:
+    post:
+      tags: [Admin]
+      summary: Register a user (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Registered user }
+
+  /api/v1/admin/users/{id}/status:
+    patch:
+      tags: [Admin]
+      summary: Suspend or activate a user (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Status updated }
+
+  /api/v1/admin/users/{id}/password:
+    post:
+      tags: [Admin]
+      summary: Reset a user password and revoke sessions (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Password reset }
+
+  /api/v1/admin/users/{id}:
+    delete:
+      tags: [Admin]
+      summary: Soft-delete a user (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: User soft-deleted }
+
+  /api/v1/admin/automated-services/register:
+    post:
+      tags: [Admin]
+      summary: Register an automated service (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Service credentials (secret shown once) }
+
+  /api/v1/admin/automated-services/rotate-token:
+    post:
+      tags: [Admin]
+      summary: Rotate automated service token and secret (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: New credentials (secret shown once) }
+
+  /api/v1/admin/automated-services/{id}/metadata:
+    patch:
+      tags: [Admin]
+      summary: Update service metadata JSONB and description (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Metadata updated }
+
+  /api/v1/admin/automated-services/{id}/status:
+    patch:
+      tags: [Admin]
+      summary: Set service operational status (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Status updated }
+
+  /api/v1/admin/automated-services/{id}:
+    delete:
+      tags: [Admin]
+      summary: Soft-delete an automated service (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Service soft-deleted }
+
+  /api/v1/admin/organisations:
+    get:
+      tags: [Admin]
+      summary: List organisations (OrgAdmin sees own; PlatformAdmin sees all)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Organisation list }
+    post:
+      tags: [Admin]
+      summary: Create organisation + default domain (PlatformAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Organisation created }
+
+  /api/v1/admin/organisations/{id}:
+    patch:
+      tags: [Admin]
+      summary: Update organisation description, default domain, or status (PlatformAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Organisation updated }
+
+  /api/v1/admin/domains/{id}/rename:
+    post:
+      tags: [Admin]
+      summary: Rename a domain and re-label its sub-tree (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Domain renamed }
+
+  /api/v1/admin/domains/{id}/move:
+    post:
+      tags: [Admin]
+      summary: Move/re-parent a domain in the namespace tree (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Domain moved }
+
+  /api/v1/admin/permissions:
+    get:
+      tags: [Admin]
+      summary: List domain permissions (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Permission grants }
+    post:
+      tags: [Admin]
+      summary: Grant domain permission (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Permission granted }
+    delete:
+      tags: [Admin]
+      summary: Revoke domain permission (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Permission revoked }
+
+  /api/v1/admin/roles:
+    get:
+      tags: [Admin]
+      summary: List RBAC roles (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Role list }
+    post:
+      tags: [Admin]
+      summary: Create RBAC role (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Role created }
+
+  /api/v1/admin/roles/assignments:
+    get:
+      tags: [Admin]
+      summary: List RBAC role assignments (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Role assignments }
+
+  /api/v1/admin/roles/{id}:
+    put:
+      tags: [Admin]
+      summary: Update RBAC role (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Role updated }
+    delete:
+      tags: [Admin]
+      summary: Delete RBAC role (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Role deleted }
+
+  /api/v1/admin/roles/assign:
+    post:
+      tags: [Admin]
+      summary: Assign RBAC role to user or service (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Role assigned }
+
+  /api/v1/admin/roles/revoke:
+    post:
+      tags: [Admin]
+      summary: Revoke RBAC role (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Role revoked }
+
+  /api/v1/admin/admin-assignments:
+    post:
+      tags: [Admin]
+      summary: Grant delegated admin assignment (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Assignment granted }
+
+  /api/v1/admin/admin-assignments/{id}:
+    delete:
+      tags: [Admin]
+      summary: Revoke delegated admin assignment (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Assignment revoked }
+
+  /api/v1/admin/index-acl:
+    get:
+      tags: [Admin]
+      summary: List index/search ACL rules (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: ACL rules }
+    post:
+      tags: [Admin]
+      summary: Upsert index/search ACL rule (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: ACL rule saved }
+    delete:
+      tags: [Admin]
+      summary: Delete index/search ACL rule (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: ACL rule deleted }
+
+  /api/v1/admin/quotas:
+    get:
+      tags: [Admin]
+      summary: Query quota ledger (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: kind
+          in: query
+          schema: { type: string, enum: [user, service, organisation, domain] }
+      responses:
+        "200": { description: Quota ledger }
+    put:
+      tags: [Admin]
+      summary: Unified quota update (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Quota updated }
+
+  /api/v1/admin/quotas/organisation:
+    put:
+      tags: [Admin]
+      summary: Update organisation quotas (OrgAdmin; PlatformAdmin may pass ?name=)
+      security: [{ UserBearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaUpdateRequest"
+      responses:
+        "200": { description: Quota updated }
+
+  /api/v1/admin/quotas/user/{id}:
+    put:
+      tags: [Admin]
+      summary: Update user quotas (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaUpdateRequest"
+      responses:
+        "200": { description: Quota updated }
+
+  /api/v1/admin/quotas/service/{id}:
+    put:
+      tags: [Admin]
+      summary: Update service quotas (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaUpdateRequest"
+      responses:
+        "200": { description: Quota updated }
+
+  /api/v1/admin/quotas/domain/{id}:
+    put:
+      tags: [Admin]
+      summary: Update domain namespace quotas (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuotaUpdateRequest"
+      responses:
+        "200": { description: Quota updated }
+
+  /api/v1/admin/audit-logs:
+    get:
+      tags: [Admin]
+      summary: Query tamper-evident audit logs (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Audit log entries }
+    delete:
+      tags: [Admin]
+      summary: Purge audit logs (PlatformAdmin only)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Audit logs purged }
+
+  /api/v1/admin/audit-logs/verify:
+    get:
+      tags: [Admin]
+      summary: Verify audit log hash chain (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Verification report }
+
+  /api/v1/admin/metaprobe/sessions:
+    get:
+      tags: [Admin]
+      summary: List live authenticated sessions (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Active sessions }
+
+  /api/v1/admin/metaprobe/sessions/{id}:
+    delete:
+      tags: [Admin]
+      summary: Revoke a live session by token (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Session revoked }
+
+  /api/v1/admin/webhooks:
+    get:
+      tags: [Admin]
+      summary: List registered webhooks (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Webhook list }
+    post:
+      tags: [Admin]
+      summary: Register an event webhook (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Webhook registered }
+
+  /api/v1/admin/webhooks/{id}:
+    delete:
+      tags: [Admin]
+      summary: Delete a webhook (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Webhook deleted }
+
+  /api/v1/admin/storage/overview:
+    get:
+      tags: [Admin]
+      summary: Per-bucket Garage and DB storage census (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Storage overview }
+
+  /api/v1/admin/storage/orphans:
+    get:
+      tags: [Admin]
+      summary: Scan Garage vs DB for orphaned objects (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Orphan scan report }
+
+  /api/v1/admin/storage/orphans/purge:
+    post:
+      tags: [Admin]
+      summary: Purge garage_only orphan keys (PlatformAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Purge report }
+
+  /api/v1/admin/storage/search:
+    get:
+      tags: [Admin]
+      summary: Search objects by SHA-512 key or prefix (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Matching objects }
+
+  /api/v1/admin/storage/formats:
+    get:
+      tags: [Admin]
+      summary: List storage format catalog (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Format catalog }
+    post:
+      tags: [Admin]
+      summary: Upsert storage format (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Format saved }
+    delete:
+      tags: [Admin]
+      summary: Delete unreferenced storage format (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Format deleted }
+        "409": { description: Format still referenced by storage.files }
+
+  /api/v1/admin/system/config:
+    get:
+      tags: [Admin]
+      summary: Read sanitized runtime configuration and schema (PlatformAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Sanitized config and field schema }
+    put:
+      tags: [Admin]
+      summary: Atomically update tunable sgrn.json settings (PlatformAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Applied and restart-required paths }
+
+  /api/v1/admin/analytics/overview:
+    get:
+      tags: [Admin]
+      summary: Fleet-wide storage analytics overview (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Analytics overview }
+
+  /api/v1/admin/analytics/breakdown:
+    get:
+      tags: [Admin]
+      summary: Storage analytics breakdown by domain, org, user, or service (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Analytics breakdown }
+
+  /api/v1/admin/garage:
+    get:
+      tags: [Admin]
+      summary: Reverse proxy to Garage Admin UI (PlatformAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Proxied Garage Admin response }
+
+  /api/v1/domains:
+    get:
+      tags: [CRUD]
+      summary: List domains (UserAuthFilter)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Paginated domains }
+    post:
+      tags: [CRUD]
+      summary: Create domain (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "201": { description: Domain created }
+
+  /api/v1/domains/{id}:
+    get:
+      tags: [CRUD]
+      summary: Get domain by ID (UserAuthFilter)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Domain row }
+    patch:
+      tags: [CRUD]
+      summary: Update domain encryption_policy (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Domain updated }
+    delete:
+      tags: [CRUD]
+      summary: Delete domain (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Domain deleted }
+
+  /api/v1/users:
+    get:
+      tags: [CRUD]
+      summary: List users (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Paginated users }
+
+  /api/v1/users/{id}:
+    get:
+      tags: [CRUD]
+      summary: Get user by ID (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: User row }
+    patch:
+      tags: [CRUD]
+      summary: Update allowed user fields (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: User updated }
+
+  /api/v1/automated-services:
+    get:
+      tags: [CRUD]
+      summary: List automated services (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Paginated services }
+
+  /api/v1/automated-services/{id}:
+    get:
+      tags: [CRUD]
+      summary: Get automated service by ID (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Service row }
+    patch:
+      tags: [CRUD]
+      summary: Update allowed service fields (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Service updated }
+
+  /api/v1/user-domain-permissions:
+    get:
+      tags: [CRUD]
+      summary: List user-domain permissions (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Paginated permissions }
+
+  /api/v1/user-domain-permissions/{id}:
+    get:
+      tags: [CRUD]
+      summary: Get user-domain permission by ID (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Permission row }
+
+  /api/v1/admin-assignments:
+    get:
+      tags: [CRUD]
+      summary: List delegated admin assignments (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      responses:
+        "200": { description: Paginated admin assignments }
+
+  /api/v1/admin-assignments/{id}:
+    get:
+      tags: [CRUD]
+      summary: Get delegated admin assignment by ID (OrgAdmin)
+      security: [{ UserBearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200": { description: Admin assignment row }

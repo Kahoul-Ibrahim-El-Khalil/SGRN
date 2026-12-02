@@ -34,6 +34,7 @@ import type { DirectoryListing } from "@sgrn/types";
 import type { DriveCapabilities } from "@/pages/drive/types";
 import { Breadcrumb } from "@/pages/drive/components/Breadcrumb";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { HelpLink } from "@/components/HelpLink";
 
 const DIRECTORY_INPUT_ATTRIBUTES: InputHTMLAttributes<HTMLInputElement> & { webkitdirectory: string } = {
     webkitdirectory: "",
@@ -338,6 +339,7 @@ export function DriveBar({
                     >
                         <RefreshCw size={16} className={loading ? "drive-spin" : ""} />
                     </button>
+                    <HelpLink topic="driveWorkspace" />
                 </div>
             </div>
 

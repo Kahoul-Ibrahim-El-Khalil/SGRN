@@ -37,6 +37,8 @@ includes("xmake/options.lua")
 includes("xmake/rules.lua")
 includes("xmake/packages.lua")
 
+-- Unity builds are intentionally disabled: sgrn.base rejects the
+-- c[++].unity_build rules because they multiply peak compiler RAM.
 add_rules("sgrn.base")
 
 includes("sgrn")

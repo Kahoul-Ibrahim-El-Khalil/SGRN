@@ -1,3 +1,16 @@
+---
+title: Contributor & Codegen Guide
+description: Practical checklist for adding SQL tables, generated CRUD routes, React dashboard pages, and embedded assets.
+section: architecture
+audience:
+  - developer
+tags:
+  - development
+  - codegen
+  - xmake
+order: 6
+---
+
 # Datastore — future development guide
 
 This document is the **practical checklist** for extending SGRN: new SQL
@@ -130,8 +143,8 @@ const rows = await res.json(); // JSON array
 Add or extend pages under `src/pages/`. Existing patterns:
 
 - Admin roster: `src/pages/admin/page.tsx` (mix of **hand-written** admin routes and generated list endpoints)
-- Drive/storage: `src/pages/drive/` → [storage.md](storage.md) APIs
-- Auth: `src/pages/signin/` → [auth.md](auth.md)
+- Drive/storage: `src/pages/drive/` → [api/storage.md](api/storage.md) APIs
+- Auth: `src/pages/signin/` → [api/authentication.md](api/authentication.md)
 
 Shared types: `sgrn/typescript/types/` (`@sgrn/types`). The
 `sgrn/typescript/datastore/` package today targets **automated-service**

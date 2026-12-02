@@ -15,43 +15,6 @@
 #include <algorithm>
 #include <cctype>
 #include <glaze/msgpack.hpp>
-
-// Glaze provides BEVE and CBOR specializations for basic_raw_json and basic_text,
-// but omits MSGPACK. Provide them here so types containing RawJson can be serialized to MessagePack.
-namespace glz
-{
-template <class T>
-struct to<MSGPACK, basic_raw_json<T>> final {
-    template <auto Opts, class... Args>
-    GLZ_ALWAYS_INLINE static void op(auto&& value, is_context auto&& ctx, Args&&... args) {
-        serialize<MSGPACK>::op<Opts>(value.str, ctx, std::forward<Args>(args)...);
-    }
-};
-
-template <class T>
-struct to<MSGPACK, basic_text<T>> final {
-    template <auto Opts, class... Args>
-    GLZ_ALWAYS_INLINE static void op(auto&& value, is_context auto&& ctx, Args&&... args) {
-        serialize<MSGPACK>::op<Opts>(value.str, ctx, std::forward<Args>(args)...);
-    }
-};
-
-template <class T>
-struct from<MSGPACK, basic_raw_json<T>> final {
-    template <auto Opts, class... Args>
-    GLZ_ALWAYS_INLINE static void op(auto&& value, Args&&... args) {
-        from<MSGPACK, T>::template op<Opts>(value.str, std::forward<Args>(args)...);
-    }
-};
-
-template <class T>
-struct from<MSGPACK, basic_text<T>> final {
-    template <auto Opts, class... Args>
-    GLZ_ALWAYS_INLINE static void op(auto&& value, Args&&... args) {
-        from<MSGPACK, T>::template op<Opts>(value.str, std::forward<Args>(args)...);
-    }
-};
-} // namespace glz
 #include <json/json.h>
 #include <stdexcept>
 #include <string>

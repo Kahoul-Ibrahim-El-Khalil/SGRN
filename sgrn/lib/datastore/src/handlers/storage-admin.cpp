@@ -44,28 +44,31 @@ using namespace detail;
 
 Task<HttpResponsePtr> StorageAdminHandler::handleOverview(HttpRequestPtr tsp_req) {
     try {
-        auto s3 = s3plugin();
+        sgrn::datastore::plugins::aws::S3Client* s3 = s3plugin();
         const uint32_t max_pages = static_cast<uint32_t>(clampParam(queryParam(tsp_req, "max_pages", ""), 10, 100));
         const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
-        if (db_res.hasError()) {
-            co_return createTypedResponse(BackendErrorResponse{db_res.error()});
-        }
-        auto db = db_res.value();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
 
-        const auto buckets_res = co_await s3unwrap(s3->listBuckets());
+        CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
+
+        drogon::orm::DbClientPtr db = db_res.value();
+
+        const sgrn::datastore::plugins::aws::S3ListBucketsResult buckets_res = co_await s3unwrap(s3->listBuckets());
+
         std::vector<OverviewBucket> buckets;
+
         buckets.reserve(buckets_res.buckets.size());
-        for (const auto& b : buckets_res.buckets) {
+
+        for (const sgrn::datastore::plugins::aws::S3BucketInfo& b : buckets_res.buckets) {
             const std::string& name = b.name;
             OverviewBucket entry;
             entry.name = name;
 
             const GarageScan scan = co_await scanBucketKeys(s3, name, "", max_pages);
             Json::Int64 bytes = 0;
-            for (const auto& k : scan.keys) {
+            for (const detail::GarageKey& k : scan.keys) {
                 bytes += k.size;
             }
             entry.garage.objects = static_cast<int64_t>(scan.keys.size());
@@ -73,30 +76,32 @@ Task<HttpResponsePtr> StorageAdminHandler::handleOverview(HttpRequestPtr tsp_req
             entry.garage.truncated = scan.truncated;
             entry.garage.pages = scan.pages;
 
-            auto objs = is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(
-                                          db, "SELECT COUNT(*), COALESCE(SUM(size),0) FROM storage.objects WHERE bucket = $1", {name})
-                                    : co_await sgrn::datastore::core::execSqlCoroVec(db,
-                                          "SELECT COUNT(DISTINCT o.id), COALESCE(SUM(o.size),0) FROM storage.objects o "
-                                          "JOIN storage.file_objects fo ON fo.object_id = o.id "
-                                          "JOIN storage.files f ON f.id = fo.file_id "
-                                          "LEFT JOIN core.users u ON u.id = f.user_id "
-                                          "LEFT JOIN core.automated_services s ON s.id = f.automated_service_id "
-                                          "WHERE o.bucket = $1 AND COALESCE(u.organisation, s.organisation) = $2",
-                                          {name, session_org});
+            drogon::orm::Result objs = is_platform
+                                           ? co_await sgrn::datastore::core::execSqlCoroVec(db,
+                                                 "SELECT COUNT(*), COALESCE(SUM(size),0) FROM storage.objects WHERE bucket = $1", {name})
+                                           : co_await sgrn::datastore::core::execSqlCoroVec(db,
+                                                 "SELECT COUNT(DISTINCT o.id), COALESCE(SUM(o.size),0) FROM storage.objects o "
+                                                 "JOIN storage.file_objects fo ON fo.object_id = o.id "
+                                                 "JOIN storage.files f ON f.id = fo.file_id "
+                                                 "LEFT JOIN core.users u ON u.id = f.user_id "
+                                                 "LEFT JOIN core.automated_services s ON s.id = f.automated_service_id "
+                                                 "WHERE o.bucket = $1 AND COALESCE(u.organisation, s.organisation) = $2",
+                                                 {name, session_org});
 
-            auto files = is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db,
-                                           "SELECT COUNT(*) FROM storage.files f JOIN storage.file_objects fo ON fo.file_id = f.id AND "
-                                           "fo.part_index = 0 JOIN "
-                                           "storage.objects o ON o.id = fo.object_id WHERE o.bucket = $1",
-                                           {name})
-                                     : co_await sgrn::datastore::core::execSqlCoroVec(db,
-                                           "SELECT COUNT(*) FROM storage.files f "
-                                           "JOIN storage.file_objects fo ON fo.file_id = f.id AND fo.part_index = 0 "
-                                           "JOIN storage.objects o ON o.id = fo.object_id "
-                                           "LEFT JOIN core.users u ON u.id = f.user_id "
-                                           "LEFT JOIN core.automated_services s ON s.id = f.automated_service_id "
-                                           "WHERE o.bucket = $1 AND COALESCE(u.organisation, s.organisation) = $2",
-                                           {name, session_org});
+            drogon::orm::Result files =
+                is_platform ? co_await sgrn::datastore::core::execSqlCoroVec(db,
+                                  "SELECT COUNT(*) FROM storage.files f JOIN storage.file_objects fo ON fo.file_id = f.id AND "
+                                  "fo.part_index = 0 JOIN "
+                                  "storage.objects o ON o.id = fo.object_id WHERE o.bucket = $1",
+                                  {name})
+                            : co_await sgrn::datastore::core::execSqlCoroVec(db,
+                                  "SELECT COUNT(*) FROM storage.files f "
+                                  "JOIN storage.file_objects fo ON fo.file_id = f.id AND fo.part_index = 0 "
+                                  "JOIN storage.objects o ON o.id = fo.object_id "
+                                  "LEFT JOIN core.users u ON u.id = f.user_id "
+                                  "LEFT JOIN core.automated_services s ON s.id = f.automated_service_id "
+                                  "WHERE o.bucket = $1 AND COALESCE(u.organisation, s.organisation) = $2",
+                                  {name, session_org});
             entry.db.objects = fieldInt(objs[0][0]);
             entry.db.bytes = fieldInt(objs[0][1]);
             entry.db.files = fieldInt(files[0][0]);
@@ -112,24 +117,28 @@ Task<HttpResponsePtr> StorageAdminHandler::handleOverview(HttpRequestPtr tsp_req
 
 Task<HttpResponsePtr> StorageAdminHandler::handleOrphans(HttpRequestPtr tsp_req) {
     try {
-        auto s3 = s3plugin();
+        sgrn::datastore::plugins::aws::S3Client* s3 = s3plugin();
         const std::string bucket = queryParam(tsp_req, "bucket", defaultBucket());
         const std::string prefix = queryParam(tsp_req, "prefix", "");
         const std::size_t limit = clampParam(queryParam(tsp_req, "limit", ""), 500, 5000);
         const uint32_t max_pages = static_cast<uint32_t>(clampParam(queryParam(tsp_req, "max_pages", ""), 10, 100));
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         const GarageScan scan = co_await scanBucketKeys(s3, bucket, prefix, max_pages);
 
-        auto db_rows = co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kObjectKeySizesQuery, {bucket, escapeLike(prefix)});
+        drogon::orm::Result db_rows =
+            co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kObjectKeySizesQuery, {bucket, escapeLike(prefix)});
+
         std::unordered_map<std::string, int64_t> db_sizes;
+
         db_sizes.reserve(db_rows.size() * 2);
-        for (const auto& row : sgrn::orm::fromResult<detail::ObjectKeySizeRow, detail::kObjectKeySizesQuery>(db_rows)) {
+
+        for (const detail::ObjectKeySizeRow& row : sgrn::orm::fromResult<detail::ObjectKeySizeRow, detail::kObjectKeySizesQuery>(db_rows)) {
             db_sizes[row.key] = row.size;
         }
 
@@ -139,7 +148,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleOrphans(HttpRequestPtr tsp_req)
         std::size_t garage_only_count = 0;
         std::unordered_set<std::string> seen;
         seen.reserve(scan.keys.size() * 2);
-        for (const auto& k : scan.keys) {
+        for (const detail::GarageKey& k : scan.keys) {
             seen.insert(k.key);
             if (db_sizes.find(k.key) == db_sizes.end()) {
                 ++garage_only_count;
@@ -189,33 +198,61 @@ Task<HttpResponsePtr> StorageAdminHandler::handleOrphans(HttpRequestPtr tsp_req)
     }
 }
 
+namespace
+{
+struct PurgeVerdict {
+    std::vector<std::string> doomed;
+    std::vector<PurgeSkipped> skipped;
+};
+
+// Re-verify every candidate against the DB immediately before acting:
+// a concurrent upload must never lose its bytes to an admin purge, and
+// reserved keys (extracted OCR text) are never deleted.
+Task<PurgeVerdict> verifyPurgeCandidates(
+    const drogon::orm::DbClientPtr& t_db, const std::string& t_bucket, const std::vector<std::string>& t_candidates) {
+    PurgeVerdict verdict;
+    verdict.doomed.reserve(t_candidates.size());
+    for (const std::string& key : t_candidates) {
+        if (isReservedKey(key)) {
+            verdict.skipped.push_back({key, "reserved: extracted OCR/index text"});
+            continue;
+        }
+        drogon::orm::Result hit = co_await sgrn::datastore::core::execSqlCoroVec(
+            t_db, "SELECT 1 FROM storage.objects WHERE bucket = $1 AND key = $2 LIMIT 1", {t_bucket, key});
+        if (!hit.empty()) {
+            verdict.skipped.push_back({key, "referenced by storage.objects"});
+            continue;
+        }
+        verdict.doomed.push_back(key);
+    }
+    co_return verdict;
+}
+} // namespace
+
 Task<HttpResponsePtr> StorageAdminHandler::handlePurgeOrphans(HttpRequestPtr tsp_req) {
     try {
-        if (!sgrn::datastore::isPlatformAdmin(tsp_req)) {
-            co_return sgrn::createTypedResponse(
-                BackendErrorResponse{"Forbidden: Platform administrator privileges required", k403Forbidden, "StorageAdmin"});
-        }
-
-        auto req_res = parseTypedRequest<detail::PurgeOrphansRequest>(tsp_req);
+        // Platform-only: gated by PlatformAdminFilter on the route registration (see kRoutes);
+        // the handler does not re-check.
+        Result<detail::PurgeOrphansRequest, std::string> req_res = parseTypedRequest<detail::PurgeOrphansRequest>(tsp_req);
         if (req_res.hasError()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{"Expected JSON body", k400BadRequest, "StorageAdmin"});
         }
-        const auto& req = req_res.value();
-        auto s3 = s3plugin();
+        const detail::PurgeOrphansRequest& req = req_res.value();
+        sgrn::datastore::plugins::aws::S3Client* s3 = s3plugin();
         std::string bucket = req.bucket.empty() ? defaultBucket() : req.bucket;
         bool dry_run = req.dry_run;
         std::size_t limit = req.limit == 0 ? 500 : std::min<std::size_t>(req.limit, 5000);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         // Candidate set: explicit keys, or a classified prefix scan.
         std::vector<std::string> candidates;
         if (!req.keys.empty()) {
-            for (const auto& k : req.keys) {
+            for (const std::string& k : req.keys) {
                 if (k.empty()) {
                     continue;
                 }
@@ -228,14 +265,15 @@ Task<HttpResponsePtr> StorageAdminHandler::handlePurgeOrphans(HttpRequestPtr tsp
             const std::string& prefix_str = *req.prefix;
             const uint32_t max_pages = static_cast<uint32_t>(clampParam(queryParam(tsp_req, "max_pages", ""), 10, 100));
             const GarageScan scan = co_await scanBucketKeys(s3, bucket, prefix_str, max_pages);
-            auto prefix_rows =
+            drogon::orm::Result prefix_rows =
                 co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kObjectKeysByPrefixQuery, {bucket, escapeLike(prefix_str)});
             std::unordered_set<std::string> db_keys;
             db_keys.reserve(prefix_rows.size() * 2);
-            for (const auto& row : sgrn::orm::fromResult<detail::ObjectKeyRow, detail::kObjectKeysByPrefixQuery>(prefix_rows)) {
+            for (const detail::ObjectKeyRow& row :
+                sgrn::orm::fromResult<detail::ObjectKeyRow, detail::kObjectKeysByPrefixQuery>(prefix_rows)) {
                 db_keys.insert(row.key);
             }
-            for (const auto& k : scan.keys) {
+            for (const detail::GarageKey& k : scan.keys) {
                 if (candidates.size() >= limit) {
                     break;
                 }
@@ -248,27 +286,15 @@ Task<HttpResponsePtr> StorageAdminHandler::handlePurgeOrphans(HttpRequestPtr tsp
                 BackendErrorResponse{"Supply non-empty keys[] or a prefix (unbounded purge refused)", k400BadRequest, "StorageAdmin"});
         }
 
-        // Re-verify every candidate against the DB immediately before acting:
-        // a concurrent upload must never lose its bytes to an admin purge.
-        std::vector<PurgeSkipped> skipped;
-        skipped.reserve(candidates.size());
-        std::vector<std::string> doomed;
-        doomed.reserve(candidates.size());
-        for (const auto& key : candidates) {
-            auto hit = co_await sgrn::datastore::core::execSqlCoroVec(
-                db, "SELECT 1 FROM storage.objects WHERE bucket = $1 AND key = $2 LIMIT 1", {bucket, key});
-            if (!hit.empty()) {
-                skipped.push_back({key, "referenced by storage.objects"});
-            } else {
-                doomed.push_back(key);
-            }
-        }
+        PurgeVerdict verdict = co_await verifyPurgeCandidates(db, bucket, candidates);
+        std::vector<std::string>& doomed = verdict.doomed;
+        std::vector<PurgeSkipped>& skipped = verdict.skipped;
 
         if (dry_run) {
             const int64_t would_delete_count = static_cast<int64_t>(doomed.size());
             std::vector<PurgeKey> would_delete;
             would_delete.reserve(doomed.size());
-            for (const auto& key : doomed) {
+            for (const std::string& key : doomed) {
                 would_delete.push_back({key});
             }
             co_return sgrn::createTypedResponse(tsp_req,
@@ -285,7 +311,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handlePurgeOrphans(HttpRequestPtr tsp
         std::vector<std::string> deleted;
         std::vector<::sgrn::datastore::plugins::aws::S3DeleteError> errors;
         if (!doomed.empty()) {
-            auto res = co_await s3unwrap(s3->deleteFiles(bucket, doomed));
+            sgrn::datastore::plugins::aws::S3DeleteResult res = co_await s3unwrap(s3->deleteFiles(bucket, doomed));
             deleted = std::move(res.deleted);
             errors = std::move(res.errors);
         }
@@ -307,23 +333,23 @@ Task<HttpResponsePtr> StorageAdminHandler::handlePurgeOrphans(HttpRequestPtr tsp
 
 Task<HttpResponsePtr> StorageAdminHandler::handleSearch(HttpRequestPtr tsp_req) {
     try {
-        auto s3 = s3plugin();
+        sgrn::datastore::plugins::aws::S3Client* s3 = s3plugin();
         const std::string bucket = queryParam(tsp_req, "bucket", defaultBucket());
         const std::string key = queryParam(tsp_req, "key", "");
         const std::string prefix = queryParam(tsp_req, "prefix", "");
         const std::size_t limit = clampParam(queryParam(tsp_req, "limit", ""), 100, 1000);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
-        if (db_res.hasError()) {
-            co_return createTypedResponse(BackendErrorResponse{db_res.error()});
-        }
-        auto db = db_res.value();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
+
+        CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
+
+        drogon::orm::DbClientPtr db = db_res.value();
 
         if (!key.empty()) {
             KeySearchResponse out;
             out.bucket = bucket;
             out.key = key;
-            auto objs = co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kStorageObjectInfoQuery, {bucket, key});
+            drogon::orm::Result objs = co_await sgrn::datastore::core::execSqlCoroVec(db, detail::kStorageObjectInfoQuery, {bucket, key});
             if (objs.empty()) {
                 out.db = std::nullopt;
             } else {
@@ -341,7 +367,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleSearch(HttpRequestPtr tsp_req) 
                     file_sql = detail::kPlatformStorageFileReferencesQuery;
                 }
 
-                auto files = co_await sgrn::datastore::core::execSqlCoroVec(db, file_sql, file_binds);
+                drogon::orm::Result files = co_await sgrn::datastore::core::execSqlCoroVec(db, file_sql, file_binds);
                 out.files = is_platform
                                 ? sgrn::orm::fromResult<StorageFileReference, detail::kPlatformStorageFileReferencesQuery>(files)
                                 : sgrn::orm::fromResult<StorageFileReference, detail::kOrganisationStorageFileReferencesQuery>(files);
@@ -355,18 +381,19 @@ Task<HttpResponsePtr> StorageAdminHandler::handleSearch(HttpRequestPtr tsp_req) 
         }
 
         if (!prefix.empty()) {
-            const auto res = co_await s3unwrap(s3->listObjects(bucket, prefix, "", static_cast<uint32_t>(limit)));
-            auto match_rows = co_await sgrn::datastore::core::execSqlCoroVec(db,
+            const sgrn::datastore::plugins::aws::S3ListObjectsResult res =
+                co_await s3unwrap(s3->listObjects(bucket, prefix, "", static_cast<uint32_t>(limit)));
+            drogon::orm::Result match_rows = co_await sgrn::datastore::core::execSqlCoroVec(db,
                 fmt::format("SELECT key FROM storage.objects WHERE bucket = $1 AND key LIKE $2 || '%' ESCAPE '\\' LIMIT {}", limit),
                 {bucket, escapeLike(prefix)});
             std::unordered_set<std::string> db_keys;
             db_keys.reserve(match_rows.size() * 2);
-            for (const auto& row : sgrn::orm::fromResultByName<detail::ObjectKeyRow>(match_rows)) {
+            for (const detail::ObjectKeyRow& row : sgrn::orm::fromResultByName<detail::ObjectKeyRow>(match_rows)) {
                 db_keys.insert(row.key);
             }
             std::vector<PrefixMatch> matches;
             matches.reserve(res.objects.size());
-            for (const auto& obj : res.objects) {
+            for (const sgrn::datastore::plugins::aws::S3ObjectSummary& obj : res.objects) {
                 matches.push_back({obj.key, obj.size, obj.etag, db_keys.find(obj.key) != db_keys.end()});
             }
             co_return sgrn::createTypedResponse(

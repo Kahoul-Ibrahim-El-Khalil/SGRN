@@ -13,6 +13,7 @@
 #include <sgrn/debug.hpp>
 #include <sgrn/utils/crypto/stream.hpp>
 #include <sgrn/utils/encoding.hpp>
+#include <sgrn/utils/env.hpp>
 #include <sgrn/utils/file-signature.hpp>
 #include <sgrn/utils/hashing.hpp>
 #include <sgrn/utils/mime.hpp>
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <filesystem>
 #include <fstream>
 #include <json/value.h>
 #include <map>
@@ -55,11 +57,11 @@ using namespace detail;
 
 Task<HttpResponsePtr> StorageApiHandler::handleInitUploadSession(HttpRequestPtr tsp_req) {
     DEBUG_HTTP_REQUEST(tsp_req, "handleInitUploadSession");
-    auto req_res = parseTypedRequest<UploadInitRequest>(tsp_req);
+    Result<UploadInitRequest, std::string> req_res = parseTypedRequest<UploadInitRequest>(tsp_req);
     if (req_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{"Invalid JSON payload", k400BadRequest});
     }
-    const auto& req = req_res.value();
+    const UploadInitRequest& req = req_res.value();
 
     const std::string& filename = req.filename;
     const std::string& raw_target = req.target_path.empty() ? "/" : req.target_path;
@@ -89,7 +91,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleInitUploadSession(HttpRequestPtr 
     if (hasUnsafePath(raw_target)) {
         co_return createTypedResponse(BackendErrorResponse{"Invalid target_path", k400BadRequest});
     }
-    auto norm = normalizePath(raw_target.empty() ? std::string("/") : raw_target);
+    std::optional<std::string> norm = normalizePath(raw_target.empty() ? std::string("/") : raw_target);
     if (!norm) {
         co_return createTypedResponse(BackendErrorResponse{"Invalid target_path", k400BadRequest});
     }
@@ -104,16 +106,17 @@ Task<HttpResponsePtr> StorageApiHandler::handleInitUploadSession(HttpRequestPtr 
     if (!actor.user_id && !actor.service_id) {
         co_return createTypedResponse(BackendErrorResponse{"Unauthenticated", k401Unauthorized});
     }
-    const auto& session = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+    const ::sgrn::datastore::auth::SessionClaims& session =
+        tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
 
     try {
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         // ── Resolve the real destination (same code path as the non-chunked upload) ──
         const StorageScope scope = storage_service_.parseScope(scope_str);
-        auto scope_res = co_await storage_service_.resolveScopeSession(session, scope, requested_path);
+        Result<ScopeContext, BackendError> scope_res = co_await storage_service_.resolveScopeSession(session, scope, requested_path);
         CO_RETURN_IF(scope_res.hasError(), createTypedResponse(BackendErrorResponse{scope_res.error()}));
         const ScopeContext ctx = scope_res.value();
 
@@ -130,9 +133,9 @@ Task<HttpResponsePtr> StorageApiHandler::handleInitUploadSession(HttpRequestPtr 
 
         // ── User constraints (quota, max file size, chunk size) ──
         if (actor.user_id) {
-            auto user_row = co_await db->execSqlCoro(kUploadUserQuotaQuery, *actor.user_id);
+            drogon::orm::Result user_row = co_await db->execSqlCoro(kUploadUserQuotaQuery, *actor.user_id);
             if (!user_row.empty()) {
-                const auto u = sgrn::orm::fromRow<UploadUserQuotaRow, kUploadUserQuotaQuery>(user_row[0]);
+                const UploadUserQuotaRow u = sgrn::orm::fromRow<UploadUserQuotaRow, kUploadUserQuotaQuery>(user_row[0]);
                 if (u.max_file_size_mb) {
                     const int64_t max_bytes = *u.max_file_size_mb * 1024 * 1024;
                     if (total_size > max_bytes) {
@@ -162,11 +165,12 @@ Task<HttpResponsePtr> StorageApiHandler::handleInitUploadSession(HttpRequestPtr 
             if (org.empty()) {
                 co_return createTypedResponse(BackendErrorResponse{"Organisation claim missing from session", k403Forbidden});
             }
-            auto dom_rows = co_await db->execSqlCoro(kDomainEncryptionPolicyQuery, ctx.domain, org);
+            drogon::orm::Result dom_rows = co_await db->execSqlCoro(kDomainEncryptionPolicyQuery, ctx.domain, org);
             if (dom_rows.empty()) {
                 co_return createTypedResponse(BackendErrorResponse{"Unknown domain '" + ctx.domain + "'", k404NotFound});
             }
-            const auto domain = sgrn::orm::fromRow<DomainEncryptionPolicyRow, kDomainEncryptionPolicyQuery>(dom_rows[0]);
+            const DomainEncryptionPolicyRow domain =
+                sgrn::orm::fromRow<DomainEncryptionPolicyRow, kDomainEncryptionPolicyQuery>(dom_rows[0]);
             if (!domain.encryption_policy) {
                 co_return createTypedResponse(BackendErrorResponse{"Unknown domain '" + ctx.domain + "'", k404NotFound});
             }
@@ -207,10 +211,91 @@ Task<HttpResponsePtr> StorageApiHandler::handleInitUploadSession(HttpRequestPtr 
 }
 
 // ── UploadSessionState helpers ─────────────────────────────────────────────
+namespace
+{
+std::filesystem::path uploadSpoolDir(const std::string& t_upload_id) {
+    const std::string env_dir = sgrn::utils::env::get("SGRN_UPLOAD_SPOOL_DIR");
+    std::filesystem::path base =
+        !env_dir.empty() ? std::filesystem::path(env_dir) : (std::filesystem::temp_directory_path() / "sgrn-upload-spool");
+    return base / t_upload_id;
+}
+
+void spoolChunkToDisk(const std::string& t_upload_id, int32_t t_chunk_index, std::string_view t_bytes) {
+    std::error_code ec;
+    const std::filesystem::path dir = uploadSpoolDir(t_upload_id);
+    std::filesystem::create_directories(dir, ec);
+    if (ec) {
+        return;
+    }
+    const std::filesystem::path file_path = dir / (std::to_string(t_chunk_index) + ".part");
+    std::ofstream ofs(file_path, std::ios::binary | std::ios::trunc);
+    if (ofs) {
+        ofs.write(t_bytes.data(), static_cast<std::streamsize>(t_bytes.size()));
+    }
+}
+
+void cleanupSpoolDir(const std::string& t_upload_id) {
+    std::error_code ec;
+    std::filesystem::remove_all(uploadSpoolDir(t_upload_id), ec);
+}
+} // namespace
+
+bool StorageApiHandler::replaySpooledChunks(UploadSessionState& t_state, const std::string& t_upload_id) {
+    std::error_code ec;
+    const std::filesystem::path dir = uploadSpoolDir(t_upload_id);
+    if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+        return true;
+    }
+
+    const size_t out_buf_size = ZSTD_CStreamOutSize();
+    std::vector<char> out_buf(out_buf_size);
+    std::string chunk;
+
+    for (int32_t idx = 0;; ++idx) {
+        const std::filesystem::path part_path = dir / (std::to_string(idx) + ".part");
+        if (!std::filesystem::exists(part_path, ec)) {
+            break;
+        }
+        std::ifstream ifs(part_path, std::ios::binary | std::ios::ate);
+        if (!ifs) {
+            return false;
+        }
+        const std::streamoff sz = static_cast<std::streamoff>(ifs.tellg());
+        chunk.resize(sz > 0 ? static_cast<size_t>(sz) : 0);
+        ifs.seekg(0);
+        if (!chunk.empty() && !ifs.read(chunk.data(), sz)) {
+            return false;
+        }
+        EVP_DigestUpdate(t_state.hash_ctx, chunk.data(), chunk.size());
+        t_state.original_bytes += static_cast<int64_t>(chunk.size());
+
+        if (t_state.server_compressed && t_state.cstream) {
+            ZSTD_inBuffer zstd_in{chunk.data(), chunk.size(), 0};
+            while (zstd_in.pos < zstd_in.size) {
+                ZSTD_outBuffer zstd_out{out_buf.data(), out_buf_size, 0};
+                if (ZSTD_isError(ZSTD_compressStream(t_state.cstream, &zstd_out, &zstd_in))) {
+                    return false;
+                }
+                t_state.seg_buf.insert(t_state.seg_buf.end(), out_buf.data(), out_buf.data() + zstd_out.pos);
+            }
+        } else {
+            t_state.seg_buf.insert(t_state.seg_buf.end(), chunk.data(), chunk.data() + chunk.size());
+        }
+
+        // Complete kSegmentBytes blocks were already flushed to Garage when originally received.
+        while (t_state.seg_buf.size() >= kSegmentBytes) {
+            t_state.seg_buf.erase(t_state.seg_buf.begin(), t_state.seg_buf.begin() + kSegmentBytes);
+            t_state.next_seg_idx++;
+        }
+        t_state.processed_chunks++;
+    }
+    return true;
+}
+
 std::shared_ptr<StorageApiHandler::UploadSessionState> StorageApiHandler::getOrCreateUploadState(
     const std::string& t_upload_id, const std::string& t_mime_type, uint8_t t_level) {
     std::lock_guard<std::mutex> lock(upload_states_mutex_);
-    auto it = upload_states_.find(t_upload_id);
+    std::unordered_map<std::string, std::shared_ptr<UploadSessionState>>::iterator it = upload_states_.find(t_upload_id);
     if (it != upload_states_.end())
         return it->second;
 
@@ -234,13 +319,19 @@ std::shared_ptr<StorageApiHandler::UploadSessionState> StorageApiHandler::getOrC
     }
 
     state->mime_type = t_mime_type;
+    if (!replaySpooledChunks(*state, t_upload_id)) {
+        return nullptr;
+    }
     upload_states_[t_upload_id] = state;
     return state;
 }
 
 void StorageApiHandler::removeUploadState(const std::string& t_upload_id) {
-    std::lock_guard<std::mutex> lock(upload_states_mutex_);
-    upload_states_.erase(t_upload_id);
+    {
+        std::lock_guard<std::mutex> lock(upload_states_mutex_);
+        upload_states_.erase(t_upload_id);
+    }
+    cleanupSpoolDir(t_upload_id);
 }
 
 Task<HttpResponsePtr> StorageApiHandler::handleUploadChunk(HttpRequestPtr tsp_req) {
@@ -264,22 +355,22 @@ Task<HttpResponsePtr> StorageApiHandler::handleUploadChunk(HttpRequestPtr tsp_re
     }
 
     try {
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         // ── 1. Load session to get mime_type ────────────────────────────────
         const SessionActor actor = sessionActor(tsp_req);
-        auto s_rows = co_await db->execSqlCoro(kUploadMimeStatusQuery, upload_id, actor.user_id, actor.service_id);
+        drogon::orm::Result s_rows = co_await db->execSqlCoro(kUploadMimeStatusQuery, upload_id, actor.user_id, actor.service_id);
         if (s_rows.empty())
             co_return createTypedResponse(BackendErrorResponse{"Upload session not found", k404NotFound});
-        const auto upload = sgrn::orm::fromRow<UploadMimeStatusRow, kUploadMimeStatusQuery>(s_rows[0]);
+        const UploadMimeStatusRow upload = sgrn::orm::fromRow<UploadMimeStatusRow, kUploadMimeStatusQuery>(s_rows[0]);
         if (upload.status != "active")
             co_return createTypedResponse(BackendErrorResponse{"Upload session is not active", k400BadRequest});
         const std::string& mime_type = upload.mime_type;
 
         // ── 2. Get-or-create the per-session streaming state ────────────────
-        auto state = getOrCreateUploadState(upload_id, mime_type, kCompressionLevel);
+        std::shared_ptr<UploadSessionState> state = getOrCreateUploadState(upload_id, mime_type, kCompressionLevel);
         if (!state) {
             co_return createTypedResponse(BackendErrorResponse{"Failed to allocate upload stream state", k500InternalServerError});
         }
@@ -304,16 +395,17 @@ Task<HttpResponsePtr> StorageApiHandler::handleUploadChunk(HttpRequestPtr tsp_re
                 k409Conflict});
         }
 
-        auto s3_res = storage_service_.S3Client();
+        Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res = storage_service_.S3Client();
         CO_RETURN_IF(s3_res.hasError(),
             createTypedResponse(BackendErrorResponse{fmt::format("S3 unavailable: {}", s3_res.error().message), k500InternalServerError}));
-        auto* s3 = s3_res.value();
+        sgrn::datastore::plugins::aws::S3Client* s3 = s3_res.value();
         const services::storage::StorageConfig live_cfg = services::storage::currentStorageConfig();
         const std::string bucket = live_cfg.default_bucket;
 
         // ── 3. Feed raw bytes through hash + compressor ─────────────────────
         // (No mutex needed here — Drogon serialises requests per upload_id
         //  because the client sends chunks sequentially per session.)
+        spoolChunkToDisk(upload_id, chunk_index, body);
         EVP_DigestUpdate(state->hash_ctx, body.data(), body.size());
         state->original_bytes += static_cast<int64_t>(body.size());
 
@@ -348,7 +440,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleUploadChunk(HttpRequestPtr tsp_re
 
             int32_t seg_idx = state->next_seg_idx++;
             // Temporarily swap into the flushSegment-friendly overwrite
-            auto flush_res = co_await flushSegment(s3, db, bucket, upload_id, seg_idx, seg_data, mime_type, state->server_compressed);
+            Result<int64_t, BackendError> flush_res =
+                co_await flushSegment(s3, db, bucket, upload_id, seg_idx, seg_data, mime_type, state->server_compressed);
             if (flush_res.hasError()) {
                 co_return createTypedResponse(BackendErrorResponse{
                     fmt::format("Failed to store segment {}: {}", seg_idx, flush_res.error().message), k500InternalServerError});
@@ -405,29 +498,29 @@ Task<HttpResponsePtr> StorageApiHandler::handleGetUploadStatus(HttpRequestPtr ts
     CO_RETURN_IF(upload_id.empty(), createTypedResponse(BackendErrorResponse{"upload_id is required", k400BadRequest}));
 
     try {
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         const SessionActor actor = sessionActor(tsp_req);
-        auto s_rows = co_await db->execSqlCoro(kUploadStatusQuery, upload_id, actor.user_id, actor.service_id);
+        drogon::orm::Result s_rows = co_await db->execSqlCoro(kUploadStatusQuery, upload_id, actor.user_id, actor.service_id);
 
         CO_RETURN_IF(s_rows.empty(), createTypedResponse(BackendErrorResponse{"Upload session not found", k404NotFound}));
 
         static constexpr char kChunkIndexQuery[] =
             "SELECT chunk_index FROM storage.upload_chunks WHERE upload_id = $1 ORDER BY chunk_index ASC";
 
-        auto idx_rows = co_await db->execSqlCoro(kChunkIndexQuery, upload_id);
+        drogon::orm::Result idx_rows = co_await db->execSqlCoro(kChunkIndexQuery, upload_id);
 
         std::vector<int32_t> uploaded_chunk_indices;
 
         uploaded_chunk_indices.reserve(idx_rows.size());
 
-        for (const auto& idx_row : sgrn::orm::fromResult<ChunkIndexRow, kChunkIndexQuery>(idx_rows)) {
+        for (const ChunkIndexRow& idx_row : sgrn::orm::fromResult<ChunkIndexRow, kChunkIndexQuery>(idx_rows)) {
             uploaded_chunk_indices.push_back(idx_row.chunk_index);
         }
 
-        const auto row = sgrn::orm::fromRow<UploadStatusRow, kUploadStatusQuery>(s_rows[0]);
+        const UploadStatusRow row = sgrn::orm::fromRow<UploadStatusRow, kUploadStatusQuery>(s_rows[0]);
         UploadStatusResponse response{
             .upload_id = upload_id,
             .filename = row.filename,

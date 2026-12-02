@@ -16,6 +16,44 @@
 #include <glaze/glaze.hpp>
 #include <glaze/msgpack.hpp>
 
+// Glaze provides BEVE and CBOR specializations for basic_raw_json and basic_text,
+// but omits MSGPACK. Provide them here so types containing RawJson can be serialized
+// and deserialized across both server and SDK.
+namespace glz
+{
+template <class T>
+struct to<MSGPACK, basic_raw_json<T>> final {
+    template <auto Opts, class... Args>
+    GLZ_ALWAYS_INLINE static void op(auto&& value, is_context auto&& ctx, Args&&... args) {
+        serialize<MSGPACK>::op<Opts>(value.str, ctx, std::forward<Args>(args)...);
+    }
+};
+
+template <class T>
+struct to<MSGPACK, basic_text<T>> final {
+    template <auto Opts, class... Args>
+    GLZ_ALWAYS_INLINE static void op(auto&& value, is_context auto&& ctx, Args&&... args) {
+        serialize<MSGPACK>::op<Opts>(value.str, ctx, std::forward<Args>(args)...);
+    }
+};
+
+template <class T>
+struct from<MSGPACK, basic_raw_json<T>> final {
+    template <auto Opts, class... Args>
+    GLZ_ALWAYS_INLINE static void op(auto&& value, Args&&... args) {
+        from<MSGPACK, T>::template op<Opts>(value.str, std::forward<Args>(args)...);
+    }
+};
+
+template <class T>
+struct from<MSGPACK, basic_text<T>> final {
+    template <auto Opts, class... Args>
+    GLZ_ALWAYS_INLINE static void op(auto&& value, Args&&... args) {
+        from<MSGPACK, T>::template op<Opts>(value.str, std::forward<Args>(args)...);
+    }
+};
+} // namespace glz
+
 #include <charconv>
 #include <cstdint>
 #include <string>
@@ -235,7 +273,7 @@ template <class T>
             return json::writeBeve(t_value);
         case Format::Msgpack: {
             std::string out;
-            const auto ec = glz::write_msgpack(t_value, out);
+            const glz::error_ctx ec = glz::write_msgpack(t_value, out);
             if (ec) {
                 return Result<std::string, json::JsonError>::Error(json::detail::glazeWriteError(ec));
             }
@@ -256,7 +294,7 @@ template <class T>
         case Format::Msgpack: {
             static constexpr glz::opts kMsgpackReadOpts{.format = glz::MSGPACK, .error_on_unknown_keys = false};
             T out{};
-            const auto ec = glz::read<kMsgpackReadOpts>(out, t_body);
+            const glz::error_ctx ec = glz::read<kMsgpackReadOpts>(out, t_body);
             if (ec) {
                 return Result<T, json::JsonError>::Error(json::detail::glazeError(ec, t_body));
             }

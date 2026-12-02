@@ -94,7 +94,7 @@ struct DbContext {
     std::string conn;
 };
 
-sgrn::Result<void, std::string> loadEnvFile(const fs::path& t_env_path) {
+Result<void, std::string> loadEnvFile(const fs::path& t_env_path) {
     return sgrn::utils::env::loadFile(t_env_path);
 }
 
@@ -106,7 +106,7 @@ DbContext connectDbContext(const std::string& t_base_dir) {
     namespace fs = std::filesystem;
     const fs::path env_path = fs::path(t_base_dir) / ".env";
     if (fs::exists(env_path)) {
-        if (auto env_result = loadEnvFile(env_path); env_result.hasError()) {
+        if (const Result<void, std::string> env_result = loadEnvFile(env_path); env_result.hasError()) {
             SGRN_ERROR("DatastoreBackup", "Failed to load .env: {}", env_result.error());
         }
         resolveEnvPlaceholderKey(env_path, "SGRN_DEPLOYMENT_ENV");
@@ -130,7 +130,7 @@ DbContext connectDbContext(const std::string& t_base_dir) {
 
 long long scalarCount(drogon::orm::DbClient& t_client, const std::string& t_sql) {
     try {
-        auto result = t_client.execSqlSync(t_sql);
+        const drogon::orm::Result result = t_client.execSqlSync(t_sql);
         return result.empty() ? 0 : result[0][0].template as<long long>();
     } catch (const std::exception& e) {
         SGRN_WARN("DatastoreBackup", "Count query failed ({}): {}", t_sql.substr(0, 40), e.what());
@@ -191,7 +191,7 @@ public:
             res.error = error_;
             return res;
         }
-        auto resp = client_->performRequest(drogon::Get, t_bucket, t_key);
+        const sgrn::datastore::plugins::aws::S3Response resp = client_->performRequest(drogon::Get, t_bucket, t_key);
         if (!resp.isSuccess()) {
             res.http_status = resp.status;
             res.error = resp.error_message;
@@ -231,7 +231,7 @@ int verifyTarArchiveAgainstDb(const std::string& t_base_dir, const fs::path& t_t
     const DbContext ctx = connectDbContext(t_base_dir);
     trantor::EventLoopThread loop_thread;
     loop_thread.run();
-    auto client = drogon::orm::DbClient::newPgClient(ctx.conn, 1, loop_thread.getLoop());
+    const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(ctx.conn, 1, loop_thread.getLoop());
 
     struct CatalogEntry {
         std::string sha512;
@@ -240,15 +240,15 @@ int verifyTarArchiveAgainstDb(const std::string& t_base_dir, const fs::path& t_t
     std::unordered_map<std::string, CatalogEntry> db_objects;
     std::uintmax_t db_total_bytes = 0;
     try {
-        auto result = client->execSqlSync("SELECT bucket, key, sha512, size FROM storage.objects");
-        for (const auto& row : result) {
+        const drogon::orm::Result result = client->execSqlSync("SELECT bucket, key, sha512, size FROM storage.objects");
+        for (const drogon::orm::Row& row : result) {
             const std::string b = row["bucket"].template as<std::string>();
             const std::string k = row["key"].template as<std::string>();
             std::string s = row["sha512"].template as<std::string>();
             while (!s.empty() && s.back() == ' ') {
                 s.pop_back();
             }
-            const auto sz = row["size"].template as<std::int64_t>();
+            const std::int64_t sz = row["size"].template as<std::int64_t>();
             if (sz > 0) {
                 db_total_bytes += static_cast<std::uintmax_t>(sz);
             }
@@ -343,7 +343,7 @@ int verifyTarArchiveAgainstDb(const std::string& t_base_dir, const fs::path& t_t
 
             meter.update(tar_count, static_cast<std::uintmax_t>(in.tellg()));
 
-            auto it = db_objects.find(member);
+            const std::unordered_map<std::string, CatalogEntry>::const_iterator it = db_objects.find(member);
             if (it == db_objects.end()) {
                 ++uncataloged;
             } else {
@@ -393,13 +393,13 @@ int verifyTarArchiveAgainstDb(const std::string& t_base_dir, const fs::path& t_t
         fmt::print("    • Verified matches          : {}\n", matched);
         if (!missing_in_archive.empty()) {
             fmt::print("    • Missing in archive        : {} (sample below)\n", missing_count);
-            for (const auto& m : missing_in_archive) {
+            for (const std::string& m : missing_in_archive) {
                 fmt::print(stderr, "        - {}\n", m);
             }
         }
         if (mismatched > 0) {
             fmt::print("    • SHA-512 mismatches        : {}\n", mismatched);
-            for (const auto& m : mismatch_details) {
+            for (const std::string& m : mismatch_details) {
                 fmt::print(stderr, "        - {}\n", m);
             }
         }
@@ -420,7 +420,7 @@ fs::path prepareBackupDir(const std::string& t_base_dir) {
     // Orphan .tmp files from an interrupted run are garbage; clean them so
     // nothing half-built can ever be mistaken for an artifact.
     std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(backup_dir, ec)) {
+    for (const fs::directory_entry& entry : fs::directory_iterator(backup_dir, ec)) {
         const std::string name = entry.path().filename().string();
         if (!ec && name.find(".tmp") != std::string::npos && entry.is_regular_file(ec)) {
             fs::remove(entry.path());
@@ -452,7 +452,7 @@ int backupDatabase(const std::string& t_base_dir) {
     // Catalog counts for the manifest — restore reconciles against these.
     trantor::EventLoopThread loop_thread;
     loop_thread.run();
-    auto client = drogon::orm::DbClient::newPgClient(ctx.conn, 1, loop_thread.getLoop());
+    const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(ctx.conn, 1, loop_thread.getLoop());
     const long long users = scalarCount(*client, "SELECT count(*) FROM core.users");
     const long long files = scalarCount(*client, "SELECT count(*) FROM storage.files");
     const long long objects = scalarCount(*client, "SELECT count(*) FROM storage.objects");
@@ -474,13 +474,13 @@ int backupDatabase(const std::string& t_base_dir) {
     }
     const std::string cmd = fmt::format("{}{}pg_dump -h {} -p {} -U {} -d {} -Fc -Z9 -f {}", env_prefix, deploymentBinPrefix(), ctx.host,
         ctx.port, ctx.superuser, ctx.db, tmp.string());
-    const auto dump_start = std::chrono::steady_clock::now();
+    const std::chrono::steady_clock::time_point dump_start = std::chrono::steady_clock::now();
     const int rc = std::system(cmd.c_str());
     if (rc != 0) {
         fmt::print(stderr, "error: pg_dump failed (exit {})\n", rc);
         return discardArtifact(tmp);
     }
-    const auto dump_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - dump_start).count();
+    const double dump_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - dump_start).count();
     fmt::print("  pg_dump finished in {:.2f}s\n", dump_sec);
 
     // Pg_restore sanity: the artifact must at least present a coherent TOC.
@@ -491,7 +491,7 @@ int backupDatabase(const std::string& t_base_dir) {
     }
 
     std::string arch = "n/a";
-    if (auto digest = sgrn::utils::computeSha512File(tmp, sgrn::utils::HashEncoding::base64url); digest.hasValue()) {
+    if (const Result<std::string> digest = sgrn::utils::computeSha512File(tmp, sgrn::utils::HashEncoding::base64url); digest.hasValue()) {
         arch = digest.value();
     }
     const std::string artifact = fmt::format("sgrn-bck-{}.pg", stamp);
@@ -556,7 +556,7 @@ int backupGarage(const std::string& t_base_dir) {
     // 1. The DB row for every object: (bucket, key, sha512, size = stored size)
     trantor::EventLoopThread loop_thread;
     loop_thread.run();
-    auto client = drogon::orm::DbClient::newPgClient(ctx.conn, 1, loop_thread.getLoop());
+    const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(ctx.conn, 1, loop_thread.getLoop());
     struct Row {
         std::string bucket;
         std::string key;
@@ -565,9 +565,10 @@ int backupGarage(const std::string& t_base_dir) {
     };
     std::vector<Row> rows;
     try {
-        auto result = client->execSqlSync("SELECT bucket, key, sha512, size FROM storage.objects ORDER BY bucket, key");
+        const drogon::orm::Result result =
+            client->execSqlSync("SELECT bucket, key, sha512, size FROM storage.objects ORDER BY bucket, key");
         rows.reserve(result.size());
-        for (const auto& row : result) {
+        for (const drogon::orm::Row& row : result) {
             Row r;
             r.bucket = row["bucket"].template as<std::string>();
             r.key = row["key"].template as<std::string>();
@@ -585,7 +586,7 @@ int backupGarage(const std::string& t_base_dir) {
     }
 
     std::uintmax_t total_bytes = 0;
-    for (const auto& r : rows) {
+    for (const Row& r : rows) {
         if (r.size > 0) {
             total_bytes += static_cast<std::uintmax_t>(r.size);
         }
@@ -615,7 +616,7 @@ int backupGarage(const std::string& t_base_dir) {
     std::vector<std::string> missing_sample, mismatch_sample;
     ProgressMeter meter(rows.size(), total_bytes);
     size_t current_idx = 0;
-    for (const auto& row : rows) {
+    for (const Row& row : rows) {
         ++current_idx;
         if (row.sha512.size() != 128) {
             ++skipped_mismatch;
@@ -686,7 +687,7 @@ int backupGarage(const std::string& t_base_dir) {
     }
 
     std::string arch = "n/a";
-    if (auto digest = sgrn::utils::computeSha512File(tmp, sgrn::utils::HashEncoding::base64url); digest.hasValue()) {
+    if (const Result<std::string> digest = sgrn::utils::computeSha512File(tmp, sgrn::utils::HashEncoding::base64url); digest.hasValue()) {
         arch = digest.value();
     }
     const std::string artifact = fmt::format("sgrn-bck-{}.garage.tar", stamp);
@@ -765,13 +766,13 @@ int backupGarage(const std::string& t_base_dir) {
         fmt::print("    • Verified & archived : {} objects ({})\n", fetched, formatBytes(carried_bytes));
         if (skipped_missing > 0) {
             fmt::print("    • Missing in Garage   : {} (listed in manifest)\n", skipped_missing);
-            for (const auto& m : missing_sample) {
+            for (const std::string& m : missing_sample) {
                 fmt::print(stderr, "        - {}\n", m);
             }
         }
         if (skipped_mismatch > 0) {
             fmt::print("    • SHA-512 mismatches  : {} (listed in manifest)\n", skipped_mismatch);
-            for (const auto& m : mismatch_sample) {
+            for (const std::string& m : mismatch_sample) {
                 fmt::print(stderr, "        - {}\n", m);
             }
         }
@@ -914,31 +915,32 @@ int verifyKeys(const std::string& t_base_dir) {
     fmt::print("Reconciling encryption keys between SQLite and PostgreSQL...\n");
     const fs::path keys_db = fs::path(t_base_dir) / "keys" / "keys.db";
 
-    auto perm_res = sgrn::datastore::crypto::verifyKeyDbPermissions(keys_db.string());
+    const Result<void> perm_res = sgrn::datastore::crypto::verifyKeyDbPermissions(keys_db.string());
     if (perm_res.hasError()) {
         fmt::print(stderr, "✗ Key DB permissions check failed: {}\n", perm_res.error());
         return 1;
     }
 
-    auto provider_res = sgrn::datastore::crypto::SqliteKeyProvider::open(keys_db.string());
+    Result<std::unique_ptr<sgrn::datastore::crypto::SqliteKeyProvider>> provider_res =
+        sgrn::datastore::crypto::SqliteKeyProvider::open(keys_db.string());
     if (provider_res.hasError()) {
         fmt::print(stderr, "✗ Cannot open key store: {}\n", provider_res.error());
         return 1;
     }
-    auto provider = std::move(provider_res.value());
+    const std::unique_ptr<sgrn::datastore::crypto::SqliteKeyProvider> provider = std::move(provider_res.value());
 
-    auto keys_res = provider->listForReconcile();
+    const Result<std::vector<sgrn::utils::crypto::KeyRecord>> keys_res = provider->listForReconcile();
     if (keys_res.hasError()) {
         fmt::print(stderr, "✗ Failed to list keys from key store: {}\n", keys_res.error());
         return 1;
     }
-    const auto& keys = keys_res.value();
+    const std::vector<sgrn::utils::crypto::KeyRecord>& keys = keys_res.value();
 
     std::unordered_map<std::string, const sgrn::utils::crypto::KeyRecord*> key_map;
     int active_keys = 0;
     int pending_keys = 0;
     int shredded_keys = 0;
-    for (const auto& k : keys) {
+    for (const sgrn::utils::crypto::KeyRecord& k : keys) {
         key_map[k.key_id] = &k;
         if (k.status == sgrn::utils::crypto::KeyStatus::ACTIVE)
             ++active_keys;
@@ -951,7 +953,7 @@ int verifyKeys(const std::string& t_base_dir) {
     const DbContext ctx = connectDbContext(t_base_dir);
     trantor::EventLoopThread loop_thread;
     loop_thread.run();
-    auto client = drogon::orm::DbClient::newPgClient(ctx.conn, 1, loop_thread.getLoop());
+    const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(ctx.conn, 1, loop_thread.getLoop());
 
     int discrepancies = 0;
     int verified_encrypted_files = 0;
@@ -959,12 +961,12 @@ int verifyKeys(const std::string& t_base_dir) {
     try {
         static constexpr char kBackupFileRowsQuery[] = "SELECT id, name, key_id, is_encrypted, created_at FROM storage.files "
                                                        "WHERE is_encrypted = true OR key_id IS NOT NULL";
-        auto file_rows = client->execSqlSync(kBackupFileRowsQuery);
+        const drogon::orm::Result file_rows = client->execSqlSync(kBackupFileRowsQuery);
 
         std::unordered_set<std::string> referenced_key_ids;
 
-        for (const auto& row : file_rows) {
-            const auto file = sgrn::orm::fromRow<BackupFileRow, kBackupFileRowsQuery>(row);
+        for (const drogon::orm::Row& row : file_rows) {
+            const BackupFileRow file = sgrn::orm::fromRow<BackupFileRow, kBackupFileRowsQuery>(row);
             const int64_t fid = file.id;
             const std::string& fname = file.name;
             const bool is_enc = file.is_encrypted;
@@ -979,7 +981,7 @@ int verifyKeys(const std::string& t_base_dir) {
 
             if (has_key_id) {
                 referenced_key_ids.insert(kid);
-                auto it = key_map.find(kid);
+                const std::unordered_map<std::string, const sgrn::utils::crypto::KeyRecord*>::const_iterator it = key_map.find(kid);
                 if (it == key_map.end()) {
                     fmt::print(stderr, "✗ File id={} ('{}') references key_id '{}' which is missing from SQLite!\n", fid, fname, kid);
                     ++discrepancies;
@@ -992,7 +994,7 @@ int verifyKeys(const std::string& t_base_dir) {
         }
 
         // Check active keys in SQLite with no file row
-        for (const auto& k : keys) {
+        for (const sgrn::utils::crypto::KeyRecord& k : keys) {
             if (k.status == sgrn::utils::crypto::KeyStatus::ACTIVE) {
                 if (!k.file_id.has_value() || referenced_key_ids.find(k.key_id) == referenced_key_ids.end()) {
                     fmt::print("! Warning: Active key '{}' has no corresponding row in storage.files\n", k.key_id);

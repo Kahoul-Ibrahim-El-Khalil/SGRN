@@ -156,7 +156,7 @@ StorageScope StorageService::parseScope(const std::string& t_scope_str) {
 
 Task<Result<ScopeContext, BackendError>> StorageService::resolveScopeSession(
     const ::sgrn::datastore::auth::SessionClaims& t_session, StorageScope t_scope, const std::string& t_path) {
-    auto db_res = getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
     CO_RETURN_IF(!db_res.has_value(), db_res.error());
 
     co_return co_await helpers::resolveScopeSession(db_res.value(), t_session, t_scope, t_path);
@@ -168,13 +168,13 @@ Task<Result<ScopeContext, BackendError>> StorageService::resolveScopeSession(
 
 Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
     ::sgrn::datastore::auth::SessionClaims t_session, std::string t_scope, std::string t_file_path, std::string t_range_header) {
-    auto db_res = getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
     if (!db_res.has_value())
         co_return sgrn::createTypedResponse(BackendErrorResponse{db_res.error()});
     drogon::orm::DbClientPtr sp_db_client = db_res.value();
 
     StorageScope parsed_scope = parseScope(t_scope);
-    auto scope_res = co_await resolveScopeSession(t_session, parsed_scope, t_file_path);
+    Result<ScopeContext, BackendError> scope_res = co_await resolveScopeSession(t_session, parsed_scope, t_file_path);
     if (scope_res.hasError()) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{scope_res.error()});
     }
@@ -188,27 +188,27 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
         co_return createTypedResponse(BackendErrorResponse{"Cannot download a directory", drogon::k400BadRequest});
     }
 
-    auto record_res = co_await helpers::fetchFileRecord(sp_db_client, *scope_res);
+    Result<UserFileRecord, BackendError> record_res = co_await helpers::fetchFileRecord(sp_db_client, *scope_res);
     if (record_res.hasError()) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{record_res.error()});
     }
 
-    auto part_rows = co_await sp_db_client->execSqlCoro(kPartObjectKeysQuery, record_res->id);
+    drogon::orm::Result part_rows = co_await sp_db_client->execSqlCoro(kPartObjectKeysQuery, record_res->id);
 
     if (part_rows.empty()) {
         co_return createTypedResponse(BackendErrorResponse{"File storage object not found", drogon::k404NotFound});
     }
 
-    auto s3_res = S3Client();
+    Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res = S3Client();
     if (s3_res.hasError()) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{s3_res.error()});
     }
-    auto* s3 = s3_res.value();
+    sgrn::datastore::plugins::aws::S3Client* s3 = s3_res.value();
 
     std::string file_data;
     const std::string bucket = currentStorageConfig().default_bucket;
-    for (const auto& prow : sgrn::orm::fromResult<ObjectKeyRow, kPartObjectKeysQuery>(part_rows)) {
-        auto chunk_res = co_await s3->getObjectResponse(bucket, prow.key);
+    for (const ObjectKeyRow& prow : sgrn::orm::fromResult<ObjectKeyRow, kPartObjectKeysQuery>(part_rows)) {
+        Result<sgrn::datastore::plugins::aws::S3Response, BackendError> chunk_res = co_await s3->getObjectResponse(bucket, prow.key);
         if (chunk_res.hasError()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{chunk_res.error()});
         }
@@ -229,20 +229,20 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
         if (!record_res->key_id.has_value() || record_res->key_id->empty()) {
             co_return createTypedResponse(BackendErrorResponse{"File is marked encrypted but has no key", drogon::k500InternalServerError});
         }
-        auto key_store = sgrn::datastore::crypto::getKeyStore();
+        sgrn::datastore::crypto::SqliteKeyProvider* key_store = sgrn::datastore::crypto::getKeyStore();
         if (!key_store) {
             co_return createTypedResponse(BackendErrorResponse{"Key store unavailable", drogon::k500InternalServerError});
         }
-        auto key_res = key_store->get(*record_res->key_id);
+        Result<sgrn::utils::crypto::KeyRecord> key_res = key_store->get(*record_res->key_id);
         if (key_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{"Failed to retrieve file decryption key", drogon::k500InternalServerError});
         }
-        const auto& key_rec = key_res.value();
+        const sgrn::utils::crypto::KeyRecord& key_rec = key_res.value();
         std::span<const uint8_t> ct_span(reinterpret_cast<const uint8_t*>(file_data.data()), file_data.size());
 
         if (!t_range_header.empty() && t_range_header.starts_with("bytes=")) {
             std::string range_spec = t_range_header.substr(6);
-            auto dash_pos = range_spec.find('-');
+            std::string::size_type dash_pos = range_spec.find('-');
             if (dash_pos != std::string::npos) {
                 size_t start_byte = 0;
                 size_t end_byte = 0;
@@ -253,7 +253,7 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
                 std::string end_str = range_spec.substr(dash_pos + 1);
 
                 size_t hdr_len = 0;
-                auto hdr_res = sgrn::utils::crypto::StreamHeader::deserialize(ct_span, hdr_len);
+                Result<sgrn::utils::crypto::StreamHeader> hdr_res = sgrn::utils::crypto::StreamHeader::deserialize(ct_span, hdr_len);
                 if (hdr_res.hasError()) {
                     co_return createTypedResponse(
                         BackendErrorResponse{"Corrupted encrypted stream header", drogon::k500InternalServerError});
@@ -271,7 +271,7 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
                     if (end_byte >= total_plain_size)
                         end_byte = total_plain_size - 1;
                     size_t content_length = end_byte - start_byte + 1;
-                    auto range_res =
+                    Result<std::vector<uint8_t>> range_res =
                         sgrn::utils::crypto::decryptRange(ct_span, key_rec.dek, start_byte, content_length, *record_res->key_id);
                     if (range_res.hasError()) {
                         co_return createTypedResponse(BackendErrorResponse{"Range decryption failed", drogon::k500InternalServerError});
@@ -298,7 +298,7 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
         }
 
         // Full file decryption
-        auto dec_res = sgrn::utils::crypto::decryptBuffer(ct_span, key_rec.dek, *record_res->key_id);
+        Result<std::vector<uint8_t>> dec_res = sgrn::utils::crypto::decryptBuffer(ct_span, key_rec.dek, *record_res->key_id);
         if (dec_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{"Decryption failed", drogon::k500InternalServerError});
         }
@@ -311,7 +311,7 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
         size_t start_byte = 0;
         size_t end_byte = total_size > 0 ? total_size - 1 : 0;
 
-        auto dash_pos = range_spec.find('-');
+        std::string::size_type dash_pos = range_spec.find('-');
         if (dash_pos != std::string::npos) {
             std::string start_str = range_spec.substr(0, dash_pos);
             std::string end_str = range_spec.substr(dash_pos + 1);
@@ -368,7 +368,7 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
 Task<HttpResponsePtr> StorageService::handleUploadFileRequest(
     ::sgrn::datastore::auth::SessionClaims t_session, std::string t_scope, std::string t_file_path, const drogon::HttpFile& t_http_file) {
     StorageScope parsed_scope = parseScope(t_scope);
-    auto scope_res = co_await resolveScopeSession(t_session, parsed_scope, t_file_path);
+    Result<ScopeContext, BackendError> scope_res = co_await resolveScopeSession(t_session, parsed_scope, t_file_path);
     if (scope_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{scope_res.error()});
     }
@@ -382,10 +382,10 @@ Task<HttpResponsePtr> StorageService::handleUploadFileRequest(
     // bypass a domain's required-encryption policy.
     if (!scope_res->domain.empty()) {
         const std::string& organisation = t_session.user.organisation;
-        auto db_res = getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
         if (db_res.hasError())
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
-        auto policy = co_await db_res.value()->execSqlCoro(kEncryptionPolicyQuery, organisation, scope_res->domain);
+        drogon::orm::Result policy = co_await db_res.value()->execSqlCoro(kEncryptionPolicyQuery, organisation, scope_res->domain);
         if (policy.empty())
             co_return createTypedResponse(BackendErrorResponse{"Unknown domain", drogon::k404NotFound});
         if (sgrn::orm::fromRow<EncryptionPolicyRow, kEncryptionPolicyQuery>(policy[0]).encryption_policy == "required") {
@@ -410,7 +410,7 @@ Task<HttpResponsePtr> StorageService::handleUploadFileRequest(
         .organisation = t_session.user.organisation,
         .bucket = currentStorageConfig().default_bucket};
 
-    auto r = co_await uploadFile(std::move(t_context), t_http_file);
+    Result<UploadResponse, BackendError> r = co_await uploadFile(std::move(t_context), t_http_file);
     if (r.hasError()) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{r.error()});
     }
@@ -431,14 +431,14 @@ Task<HttpResponsePtr> StorageService::handleGetConstraints(HttpRequestPtr tsp_re
 
 Task<HttpResponsePtr> StorageService::handleCreateDirectoryRequest(
     ::sgrn::datastore::auth::SessionClaims t_session, std::string t_scope, std::string t_path) {
-    auto db_res = getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
     drogon::orm::DbClientPtr sp_db_client = db_res.value();
 
     StorageScope parsed_scope = parseScope(t_scope);
-    auto scope_res = co_await resolveScopeSession(t_session, parsed_scope, t_path);
+    Result<ScopeContext, BackendError> scope_res = co_await resolveScopeSession(t_session, parsed_scope, t_path);
     if (scope_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{scope_res.error()});
     }
@@ -448,8 +448,8 @@ Task<HttpResponsePtr> StorageService::handleCreateDirectoryRequest(
             BackendErrorResponse{"Directory Creation Denied: Write privileges missing for this scope space.", drogon::k403Forbidden});
     }
 
-    auto r = co_await helpers::ensureDirectoryPath(sp_db_client, scope_res->user_id, scope_res->t_automated_service_id,
-        scope_res->t_session_id, scope_res->actual_path, scope_res.value().domain);
+    Result<std::optional<int64_t>, BackendError> r = co_await helpers::ensureDirectoryPath(sp_db_client, scope_res->user_id,
+        scope_res->t_automated_service_id, scope_res->t_session_id, scope_res->actual_path, scope_res.value().domain);
     if (r.hasError()) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{r.error()});
     }
@@ -459,14 +459,14 @@ Task<HttpResponsePtr> StorageService::handleCreateDirectoryRequest(
 
 Task<HttpResponsePtr> StorageService::handleCreateObject(const CreateObjectRequest& t_req) {
     // This is a lower-level API for creating objects directly in the DB
-    auto db_res = getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
     drogon::orm::DbClientPtr sp_db_client = db_res.value();
 
-    auto r = co_await helpers::insertObject(sp_db_client, t_req.bucket, t_req.key, t_req.size, t_req.original_size, t_req.sha512,
-        t_req.is_compressed, t_req.compression_algorithm);
+    Result<int64_t, BackendError> r = co_await helpers::insertObject(sp_db_client, t_req.bucket, t_req.key, t_req.size, t_req.original_size,
+        t_req.sha512, t_req.is_compressed, t_req.compression_algorithm);
 
     if (!r.has_value())
         co_return sgrn::createTypedResponse(BackendErrorResponse{r.error()});
@@ -474,7 +474,7 @@ Task<HttpResponsePtr> StorageService::handleCreateObject(const CreateObjectReque
 }
 
 Task<HttpResponsePtr> StorageService::handleListObjects(int32_t t_automated_service_id) {
-    auto db_res = getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
     if (!db_res.has_value())
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     drogon::orm::DbClientPtr sp_db_client = db_res.value();
@@ -488,10 +488,10 @@ Task<HttpResponsePtr> StorageService::handleListObjects(int32_t t_automated_serv
                                          "WHERE f.automated_service_id = $1 "
                                          "ORDER BY f.created_at DESC";
 
-        auto result = co_await sp_db_client->execSqlCoro(kQuery, t_automated_service_id);
+        drogon::orm::Result result = co_await sp_db_client->execSqlCoro(kQuery, t_automated_service_id);
 
-        auto objects = sgrn::orm::fromResult<ServiceObjectResponse, kQuery>(result);
-        auto json_result = sgrn::json::write(objects);
+        std::vector<ServiceObjectResponse> objects = sgrn::orm::fromResult<ServiceObjectResponse, kQuery>(result);
+        Result<std::string, sgrn::json::JsonError> json_result = sgrn::json::write(objects);
         if (json_result.hasError()) {
             co_return createTypedResponse(
                 BackendErrorResponse{"Failed to serialize object list", k500InternalServerError, "StorageService"});
@@ -505,20 +505,20 @@ Task<HttpResponsePtr> StorageService::handleListObjects(int32_t t_automated_serv
 
 Task<HttpResponsePtr> StorageService::handleMoveObject(
     ::sgrn::datastore::auth::SessionClaims t_session, int32_t t_automated_service_id, std::string t_name, std::string t_new_name) {
-    auto db_res = getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
     if (!db_res.has_value())
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     drogon::orm::DbClientPtr sp_db_client = db_res.value();
 
     try {
         // 1. Fetch the file to move
-        auto file_res = co_await sp_db_client->execSqlCoro(kFilePathQuery, t_automated_service_id, t_name);
+        drogon::orm::Result file_res = co_await sp_db_client->execSqlCoro(kFilePathQuery, t_automated_service_id, t_name);
 
         if (file_res.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"Object not found", k404NotFound});
         }
 
-        const auto file = sgrn::orm::fromRow<FilePathRow, kFilePathQuery>(file_res[0]);
+        const FilePathRow file = sgrn::orm::fromRow<FilePathRow, kFilePathQuery>(file_res[0]);
         const int64_t t_file_id = file.id;
         const std::string& full_path = file.full_path;
 
@@ -527,15 +527,15 @@ Task<HttpResponsePtr> StorageService::handleMoveObject(
         const std::string new_full_path = (last_slash == std::string::npos) ? t_new_name : full_path.substr(0, last_slash + 1) + t_new_name;
 
         // 3. Check for name collision
-        auto collision_res = co_await sp_db_client->execSqlCoro("SELECT 1 FROM storage.files "
-                                                                "WHERE automated_service_id = $1 AND name = $2 AND id <> $3",
+        drogon::orm::Result collision_res = co_await sp_db_client->execSqlCoro("SELECT 1 FROM storage.files "
+                                                                               "WHERE automated_service_id = $1 AND name = $2 AND id <> $3",
             t_automated_service_id, t_new_name, t_file_id);
         if (!collision_res.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"An object with that name already exists", k409Conflict});
         }
 
         // 4. Perform the rename
-        auto update_res = co_await sp_db_client->execSqlCoro(
+        drogon::orm::Result update_res = co_await sp_db_client->execSqlCoro(
             "UPDATE storage.files SET name = $1, full_path = $2 WHERE id = $3", t_new_name, new_full_path, t_file_id);
         if (update_res.affectedRows() == 0) {
             co_return createTypedResponse(BackendErrorResponse{"Rename failed", k500InternalServerError});
@@ -549,29 +549,29 @@ Task<HttpResponsePtr> StorageService::handleMoveObject(
 
 Task<HttpResponsePtr> StorageService::handleDeleteObject(
     ::sgrn::datastore::auth::SessionClaims t_session, int32_t t_automated_service_id, std::string t_name) {
-    auto db_res = getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
 
-    auto tsp_db_client = db_res.value();
+    drogon::orm::DbClientPtr tsp_db_client = db_res.value();
 
     try {
         // 1. Fetch metadata
-        auto meta_res = co_await tsp_db_client->execSqlCoro(kFileObjectQuery, t_automated_service_id, t_name);
+        drogon::orm::Result meta_res = co_await tsp_db_client->execSqlCoro(kFileObjectQuery, t_automated_service_id, t_name);
 
         if (meta_res.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"Object not found", k404NotFound});
         }
 
-        const auto metadata = sgrn::orm::fromRow<FileObjectRow, kFileObjectQuery>(meta_res[0]);
+        const FileObjectRow metadata = sgrn::orm::fromRow<FileObjectRow, kFileObjectQuery>(meta_res[0]);
         const int64_t t_file_id = metadata.id;
         const int64_t object_id = metadata.object_id;
         const std::string& t_bucket = metadata.bucket;
         const std::string& t_key = metadata.key;
 
         // 2. Check whether deleting this file will orphan the object
-        auto ref_res = co_await tsp_db_client->execSqlCoro(kReferenceCountQuery, object_id);
+        drogon::orm::Result ref_res = co_await tsp_db_client->execSqlCoro(kReferenceCountQuery, object_id);
 
         const int64_t ref_count = sgrn::orm::fromRow<ReferenceCountRow, kReferenceCountQuery>(ref_res[0]).cnt;
 
@@ -579,13 +579,13 @@ Task<HttpResponsePtr> StorageService::handleDeleteObject(
 
         // 3. If orphaned, delete from storage first
         if (will_be_orphaned) {
-            auto s3 = drogon::app().getPlugin<sgrn::datastore::plugins::aws::S3Client>();
+            sgrn::datastore::plugins::aws::S3Client* s3 = drogon::app().getPlugin<sgrn::datastore::plugins::aws::S3Client>();
 
             if (!s3) {
                 co_return createTypedResponse(BackendErrorResponse{"Storage backend unavailable", drogon::k503ServiceUnavailable});
             }
 
-            auto s3_res = co_await s3->deleteFile(t_bucket, t_key);
+            Result<void, BackendError> s3_res = co_await s3->deleteFile(t_bucket, t_key);
 
             if (!s3_res.has_value()) {
                 ERROR_LOG("[handleDeleteObject] S3 cleanup failed for {}/{}: {}", t_bucket, t_key, s3_res.error().message);
@@ -596,18 +596,18 @@ Task<HttpResponsePtr> StorageService::handleDeleteObject(
         }
 
         // 4. Crypto-shred if encrypted, then delete file row
-        auto key_rows = co_await tsp_db_client->execSqlCoro(kFileEncryptionQuery, t_file_id);
+        drogon::orm::Result key_rows = co_await tsp_db_client->execSqlCoro(kFileEncryptionQuery, t_file_id);
         if (!key_rows.empty()) {
-            const auto file = sgrn::orm::fromRow<FileEncryptionRow, kFileEncryptionQuery>(key_rows[0]);
+            const FileEncryptionRow file = sgrn::orm::fromRow<FileEncryptionRow, kFileEncryptionQuery>(key_rows[0]);
             if (file.is_encrypted && file.key_id) {
-                auto ks = sgrn::datastore::crypto::getKeyStore();
+                sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore();
                 if (ks) {
                     (void)ks->shred(*file.key_id);
                 }
             }
         }
 
-        auto del_res = co_await tsp_db_client->execSqlCoro("DELETE FROM storage.files WHERE id = $1", t_file_id);
+        drogon::orm::Result del_res = co_await tsp_db_client->execSqlCoro("DELETE FROM storage.files WHERE id = $1", t_file_id);
 
         if (del_res.affectedRows() == 0) {
             co_return createTypedResponse(BackendErrorResponse{"Deletion failed", k500InternalServerError});

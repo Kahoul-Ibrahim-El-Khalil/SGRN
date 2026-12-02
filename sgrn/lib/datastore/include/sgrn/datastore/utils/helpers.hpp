@@ -20,7 +20,7 @@
 
 namespace sgrn
 {
-constexpr const char sgrn_session_token_field_identifier[] = "Authorization";
+constexpr const char kSGRNSessionTokenFieldIdentifier[] = "Authorization";
 
 static std::string db_client_connection_error_message = "Failed to connect to DB client";
 static std::string db_error = "Database error";
@@ -49,13 +49,9 @@ inline void respondWithDbError(const drogon::orm::DrogonDbException& t_e, const 
 inline std::optional<std::string> getBearerToken(const drogon::HttpRequestPtr& tsp_http_req) {
     // 1. Try case-insensitive header lookup
     std::string auth_header = tsp_http_req->getHeader("Authorization");
-    if (auth_header.empty()) {
-        auth_header = tsp_http_req->getHeader("authorization");
-    }
+    RETURN_IF(auth_header.empty(), auth_header = tsp_http_req->getHeader("authorization"));
 
-    if (auth_header.empty()) {
-        return std::nullopt;
-    }
+    RETURN_IF(auth_header.empty(), std::nullopt);
 
     // 2. Check for "Bearer " prefix (case-insensitive)
     const std::string bearer_prefix = "Bearer ";
@@ -93,9 +89,8 @@ inline std::optional<T> extractParameterNumericalValue(const drogon::HttpRequest
     static_assert(std::is_integral_v<T>, "T must be an integral type");
 
     const std::string value_str = tsp_http_req->getParameter(t_parameter_name);
-    if (value_str.empty()) {
-        return std::nullopt;
-    }
+
+    RETURN_IF(value_str.empty(), std::nullopt);
     T value{};
     const char* p_begin = value_str.data();
     const char* p_end = value_str.data() + value_str.size();
@@ -131,9 +126,10 @@ inline std::optional<T> extractHeaderNumericalValue(const drogon::HttpRequestPtr
 
 inline Result<std::string, datastore::BackendError> extractRequiredParam(const drogon::HttpRequestPtr& tsp_req, const std::string& t_name) {
     std::string value = tsp_req->getParameter(t_name);
-    if (value.empty()) {
-        RETURN_ERROR(datastore::BackendError(datastore::BackendErrorKind::Generic, "Application", "Missing required parameter: " + t_name));
-    }
+
+    RETURN_ERROR_IF(value.empty(),
+        datastore::BackendError(datastore::BackendErrorKind::Generic, "Application", "Missing required parameter: " + t_name));
+
     return value;
 }
 
@@ -188,8 +184,9 @@ inline bool emailIsConfiguredPlatformAdmin(const std::string& t_email_raw) {
             };
             if (value.isArray())
                 for (const auto& item : value)
-                    if (matches(item))
+                    if (matches(item)) {
                         return true;
+                    }
             if (matches(value))
                 return true;
         }
@@ -199,16 +196,13 @@ inline bool emailIsConfiguredPlatformAdmin(const std::string& t_email_raw) {
 }
 
 inline const filters::AuthContext* getAuthContext(const drogon::HttpRequestPtr& tsp_req) {
-    if (!tsp_req || !tsp_req->attributes()->find("auth_context")) {
-        return nullptr;
-    }
+    RETURN_IF(!tsp_req || !tsp_req->attributes()->find("auth_context"), nullptr);
+
     return &tsp_req->attributes()->get<filters::AuthContext>("auth_context");
 }
 
 inline bool isPlatformAdmin(const drogon::HttpRequestPtr& tsp_req) {
-    if (!tsp_req) {
-        return false;
-    }
+    RETURN_IF(!tsp_req, false);
 
     if (tsp_req->attributes()->find("auth_context")) {
         const auto& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
@@ -224,18 +218,16 @@ inline bool isPlatformAdmin(const drogon::HttpRequestPtr& tsp_req) {
 }
 
 inline std::string getSessionOrganisation(const drogon::HttpRequestPtr& tsp_req) {
-    if (!tsp_req) {
-        return "";
-    }
+    RETURN_IF(!tsp_req, "");
+
     if (tsp_req->attributes()->find("auth_context")) {
         const auto& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
         if (!auth.user.organisation.empty()) {
             return auth.user.organisation;
         }
     }
-    if (!tsp_req->attributes()->find("session_claims")) {
-        return "";
-    }
+    RETURN_IF(!tsp_req->attributes()->find("session_claims"), "");
+
     return tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user.organisation;
 }
 

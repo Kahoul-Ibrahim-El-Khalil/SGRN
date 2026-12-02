@@ -2,6 +2,7 @@ import react from "@vitejs/plugin-react";
 import path from "path";
 import { defineConfig, type UserConfig } from "vite";
 import { viteSingleFile } from "vite-plugin-singlefile";
+import { datastoreDocsPlugin } from "./vite-plugin-datastore-docs.ts";
 
 // ===========================
 // ⚙️ Vite Configuration
@@ -25,6 +26,7 @@ export default defineConfig(({ command }): UserConfig => {
                     plugins: [["babel-plugin-react-compiler"]],
                 },
             }),
+            datastoreDocsPlugin(path.resolve(__dirname, "../../../documentation/datastore")),
             viteSingleFile(),
         ],
         define: serveOnlyDefine,

@@ -64,7 +64,7 @@ Row exec(PGconn* t_conn, const std::string& t_sql, const std::vector<std::string
     Row out;
     std::vector<const char*> vals;
     vals.reserve(t_params.size());
-    for (const auto& p : t_params)
+    for (const std::string& p : t_params)
         vals.push_back(p.c_str());
     out.res = ::PQexecParams(
         t_conn, t_sql.c_str(), static_cast<int>(t_params.size()), nullptr, vals.empty() ? nullptr : vals.data(), nullptr, nullptr, 0);
@@ -313,12 +313,12 @@ void testConcurrentWriters(PGconn* t_conn, const std::string& t_conninfo) {
             ::PQfinish(conn);
         });
     }
-    for (auto& t : threads)
+    for (std::thread& t : threads)
         t.join();
 
     if (!errors.empty()) {
         ++g_failures;
-        for (const auto& e : errors)
+        for (const std::string& e : errors)
             std::printf("FAIL (writer error): %s\n", e.c_str());
         return;
     }
@@ -395,13 +395,13 @@ void testEd25519Checkpoint(PGconn* t_conn) {
     CHECK_MSG(!last_hash.empty(), "last_hash must not be empty");
 
     // Verify key generator utilities from sgrn/utils/keygen.hpp
-    auto kp_res = sgrn::utils::keygen::generateEd25519KeyPair();
+    const sgrn::Result<sgrn::utils::keygen::Ed25519KeyPair> kp_res = sgrn::utils::keygen::generateEd25519KeyPair();
     CHECK_MSG(kp_res.hasValue(), "sgrn::utils::keygen::generateEd25519KeyPair must succeed");
     if (kp_res.hasValue()) {
         CHECK_MSG(kp_res.value().private_key_hex.size() == 64, "Ed25519 priv key must be 64 hex chars");
         CHECK_MSG(kp_res.value().public_key_hex.size() == 64, "Ed25519 pub key must be 64 hex chars");
     }
-    auto rand_key = sgrn::utils::keygen::generateRandomKeyHex(32);
+    const sgrn::Result<std::string> rand_key = sgrn::utils::keygen::generateRandomKeyHex(32);
     CHECK_MSG(rand_key.hasValue() && rand_key.value().size() == 64, "generateRandomKeyHex must produce 64 hex chars (32 bytes)");
 
     // Generate Ed25519 key pair for checkpointing

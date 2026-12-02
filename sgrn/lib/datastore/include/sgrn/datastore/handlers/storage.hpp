@@ -175,6 +175,7 @@ private:
     // Helper: get-or-create session state. Returns nullptr on alloc failure.
     std::shared_ptr<UploadSessionState> getOrCreateUploadState(
         const std::string& t_upload_id, const std::string& t_mime_type, uint8_t t_compression_level = 3);
+    static bool replaySpooledChunks(UploadSessionState& t_state, const std::string& t_upload_id);
 
     // Helper: remove session state (called on complete/abort).
     void removeUploadState(const std::string& t_upload_id);

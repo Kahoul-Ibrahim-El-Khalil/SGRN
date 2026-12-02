@@ -1,6 +1,7 @@
 #include <sgrn/datastore/session/SessionStore.hpp>
 
 #include <drogon/HttpAppFramework.h>
+#include <sgrn/utils/env.hpp>
 #include <algorithm>
 #include <memory>
 #include <mutex>
@@ -80,25 +81,25 @@ SessionStore& SessionStore::instance() {
 
 Task<void> SessionStore::loadActiveTokens() {
     try {
-        auto db = drogon::app().getDbClient();
+        drogon::orm::DbClientPtr db = drogon::app().getDbClient();
 
         // ── Query 1: active session tokens (session UUID, issued at sign-in) ──────
         // These live in core.sessions and are the short-lived bearer tokens used
         // by both users and automated services after authentication.
-        auto session_res = co_await db->execSqlCoro(kActiveSessionTokensQuery);
+        drogon::orm::Result session_res = co_await db->execSqlCoro(kActiveSessionTokensQuery);
 
         // ── Query 2: public service identity tokens (UUID in automated_services) ──
         // These are the *permanent public identity* of each automated service, NOT
         // session tokens. They are used as the service's credential UUID and are
         // loaded into a sorted vector for O(log n) binary-search rejection of any
         // request claiming to be a service that doesn't exist in our registry.
-        auto service_res = co_await db->execSqlCoro(kPublicServiceTokensQuery);
+        drogon::orm::Result service_res = co_await db->execSqlCoro(kPublicServiceTokensQuery);
 
         std::unique_lock lock(cache_mutex_);
 
         // Populate session active token set (unordered: O(1) lookup)
         active_tokens_.clear();
-        for (const auto& row : sgrn::orm::fromResult<TokenRow, kActiveSessionTokensQuery>(session_res)) {
+        for (const TokenRow& row : sgrn::orm::fromResult<TokenRow, kActiveSessionTokensQuery>(session_res)) {
             if (row.token)
                 active_tokens_.insert(*row.token);
         }
@@ -106,7 +107,7 @@ Task<void> SessionStore::loadActiveTokens() {
         // Populate public service token sorted vector (sorted: O(log n) binary search)
         public_service_tokens_.clear();
         public_service_tokens_.reserve(service_res.size());
-        for (const auto& row : sgrn::orm::fromResult<TokenRow, kPublicServiceTokensQuery>(service_res)) {
+        for (const TokenRow& row : sgrn::orm::fromResult<TokenRow, kPublicServiceTokensQuery>(service_res)) {
             if (row.token)
                 public_service_tokens_.push_back(*row.token);
         }
@@ -120,19 +121,42 @@ Task<void> SessionStore::loadActiveTokens() {
     }
 }
 
+static int64_t sessionIdleTimeoutSeconds() noexcept {
+    static const int64_t kTimeout = std::max<int64_t>(0, sgrn::utils::env::getInt("SGRN_SESSION_IDLE_TIMEOUT_SECONDS", 0));
+    return kTimeout;
+}
+
 Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::getSession(const std::string& token) {
+    const int64_t idle_timeout_s = sessionIdleTimeoutSeconds();
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+
     // 1. Check RAM Cache & Active Token Set (~15ns fast path)
     {
         std::shared_lock lock(cache_mutex_);
-        auto it = ram_cache_.find(token);
+        std::unordered_map<std::string, ::sgrn::datastore::auth::SessionClaims>::iterator it = ram_cache_.find(token);
         if (it != ram_cache_.end()) {
-            co_return it->second;
+            if (idle_timeout_s > 0) {
+                const std::unordered_map<std::string, std::chrono::steady_clock::time_point>::const_iterator ls_it = last_seen_.find(token);
+                if (ls_it != last_seen_.end() &&
+                    std::chrono::duration_cast<std::chrono::seconds>(now - ls_it->second).count() > idle_timeout_s) {
+                    lock.unlock();
+                    co_await revokeSession(token, "idle_timeout");
+                    co_return std::nullopt;
+                }
+            }
+            ::sgrn::datastore::auth::SessionClaims claims = it->second;
+            lock.unlock();
+            if (idle_timeout_s > 0) {
+                std::unique_lock wlock(cache_mutex_);
+                last_seen_[token] = now;
+            }
+            co_return claims;
         }
         // If active tokens have been pre-loaded and token is NOT in active_tokens_, fast-reject (<15ns)
         if (loaded_initial_ && active_tokens_.find(token) == active_tokens_.end()) {
             co_return std::nullopt; // Instant RAM rejection (<15ns), zero DB queries!
         }
-        auto neg_it = negative_cache_.find(token);
+        std::unordered_map<std::string, NegativeEntry>::iterator neg_it = negative_cache_.find(token);
         if (neg_it != negative_cache_.end()) {
             if (std::chrono::steady_clock::now() < neg_it->second.expires_at) {
                 co_return std::nullopt; // Fast negative hit: invalid/expired token
@@ -142,8 +166,8 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::getSes
 
     // 2. Cache miss: Query PostgreSQL core.sessions table
     try {
-        auto db = drogon::app().getDbClient();
-        auto result = co_await db->execSqlCoro(kSessionDataQuery, token);
+        drogon::orm::DbClientPtr db = drogon::app().getDbClient();
+        drogon::orm::Result result = co_await db->execSqlCoro(kSessionDataQuery, token);
 
         if (result.empty()) {
             // Negative caching: record failed token for 60 seconds to prevent DB hammering
@@ -152,7 +176,7 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::getSes
             co_return std::nullopt;
         }
 
-        const auto row = sgrn::orm::fromRow<SessionDataRow, kSessionDataQuery>(result[0]);
+        const SessionDataRow row = sgrn::orm::fromRow<SessionDataRow, kSessionDataQuery>(result[0]);
         if (!row.session_data) {
             std::unique_lock lock(cache_mutex_);
             negative_cache_[token] = {std::chrono::steady_clock::now() + std::chrono::seconds(60)};
@@ -160,7 +184,8 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::getSes
         }
 
         const std::string& raw_json = *row.session_data;
-        auto claims_result = ::sgrn::json::read<::sgrn::datastore::auth::SessionClaims>(raw_json);
+        Result<::sgrn::datastore::auth::SessionClaims, ::sgrn::json::JsonError> claims_result =
+            ::sgrn::json::read<::sgrn::datastore::auth::SessionClaims>(raw_json);
         if (claims_result.hasError()) {
             LOG_ERROR << "SessionStore: failed to parse session_data JSONB into SessionClaims: " << claims_result.error().message;
             // Negative cache it so we don't keep retrying the same bad data
@@ -174,6 +199,7 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::getSes
         negative_cache_.erase(token);
         active_tokens_.insert(token);
         ram_cache_[token] = claims_result.value();
+        last_seen_[token] = std::chrono::steady_clock::now();
         co_return claims_result.value();
     } catch (const std::exception& e) {
         LOG_ERROR << "SessionStore database error: " << e.what();
@@ -197,7 +223,7 @@ void SessionStore::registerServiceToken(const std::string& token) {
     std::unique_lock lock(cache_mutex_);
     // Find the correct sorted insertion position via lower_bound (O(log n)),
     // then insert — preserves sorted order without a full re-sort.
-    auto it = std::lower_bound(public_service_tokens_.begin(), public_service_tokens_.end(), token);
+    std::vector<std::string>::iterator it = std::lower_bound(public_service_tokens_.begin(), public_service_tokens_.end(), token);
     if (it == public_service_tokens_.end() || *it != token) {
         public_service_tokens_.insert(it, token);
         LOG_INFO << "SessionStore: Registered new service token into lookup vector (size=" << public_service_tokens_.size() << ")";
@@ -206,7 +232,7 @@ void SessionStore::registerServiceToken(const std::string& token) {
 
 void SessionStore::deregisterServiceToken(const std::string& token) {
     std::unique_lock lock(cache_mutex_);
-    auto it = std::lower_bound(public_service_tokens_.begin(), public_service_tokens_.end(), token);
+    std::vector<std::string>::iterator it = std::lower_bound(public_service_tokens_.begin(), public_service_tokens_.end(), token);
     if (it != public_service_tokens_.end() && *it == token) {
         public_service_tokens_.erase(it);
         LOG_INFO << "SessionStore: Deregistered service token from lookup vector (size=" << public_service_tokens_.size() << ")";
@@ -216,7 +242,7 @@ void SessionStore::deregisterServiceToken(const std::string& token) {
 Task<bool> SessionStore::storeSession(
     const std::string& token, const ::sgrn::datastore::auth::SessionClaims& session_claims, int32_t user_id, int64_t ttl_seconds) {
     // Serialize SessionClaims to JSON text via Glaze for PostgreSQL jsonb column.
-    auto json_result = ::sgrn::json::write(session_claims);
+    Result<std::string, ::sgrn::json::JsonError> json_result = ::sgrn::json::write(session_claims);
     if (json_result.hasError()) {
         LOG_ERROR << "SessionStore: failed to serialize SessionClaims to JSON: " << json_result.error().message;
         co_return false;
@@ -224,10 +250,11 @@ Task<bool> SessionStore::storeSession(
     std::string raw_json = json_result.value();
 
     try {
-        auto db = drogon::app().getDbClient();
-        auto res = co_await db->execSqlCoro("UPDATE core.sessions SET session_data = $2::jsonb, expires_at = NOW() + ($3 || ' "
-                                            "seconds')::interval WHERE token = $1::uuid AND terminated_at IS NULL",
-            token, raw_json, std::to_string(ttl_seconds));
+        drogon::orm::DbClientPtr db = drogon::app().getDbClient();
+        drogon::orm::Result res =
+            co_await db->execSqlCoro("UPDATE core.sessions SET session_data = $2::jsonb, expires_at = NOW() + ($3 || ' "
+                                     "seconds')::interval WHERE token = $1::uuid AND terminated_at IS NULL",
+                token, raw_json, std::to_string(ttl_seconds));
 
         if (res.affectedRows() == 0) {
             co_await db->execSqlCoro("INSERT INTO core.sessions (token, user_id, ip, session_data, expires_at) "
@@ -241,6 +268,7 @@ Task<bool> SessionStore::storeSession(
             negative_cache_.erase(token);
             active_tokens_.insert(token);
             ram_cache_[token] = session_claims;
+            last_seen_[token] = std::chrono::steady_clock::now();
         }
 
         // Determine event type from actor_type
@@ -265,7 +293,7 @@ Task<void> SessionStore::revokeSession(const std::string& token, std::string ter
     std::optional<::sgrn::datastore::auth::SessionClaims> cached_claims;
     {
         std::shared_lock lock(cache_mutex_);
-        auto it = ram_cache_.find(token);
+        std::unordered_map<std::string, ::sgrn::datastore::auth::SessionClaims>::iterator it = ram_cache_.find(token);
         if (it != ram_cache_.end()) {
             cached_claims = it->second;
         }
@@ -275,7 +303,7 @@ Task<void> SessionStore::revokeSession(const std::string& token, std::string ter
     evictLocal(token);
 
     try {
-        auto db = drogon::app().getDbClient();
+        drogon::orm::DbClientPtr db = drogon::app().getDbClient();
 
         // 3. Stamp terminated_at + reason in PostgreSQL
         co_await db->execSqlCoro(
@@ -301,7 +329,7 @@ Task<void> SessionStore::revokeSession(const std::string& token, std::string ter
         std::string client_ip = "127.0.0.1";
 
         if (cached_claims) {
-            const auto& claims = *cached_claims;
+            const ::sgrn::datastore::auth::SessionClaims& claims = *cached_claims;
             const bool is_service = claims.actor_type == "automated_service" || claims.user.automated_service_id.has_value();
             actor_type = is_service ? "automated_service" : "user";
             payload.session_id = claims.session_id != 0 ? std::optional<int64_t>(claims.session_id) : std::nullopt;
@@ -346,16 +374,14 @@ Task<void> SessionStore::revokeSession(const std::string& token, std::string ter
     } catch (const std::exception& e) {
         LOG_ERROR << "SessionStore revoke error: " << e.what();
     }
-
-    co_return;
 }
 
 Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::refreshSession(const std::string& token) {
     try {
-        auto db = drogon::app().getDbClient();
+        drogon::orm::DbClientPtr db = drogon::app().getDbClient();
 
         // Re-fetch the authoritative session_data from PostgreSQL
-        auto result = co_await db->execSqlCoro(kSessionDataQuery, token);
+        drogon::orm::Result result = co_await db->execSqlCoro(kSessionDataQuery, token);
 
         if (result.empty()) {
             // Session no longer valid — evict stale RAM entry
@@ -363,14 +389,15 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::refres
             co_return std::nullopt;
         }
 
-        const auto row = sgrn::orm::fromRow<SessionDataRow, kSessionDataQuery>(result[0]);
+        const SessionDataRow row = sgrn::orm::fromRow<SessionDataRow, kSessionDataQuery>(result[0]);
         if (!row.session_data) {
             evictLocal(token);
             co_return std::nullopt;
         }
 
         const std::string& raw_json = *row.session_data;
-        auto claims_result = ::sgrn::json::read<::sgrn::datastore::auth::SessionClaims>(raw_json);
+        Result<::sgrn::datastore::auth::SessionClaims, ::sgrn::json::JsonError> claims_result =
+            ::sgrn::json::read<::sgrn::datastore::auth::SessionClaims>(raw_json);
         if (claims_result.hasError()) {
             LOG_ERROR << "SessionStore::refreshSession: failed to parse session_data into SessionClaims: " << claims_result.error().message;
             co_return std::nullopt;
@@ -397,13 +424,14 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::refres
 void SessionStore::evictLocal(const std::string& token) {
     std::unique_lock lock(cache_mutex_);
     ram_cache_.erase(token);
+    last_seen_.erase(token);
     negative_cache_.erase(token);
     active_tokens_.erase(token);
 }
 
 Task<void> SessionStore::pgNotify(const std::string& action, const std::string& token) {
     try {
-        auto db = drogon::app().getDbClient();
+        drogon::orm::DbClientPtr db = drogon::app().getDbClient();
         // 1. Insert into the polling table — reliable cross-instance delivery
         //    even if the libpq NOTIFY channel is missed (pool connection recycling).
         co_await db->execSqlCoro("INSERT INTO core.session_notify_queue (action, token) VALUES ($1, $2)", action, token);
@@ -434,7 +462,7 @@ void SessionStore::startPgListener() {
         drogon::async_run([this]() -> Task<void> {
             try {
                 // Use the same connection string as the pool but get a dedicated client
-                auto listen_db = drogon::app().getDbClient();
+                drogon::orm::DbClientPtr listen_db = drogon::app().getDbClient();
 
                 co_await listen_db->execSqlCoro("LISTEN sgrn_session_events");
                 LOG_INFO << "SessionStore: Subscribed to LISTEN sgrn_session_events";
@@ -446,17 +474,19 @@ void SessionStore::startPgListener() {
                 while (true) {
                     co_await drogon::sleepCoro(drogon::app().getLoop(), 0.5);
 
-                    auto rows = co_await listen_db->execSqlCoro("SELECT pg_notification_queue_usage() AS q"); // ping keeps connection alive
+                    drogon::orm::Result rows =
+                        co_await listen_db->execSqlCoro("SELECT pg_notification_queue_usage() AS q"); // ping keeps connection alive
 
                     // Process any pending notifications by checking the session
                     // events channel. Drogon wraps libpq so raw PQnotifies() isn't
                     // directly accessible here — we rely on the pg_notify trigger
                     // path writing into a dedicated events table that we poll.
-                    auto events = co_await listen_db->execSqlCoro("DELETE FROM core.session_notify_queue WHERE id IN ("
-                                                                  "  SELECT id FROM core.session_notify_queue ORDER BY id LIMIT 50"
-                                                                  ") RETURNING action, token");
+                    drogon::orm::Result events =
+                        co_await listen_db->execSqlCoro("DELETE FROM core.session_notify_queue WHERE id IN ("
+                                                        "  SELECT id FROM core.session_notify_queue ORDER BY id LIMIT 50"
+                                                        ") RETURNING action, token");
 
-                    for (const auto& row : sgrn::orm::fromResultByName<SessionNotificationRow>(events)) {
+                    for (const SessionNotificationRow& row : sgrn::orm::fromResultByName<SessionNotificationRow>(events)) {
                         const std::string& action = row.action;
                         const std::string& tok = row.token;
 
@@ -465,7 +495,7 @@ void SessionStore::startPgListener() {
                             // eviction so stale level entries don't linger in memory.
                             {
                                 std::shared_lock rlock(cache_mutex_);
-                                auto it = ram_cache_.find(tok);
+                                std::unordered_map<std::string, ::sgrn::datastore::auth::SessionClaims>::iterator it = ram_cache_.find(tok);
                                 if (it != ram_cache_.end()) {
                                     const ::sgrn::datastore::auth::SessionClaims& c = it->second;
                                     if (c.actor_type == "user" && c.user.id != 0) {
@@ -480,15 +510,16 @@ void SessionStore::startPgListener() {
                             // Also invalidate the admin-level cache so the next request
                             // re-resolves the user's level from the DB.
                             try {
-                                auto res = co_await listen_db->execSqlCoro(kSessionDataQuery, tok);
+                                drogon::orm::Result res = co_await listen_db->execSqlCoro(kSessionDataQuery, tok);
                                 if (!res.empty()) {
-                                    const auto session_row = sgrn::orm::fromRow<SessionDataRow, kSessionDataQuery>(res[0]);
+                                    const SessionDataRow session_row = sgrn::orm::fromRow<SessionDataRow, kSessionDataQuery>(res[0]);
                                     if (!session_row.session_data) {
                                         evictLocal(tok);
                                         continue;
                                     }
                                     const std::string& raw = *session_row.session_data;
-                                    auto claims_result = ::sgrn::json::read<::sgrn::datastore::auth::SessionClaims>(raw);
+                                    Result<::sgrn::datastore::auth::SessionClaims, ::sgrn::json::JsonError> claims_result =
+                                        ::sgrn::json::read<::sgrn::datastore::auth::SessionClaims>(raw);
                                     if (claims_result.hasError()) {
                                         LOG_ERROR << "SessionStore: failed to parse session_data into SessionClaims: "
                                                   << claims_result.error().message;
@@ -497,7 +528,8 @@ void SessionStore::startPgListener() {
                                         // Invalidate admin-level cache before updating RAM cache
                                         {
                                             std::shared_lock lock(cache_mutex_);
-                                            auto it = ram_cache_.find(tok);
+                                            std::unordered_map<std::string, ::sgrn::datastore::auth::SessionClaims>::iterator it =
+                                                ram_cache_.find(tok);
                                             if (it != ram_cache_.end() && it->second.actor_type == "user" && it->second.user.id != 0) {
                                                 sgrn::datastore::filters::AdminLevelCache::instance().invalidateUser(it->second.user.id);
                                             }
@@ -530,7 +562,7 @@ void SessionStore::startPgListener() {
 Task<std::vector<ActiveSession>> SessionStore::getActiveSessions() {
     std::vector<ActiveSession> sessions;
     try {
-        auto db = drogon::app().getDbClient();
+        drogon::orm::DbClientPtr db = drogon::app().getDbClient();
         static constexpr char kQuery[] = "SELECT s.token::text AS token, s.user_id, s.automated_service_id, s.ip::text AS ip, "
                                          "s.created_at::text AS created_at, s.expires_at::text AS expires_at, "
                                          "u.email AS user_email, u.organisation AS user_organisation, "
@@ -540,9 +572,9 @@ Task<std::vector<ActiveSession>> SessionStore::getActiveSessions() {
                                          "LEFT JOIN core.automated_services a ON a.id = s.automated_service_id "
                                          "WHERE s.terminated_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > NOW()) "
                                          "ORDER BY s.created_at DESC";
-        auto res = co_await db->execSqlCoro(kQuery);
+        drogon::orm::Result res = co_await db->execSqlCoro(kQuery);
 
-        for (const auto& row : sgrn::orm::fromResult<ActiveSessionRow, kQuery>(res)) {
+        for (const ActiveSessionRow& row : sgrn::orm::fromResult<ActiveSessionRow, kQuery>(res)) {
             const bool is_service = !row.user_id;
             sessions.push_back({row.token, row.user_id, row.automated_service_id, row.ip.value_or("127.0.0.1"), row.created_at.value_or(""),
                 row.expires_at.value_or(""), is_service ? "automated_service" : "user",

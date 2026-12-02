@@ -29,6 +29,7 @@
 #include <json/json.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
@@ -466,7 +467,7 @@ using drogon::Task;
 
 template <typename Outcome>
 Task<typename Outcome::value_type> s3unwrap(Task<Outcome> t_task) {
-    auto res = co_await std::move(t_task);
+    Outcome res = co_await std::move(t_task);
     if (res.hasError()) {
         throw S3UpstreamError(res.error().message);
     }
@@ -475,11 +476,10 @@ Task<typename Outcome::value_type> s3unwrap(Task<Outcome> t_task) {
 
 template <typename Outcome>
 [[maybe_unused]] Task<void> s3check(Task<Outcome> t_task) {
-    auto res = co_await std::move(t_task);
+    Outcome res = co_await std::move(t_task);
     if (res.hasError()) {
         throw S3UpstreamError(res.error().message);
     }
-    co_return;
 }
 
 inline std::string defaultBucket() {
@@ -499,8 +499,8 @@ inline ::sgrn::datastore::plugins::aws::S3Client* s3plugin() {
 }
 
 inline std::string queryParam(const drogon::HttpRequestPtr& tsp_req, const std::string& t_key, const std::string& t_dflt) {
-    const auto& params = tsp_req->getParameters();
-    const auto it = params.find(t_key);
+    const drogon::SafeStringMap<std::string>& params = tsp_req->getParameters();
+    const drogon::SafeStringMap<std::string>::const_iterator it = params.find(t_key);
     return it == params.end() ? t_dflt : it->second;
 }
 
@@ -601,14 +601,23 @@ struct FormatConflictResponse {
     std::string hint;
 };
 
+// Keys under these prefixes are owned by other subsystems (extracted OCR/index
+// text lives at indexing/content/<sha512>) and are never purge candidates.
+inline bool isReservedKey(std::string_view t_key) {
+    static constexpr std::array<std::string_view, 1> kReserved{{"indexing/content/"}};
+    return std::any_of(
+        kReserved.begin(), kReserved.end(), [&](std::string_view t_prefix) { return t_key.substr(0, t_prefix.size()) == t_prefix; });
+}
+
 // Page through ListObjectsV2 (server-side prefix filter) up to max_pages.
 inline Task<GarageScan> scanBucketKeys(
     ::sgrn::datastore::plugins::aws::S3Client* s3, const std::string& t_bucket, const std::string& t_prefix, uint32_t t_max_pages) {
     GarageScan scan;
     std::string token;
     for (uint32_t page = 0; page < t_max_pages; ++page) {
-        const auto res = co_await s3unwrap(s3->listObjects(t_bucket, t_prefix, token, 1000));
-        for (const auto& obj : res.objects) {
+        const ::sgrn::datastore::plugins::aws::S3ListObjectsResult res =
+            co_await s3unwrap(s3->listObjects(t_bucket, t_prefix, token, 1000));
+        for (const ::sgrn::datastore::plugins::aws::S3ObjectSummary& obj : res.objects) {
             GarageKey k;
             k.key = obj.key;
             k.size = obj.size;

@@ -191,7 +191,7 @@ inline SessionActor sessionActor(const ::sgrn::datastore::auth::SessionClaims& t
 
 inline SessionActor sessionActor(const drogon::HttpRequestPtr& t_req) {
     if (t_req && t_req->attributes()->find("auth_context")) {
-        const auto& auth = t_req->attributes()->get<filters::AuthContext>("auth_context");
+        const filters::AuthContext& auth = t_req->attributes()->get<filters::AuthContext>("auth_context");
         SessionActor a;
         if (auth.automated_service_id.has_value()) {
             a.service_id = auth.automated_service_id;
@@ -217,7 +217,7 @@ inline std::string uploadIdFromRequest(const drogon::HttpRequestPtr& t_req, Uplo
     }
 
     if (t_source != UploadIdSource::Query) {
-        auto req_res = parseTypedRequest<UploadCompleteRequest>(t_req);
+        sgrn::Result<UploadCompleteRequest, std::string> req_res = parseTypedRequest<UploadCompleteRequest>(t_req);
         return req_res.hasError() ? std::string{} : req_res->upload_id;
     }
     return {};
@@ -275,16 +275,16 @@ inline Task<Result<int64_t, BackendError>> flushSegment(sgrn::datastore::plugins
     const int64_t compressed_size = static_cast<int64_t>(seg_data.size());
 
     // Push segment to Garage
-    auto put_res = co_await s3->uploadFromMemory(bucket, seg_key, seg_data, mime_type);
+    Result<void, BackendError> put_res = co_await s3->uploadFromMemory(bucket, seg_key, seg_data, mime_type);
     CO_RETURN_ERROR_IF(put_res.hasError(), put_res.error());
 
     // original_size for a provisional segment is not known yet (we only know
     // total original_size at complete time). We store compressed_size as a
     // placeholder; it is corrected after the rename in handleCompleteUploadSession.
     // Compute SHA-512 of the compressed segment data as a placeholder.
-    auto sha512_res = helpers::computeSha512InMemory(seg_data);
+    Result<std::string, BackendError> sha512_res = helpers::computeSha512InMemory(seg_data);
     CO_RETURN_ERROR_IF(sha512_res.hasError(), sha512_res.error());
-    auto obj_res = co_await helpers::insertObject(db, bucket, seg_key, static_cast<size_t>(compressed_size),
+    Result<int64_t, BackendError> obj_res = co_await helpers::insertObject(db, bucket, seg_key, static_cast<size_t>(compressed_size),
         static_cast<size_t>(compressed_size), *sha512_res, compressed, compressed ? std::optional<std::string>{"zstd"} : std::nullopt,
         compressed ? static_cast<std::optional<uint8_t>>(kCompressionLevel) : std::nullopt);
     co_return obj_res;

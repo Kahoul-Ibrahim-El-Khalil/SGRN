@@ -80,7 +80,7 @@ std::string DatastoreShell::as_createUser(const std::string& t_first, const std:
     u.password = t_password;
     u.organisation = t_org;
     u.status = t_status;
-    auto r = client_->registerUser(u);
+    Result<std::string, std::string> r = client_->registerUser(u);
 
     RETURN_IF(r.hasError(), "error: " + r.error());
     return r.value();
@@ -96,7 +96,7 @@ std::string DatastoreShell::as_createService(const std::string& t_name, const st
     sgrn::datastore::client::NewService s;
     s.name = t_name;
     s.organisation = t_org;
-    auto r = client_->registerService(s);
+    Result<sgrn::datastore::client::ServiceCredentials, std::string> r = client_->registerService(s);
 
     RETURN_IF(r.hasError(), "error: " + r.error());
 
@@ -110,11 +110,11 @@ void DatastoreShell::as_listServices() {
 std::string DatastoreShell::as_rotateServiceToken(const std::string& t_name_or_id) {
     if (!client_)
         return "error: not connected";
-    auto id = resolveServiceId(t_name_or_id);
+    Result<int64_t> id = resolveServiceId(t_name_or_id);
 
     RETURN_IF(id.hasError(), "error: " + id.error());
 
-    auto r = client_->rotateServiceToken(id.value());
+    Result<sgrn::datastore::client::ServiceCredentials, std::string> r = client_->rotateServiceToken(id.value());
 
     RETURN_IF(r.hasError(), "error: " + r.error());
     return fmt::format("{} | token: {} secret: {}", r.value().message, r.value().token, r.value().token_secret);
@@ -135,21 +135,21 @@ void DatastoreShell::as_listStatuses(const std::string& t_org) {
 std::string DatastoreShell::as_whoami() {
     if (!client_)
         return "error: not connected";
-    auto r = client_->userInfoJson();
+    Result<std::string, std::string> r = client_->userInfoJson();
     return r.hasError() ? "error: " + r.error() : r.value();
 }
 
 std::string DatastoreShell::as_storageStats() {
     if (!client_)
         return "error: not connected";
-    auto r = client_->storageStatsJson();
+    Result<std::string, std::string> r = client_->storageStatsJson();
     return r.hasError() ? "error: " + r.error() : r.value();
 }
 
 std::string DatastoreShell::as_storageInfo() {
     if (!client_)
         return "error: not connected";
-    auto r = client_->storageConstraintsJson();
+    Result<std::string, std::string> r = client_->storageConstraintsJson();
     return r.hasError() ? "error: " + r.error() : r.value();
 }
 
@@ -183,7 +183,7 @@ std::string DatastoreShell::as_cat(const std::string& t_remote_path) {
         return "";
     }
     const std::string path = normalizePath(t_remote_path);
-    auto r = client_->doDownload(path, scope_);
+    sgrn::datastore::client::DatastoreClient::DownloadResult r = client_->doDownload(path, scope_);
     if (!r.ok) {
         fmt::print(stderr, "cat: {}: {}\n", path, r.message.empty() ? "download failed" : r.message);
         return "";
@@ -212,7 +212,7 @@ std::string DatastoreShell::as_rput(const std::string& t_local, const std::strin
     if (t_encrypt) {
         args.push_back("--encrypt");
     }
-    auto result = cmdRput(args);
+    Result<void> result = cmdRput(args);
     return result.hasError() ? "error: " + result.error() : "ok";
 }
 
@@ -221,28 +221,28 @@ std::string DatastoreShell::as_rput(const std::string& t_local, const std::strin
 std::string DatastoreShell::as_sessions() {
     if (!client_)
         return "error: not connected";
-    auto r = client_->listActiveSessionsJson();
+    Result<std::string, std::string> r = client_->listActiveSessionsJson();
     return r.hasError() ? "error: " + r.error() : r.value();
 }
 
 std::string DatastoreShell::as_webhooks() {
     if (!client_)
         return "error: not connected";
-    auto r = client_->listWebhooksJson();
+    Result<std::string, std::string> r = client_->listWebhooksJson();
     return r.hasError() ? "error: " + r.error() : r.value();
 }
 
 std::string DatastoreShell::as_webhookAdd(const std::string& t_url, const std::string& t_secret) {
     if (!client_)
         return "error: not connected";
-    auto r = client_->registerWebhookJson(t_url, t_secret);
+    Result<std::string, std::string> r = client_->registerWebhookJson(t_url, t_secret);
     return r.hasError() ? "error: " + r.error() : r.value();
 }
 
 std::string DatastoreShell::as_webhookDel(int32_t t_id) {
     RETURN_IF(!client_, "error: not connected");
 
-    auto r = client_->deleteWebhookJson(t_id);
+    Result<std::string, std::string> r = client_->deleteWebhookJson(t_id);
 
     return r.hasError() ? "error: " + r.error() : r.value();
 }

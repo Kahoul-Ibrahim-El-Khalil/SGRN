@@ -30,7 +30,7 @@ std::string getDefaultKeyDbPath(const std::string& t_base_dir) {
     return (fs::path(sgrn::utils::filesystem::expandUserPath("~/.sgrn")) / "keys" / "keys.db").string();
 }
 
-::sgrn::Result<void> initKeyStore(const KeyStoreConfig& t_config) {
+Result<void> initKeyStore(const KeyStoreConfig& t_config) {
     std::lock_guard lock(g_key_store_mutex);
 
     if (g_key_store_instance) {
@@ -49,13 +49,13 @@ std::string getDefaultKeyDbPath(const std::string& t_base_dir) {
         eff_pg = sgrn::utils::env::get("PGDATA", "");
     }
 
-    auto iso_res = verifyKeyDbIsolation(effective_path, eff_garage, eff_pg);
+    const Result<void> iso_res = verifyKeyDbIsolation(effective_path, eff_garage, eff_pg);
     if (iso_res.hasError()) {
         SGRN_ERROR("KeyStore", "Key DB isolation check failed: {}", iso_res.error());
         return ::sgrn::Error(iso_res.error());
     }
 
-    auto provider_res = SqliteKeyProvider::open(effective_path, t_config.chunk_size);
+    Result<std::unique_ptr<SqliteKeyProvider>> provider_res = SqliteKeyProvider::open(effective_path, t_config.chunk_size);
     if (provider_res.hasError()) {
         SGRN_ERROR("KeyStore", "Failed to open key store at {}: {}", effective_path, provider_res.error());
         return ::sgrn::Error(provider_res.error());
@@ -66,7 +66,7 @@ std::string getDefaultKeyDbPath(const std::string& t_base_dir) {
     return {};
 }
 
-::sgrn::Result<void> initKeyStore(
+Result<void> initKeyStore(
     const std::string& t_db_path, const std::string& t_garage_data_dir, const std::string& t_postgres_data_dir, uint32_t t_chunk_size) {
     return initKeyStore(KeyStoreConfig{
         .db_path = t_db_path,

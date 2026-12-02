@@ -7,7 +7,9 @@
 
 #include <fmt/format.h>
 #include <sgrn/datastore/wire/admin.hpp>
+#include <sgrn/datastore/wire/indexing.hpp>
 #include <sgrn/datastore/wire/storage.hpp>
+#include <sgrn/utils/encoding.hpp>
 #include <sgrn/utils/glaze.hpp>
 #include <stdexcept>
 
@@ -50,6 +52,44 @@ using ServiceEntry = ::sgrn::datastore::admin::ServiceEntry;
 using NewUser = ::sgrn::datastore::admin::NewUser;
 using NewService = ::sgrn::datastore::admin::NewService;
 using ServiceCredentials = ::sgrn::datastore::admin::ServiceCredentials;
+
+using PresignedUrlResponse = ::sgrn::datastore::storage::PresignedUrlResponse;
+using BulkActionItem = ::sgrn::datastore::storage::BulkActionItem;
+using BulkActionRequest = ::sgrn::datastore::storage::BulkActionRequest;
+using BulkActionResponse = ::sgrn::datastore::storage::BulkActionResponse;
+using StorageFormatEntry = ::sgrn::datastore::storage::StorageFormatEntry;
+
+using IndexingScopeRequest = ::sgrn::datastore::indexing::IndexingScopeRequest;
+using IndexFileRequest = ::sgrn::datastore::indexing::IndexFileRequest;
+using IndexPendingRequest = ::sgrn::datastore::indexing::IndexPendingRequest;
+using IndexedDocumentSummary = ::sgrn::datastore::indexing::IndexedDocumentSummary;
+using BootstrapResult = ::sgrn::datastore::indexing::BootstrapResult;
+using BatchIndexResult = ::sgrn::datastore::indexing::BatchIndexResult;
+using IndexingStatusCounts = ::sgrn::datastore::indexing::IndexingStatusCounts;
+using IndexingStatusResponse = ::sgrn::datastore::indexing::IndexingStatusResponse;
+using SearchRequest = ::sgrn::datastore::indexing::SearchRequest;
+using SearchHit = ::sgrn::datastore::indexing::SearchHit;
+using SearchResponse = ::sgrn::datastore::indexing::SearchResponse;
+using IndexedDocumentContent = ::sgrn::datastore::indexing::IndexedDocumentContent;
+
+using OrganisationRow = ::sgrn::datastore::admin::OrganisationRow;
+using CreateOrganisationAdminPayload = ::sgrn::datastore::admin::CreateOrganisationAdminPayload;
+using CreateOrganisationRequest = ::sgrn::datastore::admin::CreateOrganisationRequest;
+using UpdateOrganisationRequest = ::sgrn::datastore::admin::UpdateOrganisationRequest;
+using OrganisationListResponse = ::sgrn::datastore::admin::OrganisationListResponse;
+using OrganisationCreatedResponse = ::sgrn::datastore::admin::OrganisationCreatedResponse;
+using RenameDomainRequest = ::sgrn::datastore::admin::RenameDomainRequest;
+using RenameDomainResponse = ::sgrn::datastore::admin::RenameDomainResponse;
+using MoveDomainRequest = ::sgrn::datastore::admin::MoveDomainRequest;
+using MoveDomainResponse = ::sgrn::datastore::admin::MoveDomainResponse;
+using SetStatusRequest = ::sgrn::datastore::admin::SetStatusRequest;
+using ResetPasswordRequest = ::sgrn::datastore::admin::ResetPasswordRequest;
+using UpdateServiceMetadataRequest = ::sgrn::datastore::admin::UpdateServiceMetadataRequest;
+using QuotaUpdateRequest = ::sgrn::datastore::admin::QuotaUpdateRequest;
+using AuditVerificationResponse = ::sgrn::datastore::admin::AuditVerificationResponse;
+using AuditLogEntry = ::sgrn::datastore::admin::AuditLogEntry;
+using AuditLogsResponse = ::sgrn::datastore::admin::AuditLogsResponse;
+using AuditPurgeResponse = ::sgrn::datastore::admin::AuditPurgeResponse;
 
 /// {id, name} list entry. Ids are kept as strings because the generated CRUD
 /// views may stringify them.
@@ -112,21 +152,7 @@ inline std::string driveItemTypeToString(DriveItemType t_type) {
 }
 
 inline std::string urlEncodeComponent(const std::string& t_input) {
-    static constexpr char hex[] = "0123456789ABCDEF";
-    std::string out;
-    out.reserve(t_input.size() * 3);
-    for (unsigned char c : t_input) {
-        const bool safe = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
-                          c == '~' || c == '/' || c == ':';
-        if (safe) {
-            out.push_back(static_cast<char>(c));
-        } else {
-            out.push_back('%');
-            out.push_back(hex[(c >> 4) & 0x0F]);
-            out.push_back(hex[c & 0x0F]);
-        }
-    }
-    return out;
+    return sgrn::utils::encoding::uriEncode(t_input, false);
 }
 
 inline std::string buildQueryString(const std::vector<std::pair<std::string, std::string>>& t_params) {

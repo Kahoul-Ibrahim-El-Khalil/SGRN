@@ -70,7 +70,7 @@ void UserAuthFilter::doFilter(
             co_return;
         }
 
-        const auto& claims = session_opt.value();
+        const datastore::auth::SessionClaims& claims = session_opt.value();
 
         UserRoleEnum role = static_cast<UserRoleEnum>(claims.user.role.code);
 
@@ -146,7 +146,8 @@ void AutomatedServiceAuthFilter::doFilter(const drogon::HttpRequestPtr& tsp_req,
     // 2. Fetch session from SessionStore asynchronously
     drogon::async_run([tsp_req, tsp_filter_callback = std::move(tsp_filter_callback),
                           t_filter_chain_callback = std::move(t_filter_chain_callback), t_token]() mutable -> drogon::Task<void> {
-        auto session_opt = co_await sgrn::datastore::session::SessionStore::instance().getSession(t_token);
+        const std::optional<datastore::auth::SessionClaims> session_opt =
+            co_await sgrn::datastore::session::SessionStore::instance().getSession(t_token);
         if (!session_opt.has_value()) {
             SGRN_WARN_LOG("AutomatedServiceAuthFilter: session not found for token");
             tsp_filter_callback(
@@ -154,8 +155,8 @@ void AutomatedServiceAuthFilter::doFilter(const drogon::HttpRequestPtr& tsp_req,
             co_return;
         }
 
-        const auto& claims = session_opt.value();
-        const auto& user = claims.user;
+        const datastore::auth::SessionClaims& claims = session_opt.value();
+        const datastore::auth::SessionUserInfo& user = claims.user;
 
         if (!user.automated_service_id || *user.automated_service_id == 0) {
             SGRN_WARN_LOG("AutomatedServiceAuthFilter: access denied — session is not for an automated service");

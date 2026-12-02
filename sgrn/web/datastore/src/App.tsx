@@ -5,8 +5,10 @@ import { Loader2 } from "lucide-react";
 
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { EventProvider } from "@/contexts/EventContext";
+import { HelpProvider } from "@/contexts/HelpContext";
 import { EventNotification } from "@/components/EventNotification";
 import { EventHandlerInit } from "@/components/EventHandlerInit";
+import { HelpDrawer } from "@/components/HelpDrawer";
 import { useEffect } from "react";
 import { applyTheme, getStoredTheme } from "@/lib/theme";
 
@@ -17,6 +19,7 @@ const AdminPage = lazy(() => import("@/pages/admin/page"));
 const ProfilePage = lazy(() => import("@/pages/profile/page"));
 const SearchPage = lazy(() => import("@/pages/search/page"));
 const IndexingPage = lazy(() => import("@/pages/indexing/page"));
+const DocsPage = lazy(() => import("@/pages/docs/page"));
 
 // ============================================================================
 // PAGE LOADER
@@ -71,65 +74,86 @@ function App() {
     return (
         <EventProvider>
             <AuthProvider>
-                <EventHandlerInit />
+                <HelpProvider>
+                    <EventHandlerInit />
 
-                <Suspense fallback={<PageLoader />}>
-                    <Routes>
-                        {/* Public Routes */}
-                        <Route path="/" element={<Navigate to="/signin" replace />} />
-                        <Route path="/signin" element={<SignInPage />} />
+                    <Suspense fallback={<PageLoader />}>
+                        <Routes>
+                            {/* Public Routes */}
+                            <Route path="/" element={<Navigate to="/signin" replace />} />
+                            <Route path="/signin" element={<SignInPage />} />
 
-                        <Route
-                            path="/drive"
-                            element={
-                                <ProtectedRoute>
-                                    <DrivePage />
-                                </ProtectedRoute>
-                            }
-                        />
+                            <Route
+                                path="/drive"
+                                element={
+                                    <ProtectedRoute>
+                                        <DrivePage />
+                                    </ProtectedRoute>
+                                }
+                            />
 
-                        <Route
-                            path="/profile"
-                            element={
-                                <ProtectedRoute>
-                                    <ProfilePage />
-                                </ProtectedRoute>
-                            }
-                        />
+                            <Route
+                                path="/profile"
+                                element={
+                                    <ProtectedRoute>
+                                        <ProfilePage />
+                                    </ProtectedRoute>
+                                }
+                            />
 
-                        <Route
-                            path="/search"
-                            element={
-                                <ProtectedRoute adminOnly>
-                                    <SearchPage />
-                                </ProtectedRoute>
-                            }
-                        />
+                            <Route
+                                path="/docs"
+                                element={
+                                    <ProtectedRoute>
+                                        <DocsPage />
+                                    </ProtectedRoute>
+                                }
+                            />
 
-                        <Route
-                            path="/indexing"
-                            element={
-                                <ProtectedRoute adminOnly>
-                                    <IndexingPage />
-                                </ProtectedRoute>
-                            }
-                        />
+                            <Route
+                                path="/docs/*"
+                                element={
+                                    <ProtectedRoute>
+                                        <DocsPage />
+                                    </ProtectedRoute>
+                                }
+                            />
 
-                        {/* Protected Admin Routes */}
-                        <Route
-                            path="/admin"
-                            element={
-                                <ProtectedRoute adminOnly>
-                                    <AdminPage />
-                                </ProtectedRoute>
-                            }
-                        />
-                        {/* Catch all - redirect to signin */}
-                        <Route path="*" element={<Navigate to="/signin" replace />} />
-                    </Routes>
-                </Suspense>
+                            <Route
+                                path="/search"
+                                element={
+                                    <ProtectedRoute adminOnly>
+                                        <SearchPage />
+                                    </ProtectedRoute>
+                                }
+                            />
 
-                <EventNotification />
+                            <Route
+                                path="/indexing"
+                                element={
+                                    <ProtectedRoute adminOnly>
+                                        <IndexingPage />
+                                    </ProtectedRoute>
+                                }
+                            />
+
+                            {/* Protected Admin Routes */}
+                            <Route
+                                path="/admin"
+                                element={
+                                    <ProtectedRoute adminOnly>
+                                        <AdminPage />
+                                    </ProtectedRoute>
+                                }
+                            />
+                            {/* Catch all - redirect to signin */}
+                            <Route path="*" element={<Navigate to="/signin" replace />} />
+                        </Routes>
+                    </Suspense>
+
+                    <HelpDrawer />
+                    <EventNotification />
+                </HelpProvider>
             </AuthProvider>
         </EventProvider>
     );

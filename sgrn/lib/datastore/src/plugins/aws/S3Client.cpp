@@ -40,31 +40,31 @@ constexpr size_t kMaxMultipartParts = 10000;
 
 BackendError makeS3Error(const S3Response& resp, std::string_view prefix) {
     auto [xml_code, _] = NativeS3Client::extractXmlError(resp.body);
-    auto s3e = fromHttpStatus(resp.status, xml_code, resp.is_timeout);
+    S3Error s3e = fromHttpStatus(resp.status, xml_code, resp.is_timeout);
     std::string msg = std::string(prefix) + resp.error_message;
     ERROR_LOG("{}", msg);
     return toBackendError(s3e, msg);
 }
 
 std::string md5Base64OrThrow(std::string_view data) {
-    auto res = sgrn::utils::computeMd5Data(data, sgrn::utils::HashEncoding::base64);
+    Result<std::string> res = sgrn::utils::computeMd5Data(data, sgrn::utils::HashEncoding::base64);
     if (res.hasError())
         throw std::runtime_error(res.error());
     return std::move(*res);
 }
 
 bool isValidHeaderToken(std::string_view s) {
-    if (s.empty())
-        return false;
+
+    RETURN_IF(s.empty(), false);
+
     for (unsigned char c : s) {
-        if (c <= 0x20 || c >= 0x7F || c == ':')
-            return false;
+        RETURN_IF(c <= 0x20 || c >= 0x7F || c == ':', false);
     }
     return true;
 }
 
 void abortMultipartQuietly(NativeS3Client& client, const std::string& bucket, const std::string& key, const std::string& upload_id) {
-    auto resp =
+    S3Response resp =
         client.performRequest(drogon::Delete, bucket, key, {{"uploadId", upload_id}}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
     if (!resp.isSuccess()) {
         WARN_LOG("Abort multipart upload failed for {}/{}: {}", bucket, key, resp.error_message);
@@ -76,7 +76,7 @@ Result<void, BackendError> completeMultipartSync(NativeS3Client& client, const s
     std::string xml;
     xml.reserve(96 + parts.size() * 96);
     xml += "<?xml version=\"1.0\" encoding=\"UTF-8\"?><CompleteMultipartUpload>";
-    for (const auto& part : parts) {
+    for (const S3CompletedPart& part : parts) {
         xml += "<Part><PartNumber>";
         xml += std::to_string(part.part_number);
         xml += "</PartNumber><ETag>";
@@ -88,10 +88,10 @@ Result<void, BackendError> completeMultipartSync(NativeS3Client& client, const s
     std::map<std::string, std::string> headers;
     headers["content-type"] = "application/xml";
 
-    auto resp = client.performRequest(
+    S3Response resp = client.performRequest(
         drogon::Post, bucket, key, {{"uploadId", upload_id}}, headers, std::move(xml), NativeS3Client::kDefaultMetaTimeoutSeconds);
-    if (!resp.isSuccess())
-        return makeS3Error(resp, "Complete multipart upload failed: ");
+
+    RETURN_IF(!resp.isSuccess(), makeS3Error(resp, "Complete multipart upload failed: "));
     return {};
 }
 
@@ -102,19 +102,19 @@ Result<S3Response, BackendError> fetchObjectSync(
     if (max_bytes > 0)
         headers["range"] = "bytes=0-" + std::to_string(max_bytes - 1);
 
-    auto resp = client.performRequest(drogon::Get, bucket, key, {}, headers);
+    S3Response resp = client.performRequest(drogon::Get, bucket, key, {}, headers);
     if (!resp.isSuccess()) {
         // Range GET on a 0-byte object returns 416 Range Not Satisfiable; verify via HEAD.
         if (max_bytes > 0 && !resp.network_error && resp.status == 416) {
-            auto head = client.performRequest(drogon::Head, bucket, key, {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
-            if (head.isSuccess() && head.header("content-length") == "0")
-                return head;
+            S3Response head = client.performRequest(drogon::Head, bucket, key, {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+
+            RETURN_IF(head.isSuccess() && head.header("content-length") == "0", head);
         }
         return makeS3Error(resp, "[S3Client] GetObject failed: ");
     }
 
     size_t reported_len = 0;
-    if (auto cl = resp.header("content-length"); !cl.empty()) {
+    if (std::string cl = resp.header("content-length"); !cl.empty()) {
         try {
             reported_len = static_cast<size_t>(std::stoull(cl));
         } catch (...) {
@@ -170,95 +170,92 @@ void S3Client::shutdown() {
 }
 
 Task<Result<void, BackendError>> S3Client::uploadFile(std::string t_bucket, std::string t_key, std::string t_file_path) {
-    co_return co_await execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_file_path = std::move(t_file_path)](
-                                         NativeS3Client& t_client) -> Result<void, BackendError> {
+    return execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_file_path = std::move(t_file_path)](
+                             NativeS3Client& t_client) -> Result<void, BackendError> {
         std::string body;
         if (!sgrn::utils::filesystem::readBinaryFile(t_file_path, body)) {
             std::string error = "Cannot open file: " + t_file_path;
-            ERROR_LOG("{}", error);
             return BackendError(BackendErrorKind::Filesystem, std::move(error));
         }
 
-        auto resp = t_client.performRequest(drogon::Put, t_bucket, t_key, {}, {}, std::move(body));
-        if (!resp.isSuccess())
-            return makeS3Error(resp, "Upload failed: ");
+        S3Response resp = t_client.performRequest(drogon::Put, t_bucket, t_key, {}, {}, std::move(body));
+        RETURN_IF(!resp.isSuccess(), makeS3Error(resp, "Upload failed: "));
         return {};
     });
 }
 
 Task<Result<void, BackendError>> S3Client::uploadFromMemory(
     std::string t_bucket, std::string t_key, std::string t_data, std::string t_content_type) {
-    co_return co_await execute<void>(
-        [t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_data = std::move(t_data), t_content_type = std::move(t_content_type)](
-            NativeS3Client& t_client) -> Result<void, BackendError> {
-            std::map<std::string, std::string> headers;
-            if (!t_content_type.empty())
-                headers["content-type"] = t_content_type;
+    return execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_data = std::move(t_data),
+                             t_content_type = std::move(t_content_type)](NativeS3Client& t_client) -> Result<void, BackendError> {
+        std::map<std::string, std::string> headers;
+        if (!t_content_type.empty())
+            headers["content-type"] = t_content_type;
 
-            auto resp = t_client.performRequest(drogon::Put, t_bucket, t_key, {}, headers, std::move(t_data));
-            if (!resp.isSuccess())
-                return makeS3Error(resp, "Upload from memory failed: ");
-            return {};
-        });
+        S3Response resp = t_client.performRequest(drogon::Put, t_bucket, t_key, {}, headers, std::move(t_data));
+        RETURN_IF(!resp.isSuccess(), makeS3Error(resp, "Upload from memory failed: "));
+
+        return {};
+    });
 }
 
 Task<Result<void, BackendError>> S3Client::uploadWithMetadata(
     std::string t_bucket, std::string t_key, std::string t_file_path, S3Metadata t_metadata) {
-    co_return co_await execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_file_path = std::move(t_file_path),
-                                         t_metadata = std::move(t_metadata)](NativeS3Client& t_client) -> Result<void, BackendError> {
+    return execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_file_path = std::move(t_file_path),
+                             t_metadata = std::move(t_metadata)](NativeS3Client& t_client) -> Result<void, BackendError> {
         std::string body;
         if (!sgrn::utils::filesystem::readBinaryFile(t_file_path, body)) {
             std::string error = "Cannot open file: " + t_file_path;
-            ERROR_LOG("{}", error);
             return BackendError(BackendErrorKind::Filesystem, std::move(error));
         }
 
         std::map<std::string, std::string> headers;
         for (const auto& [key_name, val] : t_metadata) {
             std::string lower_key = sgrn::utils::strings::toLower(key_name);
-            if (!isValidHeaderToken(lower_key))
-                return BackendError(BackendErrorKind::Runtime, "Invalid S3 metadata key: " + key_name);
+
+            RETURN_IF(!isValidHeaderToken(lower_key), BackendError(BackendErrorKind::Runtime, "Invalid S3 metadata key: " + key_name));
+
             headers["x-amz-meta-" + lower_key] = sgrn::utils::strings::collapseWhitespace(val);
         }
 
-        auto resp = t_client.performRequest(drogon::Put, t_bucket, t_key, {}, headers, std::move(body));
-        if (!resp.isSuccess())
-            return makeS3Error(resp, "[S3Client] Upload with metadata failed: ");
+        S3Response resp = t_client.performRequest(drogon::Put, t_bucket, t_key, {}, headers, std::move(body));
+        RETURN_IF(!resp.isSuccess(), makeS3Error(resp, "[S3Client] Upload with metadata failed: "));
         return {};
     });
 }
 
 Task<Result<S3Response, BackendError>> S3Client::getObjectResponse(std::string t_bucket, std::string t_key, int64_t t_max_bytes) {
-    co_return co_await execute<S3Response>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_max_bytes](
-                                               NativeS3Client& t_client) -> Result<S3Response, BackendError> {
+    return execute<S3Response>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_max_bytes](
+                                   NativeS3Client& t_client) -> Result<S3Response, BackendError> {
         return fetchObjectSync(t_client, t_bucket, t_key, t_max_bytes);
     });
 }
 
 Task<Result<std::string, BackendError>> S3Client::getObjectContent(std::string t_bucket, std::string t_key, int64_t t_max_bytes) {
-    co_return co_await execute<std::string>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_max_bytes](
-                                                NativeS3Client& t_client) -> Result<std::string, BackendError> {
-        auto res = fetchObjectSync(t_client, t_bucket, t_key, t_max_bytes);
-        if (res.hasError())
-            return res.error();
+    return execute<std::string>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_max_bytes](
+                                    NativeS3Client& t_client) -> Result<std::string, BackendError> {
+        Result<S3Response, BackendError> res = fetchObjectSync(t_client, t_bucket, t_key, t_max_bytes);
+
+        IF_ERROR_PROPAGATE(res);
+
         std::string content(res->body);
-        DEBUG_LOG("[S3Client] Content read - size: {}, ptr: {}", content.size(), (void*)content.data());
         return content;
     });
 }
 
 Task<Result<void, BackendError>> S3Client::deleteFile(std::string t_bucket, std::string t_key) {
-    co_return co_await execute<void>(
-        [t_bucket = std::move(t_bucket), t_key = std::move(t_key)](NativeS3Client& t_client) -> Result<void, BackendError> {
-            auto resp = t_client.performRequest(drogon::Delete, t_bucket, t_key, {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
-            if (!resp.isSuccess())
-                return makeS3Error(resp, "[S3Client] Delete failed: ");
-            return {};
-        });
+    return execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key)](
+                             NativeS3Client& t_client) -> Result<void, BackendError> {
+        S3Response resp = t_client.performRequest(drogon::Delete, t_bucket, t_key, {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+
+        RETURN_IF(!resp.isSuccess(), makeS3Error(resp, "[S3Client] Delete failed: "));
+
+        return {};
+    });
 }
 
 Task<Result<S3DeleteResult, BackendError>> S3Client::deleteFiles(std::string t_bucket, std::vector<std::string> t_keys) {
-    co_return co_await execute<S3DeleteResult>(
+    return execute<S3DeleteResult>(
         [t_bucket = std::move(t_bucket), t_keys = std::move(t_keys)](NativeS3Client& t_client) -> Result<S3DeleteResult, BackendError> {
             S3DeleteResult result;
             if (t_keys.empty())
@@ -282,7 +279,7 @@ Task<Result<S3DeleteResult, BackendError>> S3Client::deleteFiles(std::string t_b
                 headers["content-type"] = "application/xml";
                 headers["content-md5"] = md5Base64OrThrow(xml);
 
-                auto resp = t_client.performRequest(
+                S3Response resp = t_client.performRequest(
                     drogon::Post, t_bucket, "", {{"delete", ""}}, headers, std::move(xml), NativeS3Client::kDefaultMetaTimeoutSeconds);
                 if (!resp.isSuccess()) {
                     if (offset == 0)
@@ -309,15 +306,15 @@ Task<Result<S3DeleteResult, BackendError>> S3Client::deleteFiles(std::string t_b
 
 Task<Result<void, BackendError>> S3Client::copyFile(
     std::string t_src_bucket, std::string t_src_key, std::string t_dest_bucket, std::string t_dest_key) {
-    co_return co_await execute<void>([t_src_bucket = std::move(t_src_bucket), t_src_key = std::move(t_src_key),
-                                         t_dest_bucket = std::move(t_dest_bucket),
-                                         t_dest_key = std::move(t_dest_key)](NativeS3Client& t_client) -> Result<void, BackendError> {
+    return execute<void>([t_src_bucket = std::move(t_src_bucket), t_src_key = std::move(t_src_key),
+                             t_dest_bucket = std::move(t_dest_bucket),
+                             t_dest_key = std::move(t_dest_key)](NativeS3Client& t_client) -> Result<void, BackendError> {
         std::map<std::string, std::string> headers;
         std::string copy_src =
             "/" + sgrn::utils::encoding::uriEncode(t_src_bucket, true) + "/" + sgrn::utils::encoding::uriEncode(t_src_key, false);
         headers["x-amz-copy-source"] = copy_src;
 
-        auto resp =
+        S3Response resp =
             t_client.performRequest(drogon::Put, t_dest_bucket, t_dest_key, {}, headers, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
         if (!resp.isSuccess())
             return makeS3Error(resp, "Copy failed: ");
@@ -326,105 +323,105 @@ Task<Result<void, BackendError>> S3Client::copyFile(
 }
 
 Task<Result<bool, BackendError>> S3Client::exists(std::string t_bucket, std::string t_key) {
-    co_return co_await execute<bool>(
-        [t_bucket = std::move(t_bucket), t_key = std::move(t_key)](NativeS3Client& t_client) -> Result<bool, BackendError> {
-            auto resp = t_client.performRequest(drogon::Head, t_bucket, t_key, {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
-            if (resp.isSuccess())
-                return true;
-            if (!resp.network_error && resp.status == 404)
-                return false;
-            return makeS3Error(resp, "HeadObject failed: ");
-        });
+    return execute<bool>([t_bucket = std::move(t_bucket), t_key = std::move(t_key)](
+                             NativeS3Client& t_client) -> Result<bool, BackendError> {
+        S3Response resp = t_client.performRequest(drogon::Head, t_bucket, t_key, {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+        if (resp.isSuccess())
+            return true;
+        if (!resp.network_error && resp.status == 404)
+            return false;
+        return makeS3Error(resp, "HeadObject failed: ");
+    });
 }
 
 Task<Result<S3ObjectStat, BackendError>> S3Client::statObject(std::string t_bucket, std::string t_key) {
-    co_return co_await execute<S3ObjectStat>(
-        [t_bucket = std::move(t_bucket), t_key = std::move(t_key)](NativeS3Client& t_client) -> Result<S3ObjectStat, BackendError> {
-            auto resp = t_client.performRequest(drogon::Head, t_bucket, t_key, {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
-            if (!resp.isSuccess())
-                return makeS3Error(resp, "[S3Client] Head failed: ");
+    return execute<S3ObjectStat>([t_bucket = std::move(t_bucket), t_key = std::move(t_key)](
+                                     NativeS3Client& t_client) -> Result<S3ObjectStat, BackendError> {
+        S3Response resp = t_client.performRequest(drogon::Head, t_bucket, t_key, {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+        if (!resp.isSuccess())
+            return makeS3Error(resp, "[S3Client] Head failed: ");
 
-            S3ObjectStat stat;
-            if (auto cl = resp.header("content-length"); !cl.empty()) {
-                try {
-                    stat.content_length = std::stoll(cl);
-                } catch (...) {
-                }
+        S3ObjectStat stat;
+        if (std::string cl = resp.header("content-length"); !cl.empty()) {
+            try {
+                stat.content_length = std::stoll(cl);
+            } catch (...) {
             }
-            stat.content_type = resp.header("content-type");
-            stat.etag = resp.header("etag");
-            stat.last_modified = resp.header("last-modified");
+        }
+        stat.content_type = resp.header("content-type");
+        stat.etag = resp.header("etag");
+        stat.last_modified = resp.header("last-modified");
 
-            static constexpr std::string_view kMetaPrefix = "x-amz-meta-";
-            for (const auto& [k, v] : resp.headers) {
-                if (k.size() > kMetaPrefix.size() && k.rfind(kMetaPrefix, 0) == 0) {
-                    stat.metadata[k.substr(kMetaPrefix.size())] = v;
-                }
+        static constexpr std::string_view kMetaPrefix = "x-amz-meta-";
+        for (const auto& [k, v] : resp.headers) {
+            if (k.size() > kMetaPrefix.size() && k.rfind(kMetaPrefix, 0) == 0) {
+                stat.metadata[k.substr(kMetaPrefix.size())] = v;
             }
-            return stat;
-        });
+        }
+        return stat;
+    });
 }
 
 Task<Result<S3ListObjectsResult, BackendError>> S3Client::listObjects(
     std::string t_bucket, std::string t_prefix, std::string t_continuation_token, uint32_t t_max_keys) {
-    co_return co_await execute<S3ListObjectsResult>(
-        [t_bucket = std::move(t_bucket), t_prefix = std::move(t_prefix), t_continuation_token = std::move(t_continuation_token),
-            t_max_keys = t_max_keys](NativeS3Client& t_client) -> Result<S3ListObjectsResult, BackendError> {
-            std::vector<std::pair<std::string, std::string>> params = {{"list-type", "2"}};
-            if (!t_prefix.empty())
-                params.emplace_back("prefix", t_prefix);
-            if (t_max_keys > 0)
-                params.emplace_back("max-keys", std::to_string(t_max_keys));
-            if (!t_continuation_token.empty())
-                params.emplace_back("continuation-token", t_continuation_token);
+    return execute<S3ListObjectsResult>([t_bucket = std::move(t_bucket), t_prefix = std::move(t_prefix),
+                                            t_continuation_token = std::move(t_continuation_token), t_max_keys = t_max_keys](
+                                            NativeS3Client& t_client) -> Result<S3ListObjectsResult, BackendError> {
+        std::vector<std::pair<std::string, std::string>> params = {{"list-type", "2"}};
+        if (!t_prefix.empty())
+            params.emplace_back("prefix", t_prefix);
+        if (t_max_keys > 0)
+            params.emplace_back("max-keys", std::to_string(t_max_keys));
+        if (!t_continuation_token.empty())
+            params.emplace_back("continuation-token", t_continuation_token);
 
-            auto resp = t_client.performRequest(drogon::Get, t_bucket, "", params, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
-            if (!resp.isSuccess())
-                return makeS3Error(resp, "[S3Client] List objects failed: ");
+        S3Response resp = t_client.performRequest(drogon::Get, t_bucket, "", params, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+        if (!resp.isSuccess())
+            return makeS3Error(resp, "[S3Client] List objects failed: ");
 
-            S3ListObjectsResult result;
-            if (auto kc = sgrn::utils::xml::extractXmlTag(resp.body, "KeyCount"); !kc.empty()) {
+        S3ListObjectsResult result;
+        if (std::string kc = sgrn::utils::xml::extractXmlTag(resp.body, "KeyCount"); !kc.empty()) {
+            try {
+                result.key_count = std::stoll(kc);
+                if (result.key_count > 0)
+                    result.objects.reserve(static_cast<size_t>(result.key_count));
+            } catch (...) {
+            }
+        }
+        sgrn::utils::xml::forEachXmlBlock(resp.body, "Contents", [&](std::string_view blk) {
+            S3ObjectSummary obj;
+            obj.key = sgrn::utils::xml::extractXmlTag(blk, "Key");
+            if (std::string s = sgrn::utils::xml::extractXmlTag(blk, "Size"); !s.empty()) {
                 try {
-                    result.key_count = std::stoll(kc);
-                    if (result.key_count > 0)
-                        result.objects.reserve(static_cast<size_t>(result.key_count));
+                    obj.size = std::stoll(s);
                 } catch (...) {
                 }
             }
-            sgrn::utils::xml::forEachXmlBlock(resp.body, "Contents", [&](std::string_view blk) {
-                S3ObjectSummary obj;
-                obj.key = sgrn::utils::xml::extractXmlTag(blk, "Key");
-                if (auto s = sgrn::utils::xml::extractXmlTag(blk, "Size"); !s.empty()) {
-                    try {
-                        obj.size = std::stoll(s);
-                    } catch (...) {
-                    }
-                }
-                obj.etag = sgrn::utils::xml::extractXmlTag(blk, "ETag");
-                obj.last_modified = sgrn::utils::xml::extractXmlTag(blk, "LastModified");
-                result.objects.push_back(std::move(obj));
-            });
-
-            sgrn::utils::xml::forEachXmlBlock(resp.body, "CommonPrefixes", [&](std::string_view blk) {
-                auto p = sgrn::utils::xml::extractXmlTag(blk, "Prefix");
-                if (!p.empty())
-                    result.common_prefixes.push_back(std::move(p));
-            });
-
-            result.is_truncated = (sgrn::utils::xml::extractXmlTag(resp.body, "IsTruncated") == "true");
-            if (result.is_truncated)
-                result.next_continuation_token = sgrn::utils::xml::extractXmlTag(resp.body, "NextContinuationToken");
-
-            if (result.key_count == 0 && !result.objects.empty()) {
-                result.key_count = static_cast<int64_t>(result.objects.size());
-            }
-            return result;
+            obj.etag = sgrn::utils::xml::extractXmlTag(blk, "ETag");
+            obj.last_modified = sgrn::utils::xml::extractXmlTag(blk, "LastModified");
+            result.objects.push_back(std::move(obj));
         });
+
+        sgrn::utils::xml::forEachXmlBlock(resp.body, "CommonPrefixes", [&](std::string_view blk) {
+            std::string p = sgrn::utils::xml::extractXmlTag(blk, "Prefix");
+            if (!p.empty())
+                result.common_prefixes.push_back(std::move(p));
+        });
+
+        result.is_truncated = (sgrn::utils::xml::extractXmlTag(resp.body, "IsTruncated") == "true");
+        if (result.is_truncated)
+            result.next_continuation_token = sgrn::utils::xml::extractXmlTag(resp.body, "NextContinuationToken");
+
+        if (result.key_count == 0 && !result.objects.empty()) {
+            result.key_count = static_cast<int64_t>(result.objects.size());
+        }
+        return result;
+    });
 }
 
 Task<Result<void, BackendError>> S3Client::createBucket(std::string t_bucket) {
-    co_return co_await execute<void>([t_bucket = std::move(t_bucket)](NativeS3Client& t_client) -> Result<void, BackendError> {
-        auto resp = t_client.performRequest(drogon::Put, t_bucket, "", {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+    return execute<void>([t_bucket = std::move(t_bucket)](NativeS3Client& t_client) -> Result<void, BackendError> {
+        S3Response resp = t_client.performRequest(drogon::Put, t_bucket, "", {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
         if (!resp.isSuccess())
             return makeS3Error(resp, "Create bucket failed: ");
         return {};
@@ -432,8 +429,8 @@ Task<Result<void, BackendError>> S3Client::createBucket(std::string t_bucket) {
 }
 
 Task<Result<void, BackendError>> S3Client::deleteBucket(std::string t_bucket) {
-    co_return co_await execute<void>([t_bucket = std::move(t_bucket)](NativeS3Client& t_client) -> Result<void, BackendError> {
-        auto resp = t_client.performRequest(drogon::Delete, t_bucket, "", {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+    return execute<void>([t_bucket = std::move(t_bucket)](NativeS3Client& t_client) -> Result<void, BackendError> {
+        S3Response resp = t_client.performRequest(drogon::Delete, t_bucket, "", {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
         if (!resp.isSuccess())
             return makeS3Error(resp, "Delete bucket failed: ");
         return {};
@@ -441,8 +438,8 @@ Task<Result<void, BackendError>> S3Client::deleteBucket(std::string t_bucket) {
 }
 
 Task<Result<bool, BackendError>> S3Client::bucketExists(std::string t_bucket) {
-    co_return co_await execute<bool>([t_bucket = std::move(t_bucket)](NativeS3Client& t_client) -> Result<bool, BackendError> {
-        auto resp = t_client.performRequest(drogon::Head, t_bucket, "", {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+    return execute<bool>([t_bucket = std::move(t_bucket)](NativeS3Client& t_client) -> Result<bool, BackendError> {
+        S3Response resp = t_client.performRequest(drogon::Head, t_bucket, "", {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
         if (resp.isSuccess())
             return true;
         if (!resp.network_error && resp.status == 404)
@@ -452,8 +449,8 @@ Task<Result<bool, BackendError>> S3Client::bucketExists(std::string t_bucket) {
 }
 
 Task<Result<S3ListBucketsResult, BackendError>> S3Client::listBuckets() {
-    co_return co_await execute<S3ListBucketsResult>([](NativeS3Client& t_client) -> Result<S3ListBucketsResult, BackendError> {
-        auto resp = t_client.performRequest(drogon::Get, "", "", {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+    return execute<S3ListBucketsResult>([](NativeS3Client& t_client) -> Result<S3ListBucketsResult, BackendError> {
+        S3Response resp = t_client.performRequest(drogon::Get, "", "", {}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
         if (!resp.isSuccess())
             return makeS3Error(resp, "List buckets failed: ");
 
@@ -469,9 +466,9 @@ Task<Result<S3ListBucketsResult, BackendError>> S3Client::listBuckets() {
 }
 
 Task<Result<S3Tags, BackendError>> S3Client::getObjectTags(std::string t_bucket, std::string t_key) {
-    co_return co_await execute<S3Tags>(
+    return execute<S3Tags>(
         [t_bucket = std::move(t_bucket), t_key = std::move(t_key)](NativeS3Client& t_client) -> Result<S3Tags, BackendError> {
-            auto resp = t_client.performRequest(
+            S3Response resp = t_client.performRequest(
                 drogon::Get, t_bucket, t_key, {{"tagging", ""}}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
             if (!resp.isSuccess())
                 return makeS3Error(resp, "[S3Client] Get tags failed: ");
@@ -485,8 +482,8 @@ Task<Result<S3Tags, BackendError>> S3Client::getObjectTags(std::string t_bucket,
 }
 
 Task<Result<void, BackendError>> S3Client::putObjectTags(std::string t_bucket, std::string t_key, S3Tags t_tags) {
-    co_return co_await execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_tags = std::move(t_tags)](
-                                         NativeS3Client& t_client) -> Result<void, BackendError> {
+    return execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_tags = std::move(t_tags)](
+                             NativeS3Client& t_client) -> Result<void, BackendError> {
         std::string xml;
         xml.reserve(64 + t_tags.size() * 64);
         xml += "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Tagging><TagSet>";
@@ -503,7 +500,7 @@ Task<Result<void, BackendError>> S3Client::putObjectTags(std::string t_bucket, s
         headers["content-type"] = "application/xml";
         headers["content-md5"] = md5Base64OrThrow(xml);
 
-        auto resp = t_client.performRequest(
+        S3Response resp = t_client.performRequest(
             drogon::Put, t_bucket, t_key, {{"tagging", ""}}, headers, std::move(xml), NativeS3Client::kDefaultMetaTimeoutSeconds);
         if (!resp.isSuccess())
             return makeS3Error(resp, "Put tags failed: ");
@@ -512,9 +509,9 @@ Task<Result<void, BackendError>> S3Client::putObjectTags(std::string t_bucket, s
 }
 
 Task<Result<void, BackendError>> S3Client::deleteObjectTags(std::string t_bucket, std::string t_key) {
-    co_return co_await execute<void>(
+    return execute<void>(
         [t_bucket = std::move(t_bucket), t_key = std::move(t_key)](NativeS3Client& t_client) -> Result<void, BackendError> {
-            auto resp = t_client.performRequest(
+            S3Response resp = t_client.performRequest(
                 drogon::Delete, t_bucket, t_key, {{"tagging", ""}}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
             if (!resp.isSuccess())
                 return makeS3Error(resp, "Delete tags failed: ");
@@ -524,31 +521,30 @@ Task<Result<void, BackendError>> S3Client::deleteObjectTags(std::string t_bucket
 
 Task<Result<std::string, BackendError>> S3Client::createMultipartUpload(
     std::string t_bucket, std::string t_key, std::string t_content_type) {
-    co_return co_await execute<std::string>(
-        [t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_content_type = std::move(t_content_type)](
-            NativeS3Client& t_client) -> Result<std::string, BackendError> {
-            std::map<std::string, std::string> headers;
-            if (!t_content_type.empty())
-                headers["content-type"] = t_content_type;
+    return execute<std::string>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_content_type = std::move(t_content_type)](
+                                    NativeS3Client& t_client) -> Result<std::string, BackendError> {
+        std::map<std::string, std::string> headers;
+        if (!t_content_type.empty())
+            headers["content-type"] = t_content_type;
 
-            auto resp = t_client.performRequest(
-                drogon::Post, t_bucket, t_key, {{"uploads", ""}}, headers, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
-            if (!resp.isSuccess())
-                return makeS3Error(resp, "Create multipart upload failed: ");
-            return sgrn::utils::xml::extractXmlTag(resp.body, "UploadId");
-        });
+        S3Response resp = t_client.performRequest(
+            drogon::Post, t_bucket, t_key, {{"uploads", ""}}, headers, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+        if (!resp.isSuccess())
+            return makeS3Error(resp, "Create multipart upload failed: ");
+        return sgrn::utils::xml::extractXmlTag(resp.body, "UploadId");
+    });
 }
 
 Task<Result<std::string, BackendError>> S3Client::uploadPart(
     std::string t_bucket, std::string t_key, std::string t_upload_id, int t_part_number, std::string t_body) {
-    co_return co_await execute<std::string>(
+    return execute<std::string>(
         [t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_upload_id = std::move(t_upload_id), t_part_number = t_part_number,
             t_data = std::move(t_body)](NativeS3Client& t_client) -> Result<std::string, BackendError> {
             std::vector<std::pair<std::string, std::string>> params = {
                 {"partNumber", std::to_string(t_part_number)},
                 {"uploadId", t_upload_id},
             };
-            auto resp = t_client.performRequest(drogon::Put, t_bucket, t_key, params, {}, std::move(t_data));
+            S3Response resp = t_client.performRequest(drogon::Put, t_bucket, t_key, params, {}, std::move(t_data));
             if (!resp.isSuccess())
                 return makeS3Error(resp, "Upload part failed: ");
             return resp.header("etag");
@@ -557,16 +553,16 @@ Task<Result<std::string, BackendError>> S3Client::uploadPart(
 
 Task<Result<void, BackendError>> S3Client::completeMultipartUpload(
     std::string t_bucket, std::string t_key, std::string t_upload_id, std::vector<S3CompletedPart> t_parts) {
-    co_return co_await execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_upload_id = std::move(t_upload_id),
-                                         t_parts = std::move(t_parts)](NativeS3Client& t_client) -> Result<void, BackendError> {
+    return execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_upload_id = std::move(t_upload_id),
+                             t_parts = std::move(t_parts)](NativeS3Client& t_client) -> Result<void, BackendError> {
         return completeMultipartSync(t_client, t_bucket, t_key, t_upload_id, t_parts);
     });
 }
 
 Task<Result<void, BackendError>> S3Client::abortMultipartUpload(std::string t_bucket, std::string t_key, std::string t_upload_id) {
-    co_return co_await execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_upload_id = std::move(t_upload_id)](
-                                         NativeS3Client& t_client) -> Result<void, BackendError> {
-        auto resp = t_client.performRequest(
+    return execute<void>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_upload_id = std::move(t_upload_id)](
+                             NativeS3Client& t_client) -> Result<void, BackendError> {
+        S3Response resp = t_client.performRequest(
             drogon::Delete, t_bucket, t_key, {{"uploadId", t_upload_id}}, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
         if (!resp.isSuccess())
             return makeS3Error(resp, "Abort multipart upload failed: ");
@@ -576,7 +572,7 @@ Task<Result<void, BackendError>> S3Client::abortMultipartUpload(std::string t_bu
 
 Task<Result<int, BackendError>> S3Client::uploadFileMultipart(
     std::string t_bucket, std::string t_key, std::string t_content_type, std::filesystem::path t_file_path, size_t t_part_size_bytes) {
-    co_return co_await execute<int>(
+    return execute<int>(
         [t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_content_type = std::move(t_content_type),
             t_file_path = std::move(t_file_path), t_part_size_bytes](NativeS3Client& t_client) -> Result<int, BackendError> {
             if (t_part_size_bytes == 0) {
@@ -584,7 +580,7 @@ Task<Result<int, BackendError>> S3Client::uploadFileMultipart(
             }
 
             std::error_code ec;
-            const auto file_size = std::filesystem::file_size(t_file_path, ec);
+            const uintmax_t file_size = std::filesystem::file_size(t_file_path, ec);
             if (ec) {
                 return BackendError(BackendErrorKind::Filesystem, "Failed to stat file for multipart upload: " + ec.message());
             }
@@ -607,7 +603,7 @@ Task<Result<int, BackendError>> S3Client::uploadFileMultipart(
             if (!t_content_type.empty())
                 init_headers["content-type"] = t_content_type;
 
-            auto create_resp = t_client.performRequest(
+            S3Response create_resp = t_client.performRequest(
                 drogon::Post, t_bucket, t_key, {{"uploads", ""}}, init_headers, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
             if (!create_resp.isSuccess()) {
                 return makeS3Error(create_resp, "Create multipart upload failed: ");
@@ -666,7 +662,7 @@ Task<Result<int, BackendError>> S3Client::uploadFileMultipart(
                         // Shrink buffer only on the final short part so performRequest sends exact length without extra copy.
                         buffer.resize(static_cast<size_t>(bytes_read));
                         params[0].second = std::to_string(my_part);
-                        auto part_resp = t_client.performRequest(drogon::Put, t_bucket, t_key, params, {}, buffer);
+                        S3Response part_resp = t_client.performRequest(drogon::Put, t_bucket, t_key, params, {}, buffer);
                         buffer.resize(t_part_size_bytes);
 
                         if (!part_resp.isSuccess()) {
@@ -694,7 +690,7 @@ Task<Result<int, BackendError>> S3Client::uploadFileMultipart(
                         workers.emplace_back(uploadWorker);
                     }
                     uploadWorker();
-                    for (auto& w : workers) {
+                    for (std::thread& w : workers) {
                         if (w.joinable())
                             w.join();
                     }
@@ -712,7 +708,7 @@ Task<Result<int, BackendError>> S3Client::uploadFileMultipart(
                 }
                 parts.resize(actual_parts);
 
-                auto fin_res = completeMultipartSync(t_client, t_bucket, t_key, upload_id, parts);
+                Result<void, BackendError> fin_res = completeMultipartSync(t_client, t_bucket, t_key, upload_id, parts);
                 if (fin_res.hasError()) {
                     abortMultipartQuietly(t_client, t_bucket, t_key, upload_id);
                     return fin_res.error();
@@ -728,41 +724,40 @@ Task<Result<int, BackendError>> S3Client::uploadFileMultipart(
 
 Task<Result<S3ListPartsResult, BackendError>> S3Client::listParts(
     std::string t_bucket, std::string t_key, std::string t_upload_id, uint32_t t_max_parts) {
-    co_return co_await execute<S3ListPartsResult>(
-        [t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_upload_id = std::move(t_upload_id), t_max_parts = t_max_parts](
-            NativeS3Client& t_client) -> Result<S3ListPartsResult, BackendError> {
-            std::vector<std::pair<std::string, std::string>> params = {{"uploadId", t_upload_id}};
-            if (t_max_parts > 0)
-                params.emplace_back("max-parts", std::to_string(t_max_parts));
+    return execute<S3ListPartsResult>([t_bucket = std::move(t_bucket), t_key = std::move(t_key), t_upload_id = std::move(t_upload_id),
+                                          t_max_parts = t_max_parts](NativeS3Client& t_client) -> Result<S3ListPartsResult, BackendError> {
+        std::vector<std::pair<std::string, std::string>> params = {{"uploadId", t_upload_id}};
+        if (t_max_parts > 0)
+            params.emplace_back("max-parts", std::to_string(t_max_parts));
 
-            auto resp = t_client.performRequest(drogon::Get, t_bucket, t_key, params, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
-            if (!resp.isSuccess())
-                return makeS3Error(resp, "List parts failed: ");
+        S3Response resp = t_client.performRequest(drogon::Get, t_bucket, t_key, params, {}, "", NativeS3Client::kDefaultMetaTimeoutSeconds);
+        if (!resp.isSuccess())
+            return makeS3Error(resp, "List parts failed: ");
 
-            S3ListPartsResult result;
-            sgrn::utils::xml::forEachXmlBlock(resp.body, "Part", [&](std::string_view blk) {
-                S3PartInfo p;
-                try {
-                    p.part_number = std::stoi(sgrn::utils::xml::extractXmlTag(blk, "PartNumber"));
-                } catch (...) {
-                }
-                try {
-                    p.size = std::stoll(sgrn::utils::xml::extractXmlTag(blk, "Size"));
-                } catch (...) {
-                }
-                p.etag = sgrn::utils::xml::extractXmlTag(blk, "ETag");
-                p.last_modified = sgrn::utils::xml::extractXmlTag(blk, "LastModified");
-                result.parts.push_back(std::move(p));
-            });
-            result.is_truncated = (sgrn::utils::xml::extractXmlTag(resp.body, "IsTruncated") == "true");
-            if (auto marker = sgrn::utils::xml::extractXmlTag(resp.body, "NextPartNumberMarker"); !marker.empty()) {
-                try {
-                    result.next_part_number_marker = std::stoi(marker);
-                } catch (...) {
-                }
+        S3ListPartsResult result;
+        sgrn::utils::xml::forEachXmlBlock(resp.body, "Part", [&](std::string_view blk) {
+            S3PartInfo p;
+            try {
+                p.part_number = std::stoi(sgrn::utils::xml::extractXmlTag(blk, "PartNumber"));
+            } catch (...) {
             }
-            return result;
+            try {
+                p.size = std::stoll(sgrn::utils::xml::extractXmlTag(blk, "Size"));
+            } catch (...) {
+            }
+            p.etag = sgrn::utils::xml::extractXmlTag(blk, "ETag");
+            p.last_modified = sgrn::utils::xml::extractXmlTag(blk, "LastModified");
+            result.parts.push_back(std::move(p));
         });
+        result.is_truncated = (sgrn::utils::xml::extractXmlTag(resp.body, "IsTruncated") == "true");
+        if (std::string marker = sgrn::utils::xml::extractXmlTag(resp.body, "NextPartNumberMarker"); !marker.empty()) {
+            try {
+                result.next_part_number_marker = std::stoi(marker);
+            } catch (...) {
+            }
+        }
+        return result;
+    });
 }
 
 Task<Result<std::string, BackendError>> S3Client::generatePresignedUrl(
@@ -773,33 +768,33 @@ Task<Result<std::string, BackendError>> S3Client::generatePresignedUrl(
         sp_pub_client = public_client_;
     }
 
-    co_return co_await execute<std::string>(
-        [sp_pub_client = std::move(sp_pub_client), t_bucket = std::move(t_bucket), t_key = std::move(t_key),
-            t_expiry_seconds = t_expiry_seconds, t_method = t_method](NativeS3Client& t_client) -> Result<std::string, BackendError> {
-            try {
-                NativeS3Client* client_to_use = sp_pub_client ? sp_pub_client.get() : &t_client;
-                auto res = client_to_use->generatePresignedUrl(t_method, t_bucket, t_key, t_expiry_seconds);
-                if (res.hasError())
-                    return toBackendError(S3Error::RequestFailed, "Generate presigned URL failed");
-                return *res;
-            } catch (const std::exception& ex) {
-                std::string error = "Generate presigned URL failed: " + std::string(ex.what());
-                ERROR_LOG("{}", error);
-                return toBackendError(S3Error::RequestFailed, error);
-            }
-        });
+    return execute<std::string>([sp_pub_client = std::move(sp_pub_client), t_bucket = std::move(t_bucket), t_key = std::move(t_key),
+                                    t_expiry_seconds = t_expiry_seconds,
+                                    t_method = t_method](NativeS3Client& t_client) -> Result<std::string, BackendError> {
+        try {
+            NativeS3Client* client_to_use = sp_pub_client ? sp_pub_client.get() : &t_client;
+            Result<std::string, NativeS3ClientError> res = client_to_use->generatePresignedUrl(t_method, t_bucket, t_key, t_expiry_seconds);
+            if (res.hasError())
+                return toBackendError(S3Error::RequestFailed, "Generate presigned URL failed");
+            return *res;
+        } catch (const std::exception& ex) {
+            std::string error = "Generate presigned URL failed: " + std::string(ex.what());
+            ERROR_LOG("{}", error);
+            return toBackendError(S3Error::RequestFailed, error);
+        }
+    });
 }
 
 Task<Result<std::string, BackendError>> S3Client::presignedGetUrl(std::string t_bucket, std::string t_key, uint32_t t_expiry_seconds) {
-    co_return co_await generatePresignedUrl(std::move(t_bucket), std::move(t_key), t_expiry_seconds, drogon::Get);
+    return generatePresignedUrl(std::move(t_bucket), std::move(t_key), t_expiry_seconds, drogon::Get);
 }
 
 Task<Result<std::string, BackendError>> S3Client::presignedPutUrl(std::string t_bucket, std::string t_key, uint32_t t_expiry_seconds) {
-    co_return co_await generatePresignedUrl(std::move(t_bucket), std::move(t_key), t_expiry_seconds, drogon::Put);
+    return generatePresignedUrl(std::move(t_bucket), std::move(t_key), t_expiry_seconds, drogon::Put);
 }
 
 Task<Result<std::string, BackendError>> S3Client::presignedDeleteUrl(std::string t_bucket, std::string t_key, uint32_t t_expiry_seconds) {
-    co_return co_await generatePresignedUrl(std::move(t_bucket), std::move(t_key), t_expiry_seconds, drogon::Delete);
+    return generatePresignedUrl(std::move(t_bucket), std::move(t_key), t_expiry_seconds, drogon::Delete);
 }
 
 } // namespace sgrn::datastore::plugins::aws

@@ -32,8 +32,16 @@ bool DatastoreShell::connected() const {
 }
 
 std::string DatastoreShell::promptString() const {
-    RETURN_IF(connected(), fmt::format("dss [{}] {}$ ", sgrn::datastore::client::detail::storageScopeToString(scope_), cwd_));
-    return "dss (offline)$ ";
+    if (!useColor()) {
+        RETURN_IF(connected(), fmt::format("dss [{}] {}$ ", sgrn::datastore::client::detail::storageScopeToString(scope_), cwd_));
+        return "dss (offline)$ ";
+    }
+    if (connected()) {
+        const std::string scope_str = sgrn::datastore::client::detail::storageScopeToString(scope_);
+        return fmt::format("\001\033[1;32m\002dss\001\033[0m\002 \001\033[2m\002[{}]\001\033[0m\002 \001\033[1;36m\002{}\001\033[0m\002$ ",
+            scope_str, cwd_);
+    }
+    return "\001\033[1;33m\002dss\001\033[0m\002 \001\033[2m\002(offline)\001\033[0m\002$ ";
 }
 
 #ifndef _WIN32
@@ -48,7 +56,7 @@ char** DatastoreShell::completionDispatch(const char* tp_text, int t_start, int 
     const std::string line_buf(rl_line_buffer, t_end);
     const std::string text(tp_text);
 
-    auto candidates = g_active_shell_for_completion->generateCompletions(line_buf, text, t_start);
+    std::vector<std::string> candidates = g_active_shell_for_completion->generateCompletions(line_buf, text, t_start);
     if (candidates.empty())
         return nullptr;
 
@@ -74,11 +82,7 @@ void DatastoreShell::onStart() {
     // Welcome banner on interactive terminals only — piped sessions keep
     // machine-readable output.
     if (isatty(STDIN_FILENO)) {
-        fmt::print(styleHeader(), "SGRN datastore shell\n");
-        fmt::print("Type 'help' for commands, 'quit' to leave.\n");
-        if (!connected()) {
-            fmt::print("Not connected — 'connect' or 'login' to begin.\n");
-        }
+        printBanner(connected());
     }
 #endif
 }
@@ -87,7 +91,7 @@ std::vector<std::string> DatastoreShell::generateCompletions(const std::string& 
     std::set<std::string> matches;
 
     const std::string before = t_line_buffer.substr(0, t_start);
-    auto words = splitWords(before);
+    std::vector<std::string> words = splitWords(before);
 
     if (words.empty()) {
         static constexpr std::array<std::string_view, 58> builtins = {"connect", "login", "logout", "orgs", "domains", "statuses", "users",
@@ -96,7 +100,7 @@ std::vector<std::string> DatastoreShell::generateCompletions(const std::string& 
             "switch", "zip", "versions", "version-get", "version-restore", "version-prune", "storage-overview", "storage-orphans",
             "storage-purge", "storage-search", "webhooks", "webhook-add", "webhook-del", "perms", "perm-grant", "perm-revoke",
             "index-status", "index-queue", "index-bootstrap", "index-file", "index-pending", "index-rm", "search", "help", "quit", "exit"};
-        for (const auto& cmd : builtins) {
+        for (const std::string_view& cmd : builtins) {
             if (cmd.rfind(t_text, 0) == 0)
                 matches.insert(std::string(cmd));
         }
@@ -133,7 +137,7 @@ std::vector<std::string> DatastoreShell::generateCompletions(const std::string& 
 
     if (cmd == "scope" || cmd == "switch") {
         static constexpr std::array<std::string_view, 5> scopes = {"auto", "personal", "users", "automated-services", "domain"};
-        for (const auto& sc : scopes) {
+        for (const std::string_view& sc : scopes) {
             if (sc.rfind(t_text, 0) == 0)
                 matches.insert(std::string(sc));
         }
@@ -159,9 +163,9 @@ std::vector<std::string> DatastoreShell::generateCompletions(const std::string& 
                 prefix = baseName(abs);
             }
 
-            auto r = storage_->tryListDrive(parent, scope_);
+            Result<sgrn::datastore::client::DriveListing, std::string> r = storage_->tryListDrive(parent, scope_);
             if (!r.hasError()) {
-                for (const auto& folder : r.value().folders) {
+                for (const sgrn::datastore::client::DriveFolderInfo& folder : r.value().folders) {
                     if (folder.name.rfind(prefix, 0) == 0) {
                         const std::string candidate = (t_text.find('/') != std::string::npos)
                                                           ? (parent == "/" ? "/" + folder.name + "/" : parent + "/" + folder.name + "/")
@@ -169,7 +173,7 @@ std::vector<std::string> DatastoreShell::generateCompletions(const std::string& 
                         matches.insert(candidate);
                     }
                 }
-                for (const auto& file : r.value().files) {
+                for (const sgrn::datastore::client::DriveFileInfo& file : r.value().files) {
                     if (file.name.rfind(prefix, 0) == 0) {
                         const std::string candidate = (t_text.find('/') != std::string::npos)
                                                           ? (parent == "/" ? "/" + file.name : parent + "/" + file.name)
@@ -277,7 +281,7 @@ int DatastoreShell::dispatchLine(const std::string& t_text) {
         return pipeline_rc;
     }
 
-    auto words = splitWords(line);
+    std::vector<std::string> words = splitWords(line);
     if (words.empty())
         return 0;
 

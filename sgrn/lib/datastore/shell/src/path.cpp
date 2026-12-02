@@ -102,7 +102,7 @@ DatastoreShell::ScopedPath DatastoreShell::resolveScopedPath(const std::string& 
 }
 
 std::string DatastoreShell::normalizePath(const std::string& t_arg) {
-    auto sp = resolveScopedPath(t_arg);
+    ScopedPath sp = resolveScopedPath(t_arg);
     scope_ = sp.scope;
     return sp.path;
 }
@@ -138,13 +138,13 @@ Result<std::optional<DatastoreShell::Resolved>> DatastoreShell::resolve(
     const std::string name = baseName(t_abs);
     if (!storage_)
         return std::nullopt;
-    auto r = storage_->tryListDrive(parent, t_scope.value_or(scope_));
+    Result<sgrn::datastore::client::DriveListing, std::string> r = storage_->tryListDrive(parent, t_scope.value_or(scope_));
     RETURN_IF(r.hasError(), fmt::format("{}: {}", parent, r.error()));
-    for (const auto& f : r.value().folders) {
+    for (const sgrn::datastore::client::DriveFolderInfo& f : r.value().folders) {
         if (f.name == name)
             return std::optional<Resolved>(Resolved{f.id, sgrn::datastore::client::DriveItemType::Folder, true});
     }
-    for (const auto& f : r.value().files) {
+    for (const sgrn::datastore::client::DriveFileInfo& f : r.value().files) {
         if (f.name == name)
             return std::optional<Resolved>(
                 Resolved{f.id != 0 ? std::optional<int64_t>(f.id) : std::nullopt, sgrn::datastore::client::DriveItemType::File, false});
@@ -161,16 +161,16 @@ Result<void> DatastoreShell::requireId(const std::string& t_path, const Resolved
 Result<uint64_t> DatastoreShell::duRecursive(const std::string& t_abs) {
     RETURN_ERROR_IF(!storage_, "not connected");
 
-    auto r = storage_->tryListDrive(t_abs, scope_);
+    Result<sgrn::datastore::client::DriveListing, std::string> r = storage_->tryListDrive(t_abs, scope_);
 
     RETURN_IF(r.hasError(), fmt::format("{}: {}", t_abs, r.error()));
 
     uint64_t total = 0;
-    for (const auto& f : r.value().files)
+    for (const sgrn::datastore::client::DriveFileInfo& f : r.value().files)
         total += static_cast<uint64_t>(f.size);
-    for (const auto& d : r.value().folders) {
+    for (const sgrn::datastore::client::DriveFolderInfo& d : r.value().folders) {
         const std::string child = t_abs == "/" ? "/" + d.name : t_abs + "/" + d.name;
-        auto child_total = duRecursive(child);
+        Result<uint64_t> child_total = duRecursive(child);
         RETURN_IF(child_total.hasError(), child_total.error());
         total += child_total.value();
     }
@@ -180,13 +180,13 @@ Result<uint64_t> DatastoreShell::duRecursive(const std::string& t_abs) {
 Result<void> DatastoreShell::treeRecursive(const std::string& t_abs, const std::string& t_prefix) {
     RETURN_ERROR_IF(!storage_, "not connected");
 
-    auto r = storage_->tryListDrive(t_abs, scope_);
+    Result<sgrn::datastore::client::DriveListing, std::string> r = storage_->tryListDrive(t_abs, scope_);
 
     RETURN_IF(r.hasError(), fmt::format("{}: {}", t_abs, r.error()));
 
-    const auto& folders = r.value().folders;
+    const std::vector<sgrn::datastore::client::DriveFolderInfo>& folders = r.value().folders;
 
-    const auto& files = r.value().files;
+    const std::vector<sgrn::datastore::client::DriveFileInfo>& files = r.value().files;
     for (size_t i = 0; i < folders.size() + files.size(); ++i) {
         const bool last = (i + 1 == folders.size() + files.size());
         const bool is_dir = i < folders.size();

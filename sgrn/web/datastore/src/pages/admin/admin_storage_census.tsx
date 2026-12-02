@@ -116,28 +116,38 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
     const purgeStorageOrphans = useCallback(
         async (dryRun: boolean) => {
             if (!orphan.report) return;
+            // Send exactly the keys shown in the report; an empty prefix is refused server-side.
+            const keys = orphan.report.garage_only.map((k) => k.key);
+            if (keys.length === 0) {
+                showEvent("info", "No garage-only keys to purge.");
+                return;
+            }
             patchOrphan({ purging: true });
             try {
                 const response = await authenticatedFetch(AdminBackendApiEndpoints.STORAGE_PURGE_ORPHANS, {
                     method: "POST",
                     ...jsonBody<PurgeOrphansRequest>({
                         bucket: orphan.report.bucket,
-                        prefix: orphan.report.prefix ?? "",
+                        keys,
+                        limit: keys.length,
                         dry_run: dryRun,
                     }),
                 });
-                const payload = await readBody<{ error?: string; deleted?: unknown[] }>(response);
+                const payload = await readBody<{ error?: string; deleted?: unknown[]; errors?: unknown[]; skipped?: unknown[] }>(response);
                 if (!response.ok) {
                     throw new Error(payload.error || "Purge failed");
                 }
                 patchOrphan({ purgeResult: payload });
                 if (!dryRun) {
-                    showEvent("success", `Purged ${payload.deleted?.length ?? 0} orphan key(s)`);
+                    const deleted = payload.deleted?.length ?? 0;
+                    const failed = payload.errors?.length ?? 0;
+                    const skipped = payload.skipped?.length ?? 0;
+                    showEvent(failed > 0 ? "error" : "success", `Purged ${deleted} key(s), ${skipped} skipped, ${failed} failed`);
                     scanStorageOrphans();
                 }
             } catch (error) {
                 console.error("Purge failed:", error);
-                showEvent("error", "Orphan purge failed");
+                showEvent("error", error instanceof Error ? error.message : "Orphan purge failed");
             } finally {
                 patchOrphan({ purging: false });
             }

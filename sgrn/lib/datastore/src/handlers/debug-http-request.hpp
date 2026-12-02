@@ -24,8 +24,9 @@
             DEBUG_SS << "?\033[1;33m" << DEBUG_QUERY << "\033[0m";                                                                         \
         DEBUG_SS << "\n";                                                                                                                  \
         DEBUG_SS << "  \033[1;32mHeaders:\033[0m\n";                                                                                       \
-        const auto& DEBUG_HEADERS = (tsp_req)->headers();                                                                                  \
-        for (auto DEBUG_IT = DEBUG_HEADERS.begin(); DEBUG_IT != DEBUG_HEADERS.end(); ++DEBUG_IT) {                                         \
+        const drogon::SafeStringMap<std::string>& DEBUG_HEADERS = (tsp_req)->headers();                                                    \
+        for (drogon::SafeStringMap<std::string>::const_iterator DEBUG_IT = DEBUG_HEADERS.begin(); DEBUG_IT != DEBUG_HEADERS.end();         \
+            ++DEBUG_IT) {                                                                                                                  \
             DEBUG_SS << "    \033[1;32m" << DEBUG_IT->first << "\033[0m: " << DEBUG_IT->second << "\n";                                    \
         }                                                                                                                                  \
         if (!DEBUG_BODY.empty()) {                                                                                                         \

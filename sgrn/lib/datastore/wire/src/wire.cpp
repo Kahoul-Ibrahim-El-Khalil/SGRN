@@ -1,7 +1,7 @@
 // wire/src/wire.cpp — compile-time checks for the shared wire types.
 //
 // The wire headers contain only the type definitions (a struct's layout must be
-// visible to every consumer that instantiates sgrn::Result<T>, readBeve<T>() or
+// visible to every consumer that instantiates Result<T>, readBeve<T>() or
 // declares a `T body;`). They contain no function bodies. This translation unit
 // verifies once, inside the wire library, that every type is a plain aggregate
 // Glaze can reflect, so a bad member shows up here instead of in every client

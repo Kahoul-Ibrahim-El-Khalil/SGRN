@@ -6,22 +6,14 @@
 #include <fmt/format.h>
 
 #include <sgrn/Result.hpp>
+#include <sgrn/utils/encoding.hpp>
 #include <sgrn/utils/glaze.hpp>
 
 namespace sgrn::datastore::client::detail
 {
 
 inline std::string urlEncodeQueryValue(const std::string& t_in) {
-    std::string out;
-    out.reserve(t_in.size());
-    for (unsigned char c : t_in) {
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
-            out += static_cast<char>(c);
-        } else {
-            out += fmt::format("%{:02X}", c);
-        }
-    }
-    return out;
+    return sgrn::utils::encoding::uriEncode(t_in, true);
 }
 
 // Renders a failed HTTP response as "HTTP <status>: <server error>".
@@ -29,9 +21,9 @@ inline std::string urlEncodeQueryValue(const std::string& t_in) {
 // body (capped) so binary payloads can't flood the terminal.
 inline std::string httpErrorText(int t_status, const std::string& t_body) {
     std::string detail;
-    auto parsed = sgrn::json::parseValue(t_body);
+    sgrn::Result<sgrn::json::Value, sgrn::json::JsonError> parsed = sgrn::json::parseValue(t_body);
     if (!parsed.hasError()) {
-        const auto& doc = parsed.value();
+        const sgrn::json::Value& doc = parsed.value();
         if (doc.is_object() && doc.contains("error") && doc.at("error").is_string()) {
             detail = doc.at("error").get_string();
         }
@@ -46,7 +38,7 @@ inline std::string httpErrorText(int t_status, const std::string& t_body) {
 
 // Serialize a passthrough response compactly (the old serializeCompact path).
 inline sgrn::Result<std::string, std::string> writeCompact(const sgrn::json::Value& t_val) {
-    auto res = sgrn::json::write(t_val);
+    sgrn::Result<std::string, sgrn::json::JsonError> res = sgrn::json::write(t_val);
     RETURN_ERROR_IF(res.hasError(), res.error().what());
     return res.value();
 }

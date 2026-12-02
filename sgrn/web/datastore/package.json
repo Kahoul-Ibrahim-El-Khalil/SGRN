@@ -9,6 +9,7 @@
         "build": "tsc -b && vite build",
         "lint": "eslint .",
         "preview": "vite preview",
+        "test:docs": "bun test docs/docs.test.ts",
         "test:upload": "bun -r tsconfig-paths/register src/tests/upload/index.ts"
     },
     "dependencies": {

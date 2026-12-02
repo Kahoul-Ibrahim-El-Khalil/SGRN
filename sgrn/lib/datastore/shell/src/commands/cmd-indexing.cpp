@@ -142,7 +142,7 @@ std::optional<int64_t> parsePositiveInt(const std::string& t_raw) {
 
 } // namespace
 
-sgrn::Result<void> DatastoreShell::cmdIndexStatus(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdIndexStatus(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
 
     std::string query;
@@ -158,13 +158,14 @@ sgrn::Result<void> DatastoreShell::cmdIndexStatus(const std::vector<std::string>
     appendParam("path", shellFlag(t_args, "--path"));
     appendParam("file_id", shellFlag(t_args, "--file-id"));
 
-    auto res = client_->makeTypedRequest<IndexingStatusResponse>("GET", "/api/v1/indexing/status" + query);
+    Result<IndexingStatusResponse, std::string> res =
+        client_->makeTypedRequest<IndexingStatusResponse>("GET", "/api/v1/indexing/status" + query);
     RETURN_IF(res.hasError(), res.error());
 
-    const auto& c = res.value().counts;
+    const IndexingStatusCounts& c = res.value().counts;
     fmt::print("total={}  pending={}  extracted={}  failed={}  superseded={}\n", c.total, c.pending, c.extracted, c.failed, c.superseded);
     if (res.value().document) {
-        const auto& d = *res.value().document;
+        const IndexedDocumentSummary& d = *res.value().document;
         fmt::print("document #{}: file_id={} domain={} path={} status={} text_length={}\n", d.id, d.file_id, d.domain, d.full_path,
             d.extraction_status, d.text_length);
         if (d.extraction_error && !d.extraction_error->empty())
@@ -173,7 +174,7 @@ sgrn::Result<void> DatastoreShell::cmdIndexStatus(const std::vector<std::string>
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdIndexQueue(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdIndexQueue(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
 
     std::string query;
@@ -189,7 +190,7 @@ sgrn::Result<void> DatastoreShell::cmdIndexQueue(const std::vector<std::string>&
     appendParam("limit", shellFlag(t_args, "--limit"));
     appendParam("cursor", shellFlag(t_args, "--cursor"));
 
-    auto res = client_->makeTypedRequest<QueueResponse>("GET", "/api/v1/indexing/queue" + query);
+    Result<QueueResponse, std::string> res = client_->makeTypedRequest<QueueResponse>("GET", "/api/v1/indexing/queue" + query);
     RETURN_IF(res.hasError(), res.error());
 
     if (res.value().jobs.empty()) {
@@ -199,7 +200,7 @@ sgrn::Result<void> DatastoreShell::cmdIndexQueue(const std::vector<std::string>&
 
     std::vector<std::vector<std::string>> rows;
     rows.reserve(res.value().jobs.size());
-    for (const auto& j : res.value().jobs) {
+    for (const QueueJob& j : res.value().jobs) {
         rows.push_back({
             std::to_string(j.id),
             std::to_string(j.file_id),
@@ -216,85 +217,88 @@ sgrn::Result<void> DatastoreShell::cmdIndexQueue(const std::vector<std::string>&
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdIndexBootstrap(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdIndexBootstrap(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
 
     ScopeBody body;
-    if (auto org = shellFlag(t_args, "--org"); !org.empty())
+    if (std::string org = shellFlag(t_args, "--org"); !org.empty())
         body.organisation = org;
-    if (auto dom = shellFlag(t_args, "--domain"); !dom.empty())
+    if (std::string dom = shellFlag(t_args, "--domain"); !dom.empty())
         body.domain = dom;
-    if (auto p = shellFlag(t_args, "--path"); !p.empty())
+    if (std::string p = shellFlag(t_args, "--path"); !p.empty())
         body.path_prefix = p;
-    if (auto fid = parsePositiveInt(shellFlag(t_args, "--file-id")))
+    if (std::optional<int64_t> fid = parsePositiveInt(shellFlag(t_args, "--file-id")))
         body.file_id = *fid;
 
-    auto payload = sgrn::json::writeOmitNull(body);
+    Result<std::string, sgrn::json::JsonError> payload = sgrn::json::writeOmitNull(body);
     RETURN_IF(payload.hasError(), Error("Failed to serialize request"));
 
-    auto res = client_->makeTypedRequest<BootstrapResult>("POST", "/api/v1/indexing/bootstrap", payload.value());
+    Result<BootstrapResult, std::string> res =
+        client_->makeTypedRequest<BootstrapResult>("POST", "/api/v1/indexing/bootstrap", payload.value());
     RETURN_IF(res.hasError(), res.error());
 
     fmt::print("bootstrapped {} document(s)\n", res.value().inserted_count);
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdIndexFile(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdIndexFile(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
 
-    auto pos = shellPositionals(t_args);
+    std::vector<std::string> pos = shellPositionals(t_args);
     RETURN_ERROR_IF(pos.empty(), "usage: index-file <FILE-ID-or-PATH> [--force]");
 
     int64_t file_id = 0;
-    if (auto parsed = parsePositiveInt(pos[0])) {
+    if (std::optional<int64_t> parsed = parsePositiveInt(pos[0])) {
         file_id = *parsed;
     } else {
         const std::string abs = normalizePath(pos[0]);
-        auto hit = resolve(abs);
+        Result<std::optional<Resolved>> hit = resolve(abs);
         RETURN_IF(hit.hasError(), hit.error());
         RETURN_ERROR_IF(!hit.value() || hit.value()->is_dir || !hit.value()->id, "no such file: " + abs);
         file_id = *hit.value()->id;
     }
 
     IndexFileBody body{.file_id = file_id, .force = shellHasFlag(t_args, "--force")};
-    auto payload = sgrn::json::write(body);
+    Result<std::string, sgrn::json::JsonError> payload = sgrn::json::write(body);
     RETURN_IF(payload.hasError(), Error("Failed to serialize request"));
 
-    auto res = client_->makeTypedRequest<IndexedDocumentSummary>("POST", "/api/v1/indexing/index", payload.value());
+    Result<IndexedDocumentSummary, std::string> res =
+        client_->makeTypedRequest<IndexedDocumentSummary>("POST", "/api/v1/indexing/index", payload.value());
     RETURN_IF(res.hasError(), res.error());
 
-    const auto& d = res.value();
+    const IndexedDocumentSummary& d = res.value();
     fmt::print("indexed doc #{} (file_id={}): status={} text_length={}\n", d.id, d.file_id, d.extraction_status, d.text_length);
     if (d.extraction_error && !d.extraction_error->empty())
         fmt::print("error: {}\n", *d.extraction_error);
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdIndexPending(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdIndexPending(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
 
     IndexPendingBody body;
-    if (auto org = shellFlag(t_args, "--org"); !org.empty())
+    if (std::string org = shellFlag(t_args, "--org"); !org.empty())
         body.organisation = org;
-    if (auto dom = shellFlag(t_args, "--domain"); !dom.empty())
+    if (std::string dom = shellFlag(t_args, "--domain"); !dom.empty())
         body.domain = dom;
-    if (auto p = shellFlag(t_args, "--path"); !p.empty())
+    if (std::string p = shellFlag(t_args, "--path"); !p.empty())
         body.path_prefix = p;
-    if (auto lim = parsePositiveInt(shellFlag(t_args, "--limit")))
+    if (std::optional<int64_t> lim = parsePositiveInt(shellFlag(t_args, "--limit")))
         body.limit = static_cast<int32_t>(*lim);
 
-    auto payload = sgrn::json::writeOmitNull(body);
+    Result<std::string, sgrn::json::JsonError> payload = sgrn::json::writeOmitNull(body);
     RETURN_IF(payload.hasError(), Error("Failed to serialize request"));
 
-    auto res = client_->makeTypedRequest<BatchIndexResult>("POST", "/api/v1/indexing/pending", payload.value());
+    Result<BatchIndexResult, std::string> res =
+        client_->makeTypedRequest<BatchIndexResult>("POST", "/api/v1/indexing/pending", payload.value());
     RETURN_IF(res.hasError(), res.error());
 
-    const auto& b = res.value();
+    const BatchIndexResult& b = res.value();
     fmt::print("processed={} succeeded={} failed={}\n", b.processed, b.succeeded, b.failed);
     if (!b.documents.empty()) {
         std::vector<std::vector<std::string>> rows;
         rows.reserve(b.documents.size());
-        for (const auto& d : b.documents) {
+        for (const IndexedDocumentSummary& d : b.documents) {
             rows.push_back({
                 std::to_string(d.file_id),
                 d.extraction_status,
@@ -309,32 +313,33 @@ sgrn::Result<void> DatastoreShell::cmdIndexPending(const std::vector<std::string
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdIndexRm(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdIndexRm(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
     RETURN_ERROR_IF(t_args.empty(), "usage: index-rm <FILE-ID-or-PATH>");
 
     int64_t file_id = 0;
-    if (auto parsed = parsePositiveInt(t_args[0])) {
+    if (std::optional<int64_t> parsed = parsePositiveInt(t_args[0])) {
         file_id = *parsed;
     } else {
         const std::string abs = normalizePath(t_args[0]);
-        auto hit = resolve(abs);
+        Result<std::optional<Resolved>> hit = resolve(abs);
         RETURN_IF(hit.hasError(), hit.error());
         RETURN_ERROR_IF(!hit.value() || hit.value()->is_dir || !hit.value()->id, "no such file: " + abs);
         file_id = *hit.value()->id;
     }
 
-    auto res = client_->makeTypedRequest<RemoveDocumentResponse>("DELETE", "/api/v1/indexing/document?file_id=" + std::to_string(file_id));
+    Result<RemoveDocumentResponse, std::string> res =
+        client_->makeTypedRequest<RemoveDocumentResponse>("DELETE", "/api/v1/indexing/document?file_id=" + std::to_string(file_id));
     RETURN_IF(res.hasError(), res.error());
 
     fmt::print("removed={} file_id={}\n", res.value().removed ? "true" : "false", res.value().file_id);
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdSearch(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdSearch(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
 
-    auto pos = shellPositionals(t_args, {"--domain", "--limit", "--offset", "--mode", "--org", "--path", "--ext"});
+    std::vector<std::string> pos = shellPositionals(t_args, {"--domain", "--limit", "--offset", "--mode", "--org", "--path", "--ext"});
     RETURN_ERROR_IF(pos.empty(), "usage: search <QUERY> [--domain D] [--mode fts|trigram] [--limit N] [--offset N]");
 
     std::string q;
@@ -357,10 +362,10 @@ sgrn::Result<void> DatastoreShell::cmdSearch(const std::vector<std::string>& t_a
     appendParam("path", shellFlag(t_args, "--path"));
     appendParam("extension", shellFlag(t_args, "--ext"));
 
-    auto res = client_->makeTypedRequest<SearchResponse>("GET", "/api/v1/search" + query);
+    Result<SearchResponse, std::string> res = client_->makeTypedRequest<SearchResponse>("GET", "/api/v1/search" + query);
     RETURN_IF(res.hasError(), res.error());
 
-    const auto& sr = res.value();
+    const SearchResponse& sr = res.value();
     fmt::print("mode={} total_hits={}\n", sr.mode, sr.total_hits);
     if (sr.hits.empty()) {
         return {};
@@ -368,7 +373,7 @@ sgrn::Result<void> DatastoreShell::cmdSearch(const std::vector<std::string>& t_a
 
     std::vector<std::vector<std::string>> rows;
     rows.reserve(sr.hits.size());
-    for (const auto& h : sr.hits) {
+    for (const SearchHit& h : sr.hits) {
         std::string snip = h.snippet;
         std::replace(snip.begin(), snip.end(), '\n', ' ');
         if (snip.size() > 80) {

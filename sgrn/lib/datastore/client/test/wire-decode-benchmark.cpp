@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -53,7 +54,7 @@ std::vector<ActiveSession> makeRecords() {
 
 std::size_t checksum(const std::vector<ActiveSession>& t_records) {
     std::size_t sum = t_records.size();
-    for (const auto& r : t_records) {
+    for (const ActiveSession& r : t_records) {
         sum += r.token.size() + r.ip.size() + r.actor_name.size() + static_cast<std::size_t>(r.user_id.value_or(0));
     }
     return sum;
@@ -62,17 +63,17 @@ std::size_t checksum(const std::vector<ActiveSession>& t_records) {
 template <class Decode>
 double benchNsPerRecord(const char* t_label, Decode&& t_decode, std::size_t t_expect_sum) {
     namespace chrono = std::chrono;
-    const auto start = chrono::steady_clock::now();
+    const chrono::steady_clock::time_point start = chrono::steady_clock::now();
     std::size_t sink = 0;
     for (std::uint32_t i = 0; i < kIterations; ++i) {
-        auto decoded = t_decode();
+        std::invoke_result_t<Decode&> decoded = t_decode();
         if (decoded.hasError() || decoded.value().size() != kRecordCount) {
             std::printf("BENCHMARK ERROR: decode failed in %s\n", t_label);
             std::exit(1);
         }
         sink += checksum(decoded.value());
     }
-    const auto stop = chrono::steady_clock::now();
+    const chrono::steady_clock::time_point stop = chrono::steady_clock::now();
     if (sink != t_expect_sum * kIterations) {
         std::printf("BENCHMARK ERROR: checksum mismatch in %s\n", t_label);
         std::exit(1);
@@ -86,16 +87,16 @@ double benchNsPerRecord(const char* t_label, Decode&& t_decode, std::size_t t_ex
 } // namespace
 
 int main() {
-    const auto records = makeRecords();
+    const std::vector<ActiveSession> records = makeRecords();
     const std::size_t expect_sum = checksum(records);
 
     // Serialize the same records once per wire format.
-    auto json_res = sgrn::json::write(records);
+    sgrn::Result<std::string, sgrn::json::JsonError> json_res = sgrn::json::write(records);
     if (json_res.hasError()) {
         std::printf("BENCHMARK ERROR: JSON serialization failed\n");
         return 1;
     }
-    auto beve_res = sgrn::json::writeBeve(records);
+    sgrn::Result<std::string, sgrn::json::JsonError> beve_res = sgrn::json::writeBeve(records);
     if (beve_res.hasError()) {
         std::printf("BENCHMARK ERROR: BEVE serialization failed\n");
         return 1;
@@ -105,14 +106,17 @@ int main() {
 
     // Sanity check: every path decodes to the same checksum before timing.
     {
-        auto via_value = sgrn::json::parseValue(json_text);
+        sgrn::Result<sgrn::json::Value, sgrn::json::JsonError> via_value = sgrn::json::parseValue(json_text);
         if (via_value.hasError()) {
             std::printf("BENCHMARK ERROR: parseValue failed\n");
             return 1;
         }
-        auto round_trip = sgrn::json::readFromValue<std::vector<ActiveSession>>(via_value.value());
-        auto direct_json = sgrn::json::read<std::vector<ActiveSession>>(json_text);
-        auto direct_beve = sgrn::json::readBeve<std::vector<ActiveSession>>(beve_text);
+        sgrn::Result<std::vector<ActiveSession>, sgrn::json::JsonError> round_trip =
+            sgrn::json::readFromValue<std::vector<ActiveSession>>(via_value.value());
+        sgrn::Result<std::vector<ActiveSession>, sgrn::json::JsonError> direct_json =
+            sgrn::json::read<std::vector<ActiveSession>>(json_text);
+        sgrn::Result<std::vector<ActiveSession>, sgrn::json::JsonError> direct_beve =
+            sgrn::json::readBeve<std::vector<ActiveSession>>(beve_text);
         if (round_trip.hasError() || direct_json.hasError() || direct_beve.hasError() || checksum(round_trip.value()) != expect_sum ||
             checksum(direct_json.value()) != expect_sum || checksum(direct_beve.value()) != expect_sum) {
             std::printf("BENCHMARK ERROR: decode paths disagree\n");
@@ -127,11 +131,12 @@ int main() {
     const double legacy = benchNsPerRecord(
         "parseValue + readFromValue",
         [&]() -> DecodeResult {
-            auto parsed = sgrn::json::parseValue(json_text);
+            sgrn::Result<sgrn::json::Value, sgrn::json::JsonError> parsed = sgrn::json::parseValue(json_text);
             if (parsed.hasError()) {
                 return DecodeResult::Error(parsed.error().what());
             }
-            auto decoded = sgrn::json::readFromValue<std::vector<ActiveSession>>(parsed.value());
+            sgrn::Result<std::vector<ActiveSession>, sgrn::json::JsonError> decoded =
+                sgrn::json::readFromValue<std::vector<ActiveSession>>(parsed.value());
             if (decoded.hasError()) {
                 return DecodeResult::Error(decoded.error().what());
             }

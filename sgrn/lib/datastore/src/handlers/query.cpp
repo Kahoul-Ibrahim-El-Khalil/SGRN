@@ -63,7 +63,7 @@ template <typename T>
 std::vector<IdNameResponse> modelsToResponse(const std::vector<T>& t_models) {
     std::vector<IdNameResponse> arr;
     arr.reserve(t_models.size());
-    for (const auto& item : t_models) {
+    for (const T& item : t_models) {
         arr.push_back({item.getValueOfId(), item.getValueOfName()});
     }
     return arr;
@@ -77,13 +77,14 @@ Task<HttpResponsePtr> QueryApiHandler::handleQueryListOfUserStatus(HttpRequestPt
 }
 
 Task<HttpResponsePtr> QueryApiHandler::handleQueryListOfOrganisations(HttpRequestPtr tsp_http_req) {
-    auto db_res = sgrn::datastore::core::getDbClient();
+    sgrn::Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     CO_RETURN_IF(db_res.hasError(), sgrn::createTypedResponse(BackendErrorResponse{QueryApiError::DbUnavailable}));
-    auto client = db_res.value();
+    drogon::orm::DbClientPtr client = db_res.value();
     try {
         CoroMapper<drogon_model::sgrn::core::Organisations> mapper(client);
 
-        auto results = co_await mapper.orderBy(drogon_model::sgrn::core::Organisations::Cols::_name, SortOrder::ASC).findAll();
+        std::vector<drogon_model::sgrn::core::Organisations> results =
+            co_await mapper.orderBy(drogon_model::sgrn::core::Organisations::Cols::_name, SortOrder::ASC).findAll();
         co_return createTypedResponse(tsp_http_req, modelsToResponse(results), k200OK);
 
     } catch (const DrogonDbException& e) {
@@ -93,21 +94,21 @@ Task<HttpResponsePtr> QueryApiHandler::handleQueryListOfOrganisations(HttpReques
 }
 
 Task<HttpResponsePtr> QueryApiHandler::handleQueryUserInfo(HttpRequestPtr tsp_http_req) {
-    auto user_id_opt = getIntParam(tsp_http_req, "userId");
+    std::optional<int64_t> user_id_opt = getIntParam(tsp_http_req, "userId");
     if (user_id_opt.has_value() == false || user_id_opt.value() == 0) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{QueryApiError::InvalidUserId});
     }
 
     constexpr char query_user_info[] = "SELECT * FROM core.user_details WHERE id = $1";
 
-    auto db_res = sgrn::datastore::core::getDbClient();
+    sgrn::Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     CO_RETURN_IF(db_res.hasError(), sgrn::createTypedResponse(BackendErrorResponse{QueryApiError::DbUnavailable}));
-    auto client = db_res.value();
+    drogon::orm::DbClientPtr client = db_res.value();
 
     try {
-        auto result = co_await client->execSqlCoro(query_user_info, user_id_opt.value());
+        drogon::orm::Result result = co_await client->execSqlCoro(query_user_info, user_id_opt.value());
 
-        auto response_opt = sgrn::orm::fromSingleResultByName<UserInfoResponse>(result);
+        std::optional<UserInfoResponse> response_opt = sgrn::orm::fromSingleResultByName<UserInfoResponse>(result);
         if (!response_opt) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{QueryApiError::UserNotFound});
         }
@@ -121,11 +122,11 @@ Task<HttpResponsePtr> QueryApiHandler::handleQueryUserInfo(HttpRequestPtr tsp_ht
 }
 
 drogon::Task<drogon::HttpResponsePtr> QueryApiHandler::handleUpdateUserInfo(drogon::HttpRequestPtr tsp_http_req) {
-    auto req_res = parseTypedRequest<UpdateUserInfoRequest>(tsp_http_req);
+    sgrn::Result<UpdateUserInfoRequest, std::string> req_res = parseTypedRequest<UpdateUserInfoRequest>(tsp_http_req);
     if (req_res.hasError() || req_res->first_name.empty() || req_res->family_name.empty()) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{QueryApiError::InvalidPayload});
     }
-    const auto& req = req_res.value();
+    const UpdateUserInfoRequest& req = req_res.value();
     const std::string& first_name = req.first_name;
     const std::string& family_name = req.family_name;
     const std::string& phone_number = req.phone_number;
@@ -138,9 +139,9 @@ drogon::Task<drogon::HttpResponsePtr> QueryApiHandler::handleUpdateUserInfo(drog
         user_id = tsp_http_req->attributes()->get<sgrn::datastore::auth::SessionClaims>("session_claims").user.id;
     }
 
-    auto db_res = sgrn::datastore::core::getDbClient();
+    sgrn::Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     CO_RETURN_IF(db_res.hasError(), sgrn::createTypedResponse(BackendErrorResponse{QueryApiError::DbUnavailable}));
-    auto client = db_res.value();
+    drogon::orm::DbClientPtr client = db_res.value();
 
     try {
         co_await client->execSqlCoro("UPDATE core.users SET first_name = $1, family_name = $2, phone_number = $3 WHERE id = $4", first_name,

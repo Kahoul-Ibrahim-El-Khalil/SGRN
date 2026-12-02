@@ -18,6 +18,7 @@ import type { StorageScope } from "@/pages/drive/api";
 import type { FileVersion } from "@/pages/drive/versioning";
 import { formatDate, formatFileSize } from "@/pages/drive/format";
 import { normalizeKeepCount, useFileVersionHistory } from "@/pages/drive/hooks/useFileVersionHistory";
+import { HelpLink } from "@/components/HelpLink";
 
 interface VersionHistoryProps {
     file: DriveFile;
@@ -255,6 +256,9 @@ export function VersionHistory({ file, scope = "personal", onChanged, canWrite =
 
             {open && (
                 <div id={regionId} className="version-dropdown">
+                    <div className="flex justify-end mb-2">
+                        <HelpLink topic="versionHistory" label="Versioning guide" compact={false} />
+                    </div>
                     <VersionHistoryPanel
                         file={file}
                         scope={scope}

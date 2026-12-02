@@ -48,18 +48,18 @@ using sgrn::datastore::services::storage::StorageScope;
 
 Task<HttpResponsePtr> StorageApiHandler::handlePresignedUrl(HttpRequestPtr tsp_req) {
     try {
-        auto actor_opt = resolveDriveActor(tsp_req);
+        std::optional<DriveActor> actor_opt = resolveDriveActor(tsp_req);
         if (!actor_opt) {
             SGRN_WARN_LOG("handlePresignedUrl: No valid session found in request attributes");
             co_return createTypedResponse(BackendErrorResponse{"Unauthorized: Session missing", k401Unauthorized});
         }
         const int32_t user_id = actor_opt->user_id;
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (!db_res.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         // Parse query parameters
         std::string file_id_str = tsp_req->getParameter("file_id");
@@ -99,29 +99,30 @@ Task<HttpResponsePtr> StorageApiHandler::handlePresignedUrl(HttpRequestPtr tsp_r
                                                       "JOIN storage.objects o ON o.id = fo.object_id "
                                                       "JOIN storage.files f ON f.id = fo.file_id "
                                                       "WHERE fo.file_id = $1 AND fo.part_index = 0";
-        auto file_rows = co_await db->execSqlCoro(kPresignedFileQuery, file_id);
+        drogon::orm::Result file_rows = co_await db->execSqlCoro(kPresignedFileQuery, file_id);
         if (file_rows.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"File not found", k404NotFound});
         }
 
-        const auto file = sgrn::orm::fromRow<detail::PresignedFileRow, kPresignedFileQuery>(file_rows[0]);
+        const detail::PresignedFileRow file = sgrn::orm::fromRow<detail::PresignedFileRow, kPresignedFileQuery>(file_rows[0]);
         if (file.is_encrypted) {
             co_return createTypedResponse(BackendErrorResponse{"Presigned URLs are not supported for encrypted files", k403Forbidden});
         }
 
         // Check ownership
-        auto own_rows = co_await db->execSqlCoro("SELECT 1 FROM storage.files WHERE id = $1 AND user_id = $2", file_id, user_id);
+        drogon::orm::Result own_rows =
+            co_await db->execSqlCoro("SELECT 1 FROM storage.files WHERE id = $1 AND user_id = $2", file_id, user_id);
         if (own_rows.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"Forbidden: File not owned by user", k403Forbidden});
         }
 
         // Generate presigned URL via S3Client plugin
-        auto s3_res = storage_service_.S3Client();
+        Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res = storage_service_.S3Client();
         if (!s3_res.has_value()) {
             co_return createTypedResponse(
                 BackendErrorResponse{fmt::format("S3 unavailable: {}", s3_res.error().message), k500InternalServerError});
         }
-        auto* s3 = s3_res.value();
+        sgrn::datastore::plugins::aws::S3Client* s3 = s3_res.value();
 
         Result<std::string, BackendError> url_res;
         if (action == "get") {
@@ -147,7 +148,7 @@ Task<HttpResponsePtr> StorageApiHandler::handlePresignedUrl(HttpRequestPtr tsp_r
 
 Task<HttpResponsePtr> StorageApiHandler::handleGetStorageStats(HttpRequestPtr tsp_req) {
     try {
-        auto actor_opt = resolveDriveActor(tsp_req);
+        std::optional<DriveActor> actor_opt = resolveDriveActor(tsp_req);
         if (!actor_opt) {
             SGRN_WARN_LOG("handleGetStorageStats: No valid session found in request attributes");
             co_return createTypedResponse(BackendErrorResponse{"Unauthorized: Session missing", k401Unauthorized});
@@ -155,12 +156,12 @@ Task<HttpResponsePtr> StorageApiHandler::handleGetStorageStats(HttpRequestPtr ts
 
         const int32_t user_id = actor_opt->user_id;
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (!db_res) {
             SGRN_ERROR_LOG("handleGetStorageStats: Database client unavailable");
             co_return createTypedResponse(BackendErrorResponse{"Service Unavailable: Database error", k503ServiceUnavailable});
         }
-        auto sp_db_client = db_res.value();
+        drogon::orm::DbClientPtr sp_db_client = db_res.value();
 
         // Query pre-calculated stats from core.users and count files from storage.files
         static constexpr char kStatsQuery[] = "SELECT (SELECT COUNT(*) FROM storage.files WHERE user_id = $1) AS file_count, "
@@ -170,15 +171,16 @@ Task<HttpResponsePtr> StorageApiHandler::handleGetStorageStats(HttpRequestPtr ts
                                               "FROM core.users u WHERE u.id = $1";
 
         try {
-            auto result = co_await sp_db_client->execSqlCoro(kStatsQuery, user_id);
+            drogon::orm::Result result = co_await sp_db_client->execSqlCoro(kStatsQuery, user_id);
 
-            auto stats_opt = sgrn::orm::fromSingleResult<detail::StorageStatsResponse, kStatsQuery>(result);
+            std::optional<detail::StorageStatsResponse> stats_opt =
+                sgrn::orm::fromSingleResult<detail::StorageStatsResponse, kStatsQuery>(result);
             if (!stats_opt) {
                 SGRN_WARN_LOG("handleGetStorageStats: User {} not found in core.users", user_id);
                 co_return createTypedResponse(tsp_req, detail::StorageStatsResponse{}, k200OK);
             }
 
-            const auto& stats = *stats_opt;
+            const detail::StorageStatsResponse& stats = *stats_opt;
             DEBUG_LOG("Storage stats for user {}: files={}, raw={}, compressed={}, limit={}", user_id, stats.file_count,
                 stats.total_original_bytes, stats.total_compressed_bytes,
                 stats.storage_limit ? std::to_string(*stats.storage_limit) : "unlimited");

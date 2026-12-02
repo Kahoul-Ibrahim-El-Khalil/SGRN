@@ -495,7 +495,7 @@ void testEngineHonorsLocks() {
         }
 
         auto setup = [&](const std::string& t_sql, const std::vector<std::string>& t_binds = {}) {
-            drogon::sync_wait(sgrn::datastore::core::execSqlCoroVec(client, t_sql, t_binds));
+            drogon::sync_wait(sgrn::datastore::core::execSqlCoroVecTask(client, t_sql, t_binds));
         };
         try {
             setup("DROP TABLE IF EXISTS crud_lock_test");
@@ -523,7 +523,7 @@ void testEngineHonorsLocks() {
             req->attributes()->insert("session_claims", std::move(claims));
             auto resp = drogon::sync_wait(sgrn::datastore::query::executeViewUpdate(lockSpec(), req, "t1", "1"));
             CHECK(static_cast<int>(resp->getStatusCode()) == 200);
-            auto row = drogon::sync_wait(sgrn::datastore::core::execSqlCoroVec(
+            auto row = drogon::sync_wait(sgrn::datastore::core::execSqlCoroVecTask(
                 client, "SELECT first_name, is_platform_admin, storage_limit FROM crud_lock_test WHERE id = 1", {}));
             CHECK(!row.empty());
             CHECK(row[0]["first_name"].as<std::string>() == "Eve");
@@ -534,7 +534,7 @@ void testEngineHonorsLocks() {
         // to the session actor, with details built from *spec fields only* —
         // arbitrary client JSON keys must never be echoed into the trail.
         try {
-            auto arows = drogon::sync_wait(sgrn::datastore::core::execSqlCoroVec(client,
+            auto arows = drogon::sync_wait(sgrn::datastore::core::execSqlCoroVecTask(client,
                 "SELECT action, target_type, target_id, actor_name, organisation, status "
                 "FROM core.audit_logs WHERE action = 'crud.crud_lock_test.update' AND target_id = '1' ORDER BY created_at DESC LIMIT 1",
                 {}));
@@ -544,7 +544,7 @@ void testEngineHonorsLocks() {
                 CHECK(arows[0]["organisation"].as<std::string>() == "CIC-Moulins Guelma");
                 CHECK(arows[0]["target_type"].as<std::string>() == "crud_lock_test");
                 CHECK(arows[0]["status"].as<std::string>() == "success");
-                auto drows = drogon::sync_wait(sgrn::datastore::core::execSqlCoroVec(client,
+                auto drows = drogon::sync_wait(sgrn::datastore::core::execSqlCoroVecTask(client,
                     "SELECT details::text AS d FROM core.audit_logs WHERE action = 'crud.crud_lock_test.update' AND target_id = '1' "
                     "ORDER BY created_at DESC LIMIT 1",
                     {}));
@@ -567,7 +567,7 @@ void testEngineHonorsLocks() {
             claims2.user.organisation = "CIC-Moulins Guelma";
             req2->attributes()->insert("session_claims", std::move(claims2));
             drogon::sync_wait(sgrn::datastore::query::executeViewUpdate(lockSpec(), req2, "t1", "1"));
-            auto drows = drogon::sync_wait(sgrn::datastore::core::execSqlCoroVec(client,
+            auto drows = drogon::sync_wait(sgrn::datastore::core::execSqlCoroVecTask(client,
                 "SELECT details::text AS d FROM core.audit_logs WHERE action = 'crud.crud_lock_test.update' AND target_id = '1' "
                 "ORDER BY created_at DESC LIMIT 1",
                 {}));

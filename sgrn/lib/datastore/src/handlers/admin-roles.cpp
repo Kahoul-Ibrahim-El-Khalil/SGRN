@@ -76,19 +76,20 @@ using namespace detail;
 
 Task<HttpResponsePtr> AdminApiHandler::handleGetRoles(HttpRequestPtr tsp_req) {
     try {
-        const auto context = detail::requestContext(tsp_req);
+        const detail::RequestContext context = detail::requestContext(tsp_req);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         sgrn::datastore::services::admin::AdminRepository repository(db);
-        auto res = co_await repository.listRoles(context.organisation);
+        Result<std::vector<sgrn::datastore::services::admin::RoleRecord>, BackendError> res =
+            co_await repository.listRoles(context.organisation);
         CO_RETURN_IF(res.hasError(), createTypedResponse(BackendErrorResponse{AdminApiError::DbError}));
 
         RoleListResponse resp;
         resp.roles.reserve(res.value().size());
-        for (const auto& row : res.value()) {
+        for (const sgrn::datastore::services::admin::RoleRecord& row : res.value()) {
             const std::string& raw_perms = row.permissions;
             Json::CharReaderBuilder builder;
             Json::Value perms_json;
@@ -106,23 +107,23 @@ Task<HttpResponsePtr> AdminApiHandler::handleGetRoles(HttpRequestPtr tsp_req) {
 
 Task<HttpResponsePtr> AdminApiHandler::handleCreateRole(HttpRequestPtr tsp_req) {
     try {
-        const auto context = detail::requestContext(tsp_req);
+        const detail::RequestContext context = detail::requestContext(tsp_req);
 
-        auto req_res = parseTypedRequest<CreateRoleRequest>(tsp_req);
+        Result<CreateRoleRequest, std::string> req_res = parseTypedRequest<CreateRoleRequest>(tsp_req);
         CO_RETURN_IF(req_res.hasError() || req_res->name.empty(),
             createTypedResponse(BackendErrorResponse{"Role 'name' string is required", k400BadRequest, "AdminApi"}));
 
-        const auto& req = req_res.value();
+        const CreateRoleRequest& req = req_res.value();
         const std::string& name = req.name;
         const std::string& desc = req.description;
         const std::string& perms_str = req.permissions.str;
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         sgrn::datastore::services::admin::AdminRepository repository(db);
-        auto res = co_await repository.createRole(context.organisation, name, desc, perms_str);
+        Result<int32_t, BackendError> res = co_await repository.createRole(context.organisation, name, desc, perms_str);
         CO_RETURN_IF(res.hasError(), createTypedResponse(BackendErrorResponse{AdminApiError::DbError}));
 
         const int32_t role_id = res.value();
@@ -139,15 +140,15 @@ Task<HttpResponsePtr> AdminApiHandler::handleCreateRole(HttpRequestPtr tsp_req) 
 Task<HttpResponsePtr> AdminApiHandler::handleUpdateRole(HttpRequestPtr tsp_req, std::string t_id) {
     try {
         const int32_t role_id = std::stoi(t_id);
-        const auto context = detail::requestContext(tsp_req);
+        const detail::RequestContext context = detail::requestContext(tsp_req);
 
-        auto req_res = parseTypedRequest<UpdateRoleRequest>(tsp_req);
+        Result<UpdateRoleRequest, std::string> req_res = parseTypedRequest<UpdateRoleRequest>(tsp_req);
         CO_RETURN_IF(req_res.hasError(), createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload}));
-        const auto& req = req_res.value();
+        const UpdateRoleRequest& req = req_res.value();
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         std::optional<std::string> description = req.description;
         std::optional<std::string> permissions;
@@ -156,7 +157,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleUpdateRole(HttpRequestPtr tsp_req, 
         }
 
         sgrn::datastore::services::admin::AdminRepository repository(db);
-        auto res = co_await repository.updateRole(role_id, context.organisation, description, permissions);
+        Result<bool, BackendError> res = co_await repository.updateRole(role_id, context.organisation, description, permissions);
         CO_RETURN_IF(res.hasError() || !res.value(),
             createTypedResponse(BackendErrorResponse{"Role not found or is a protected system role", k400BadRequest, "AdminApi"}));
 
@@ -173,14 +174,14 @@ Task<HttpResponsePtr> AdminApiHandler::handleUpdateRole(HttpRequestPtr tsp_req, 
 Task<HttpResponsePtr> AdminApiHandler::handleDeleteRole(HttpRequestPtr tsp_req, std::string t_id) {
     try {
         const int32_t role_id = std::stoi(t_id);
-        const auto context = detail::requestContext(tsp_req);
+        const detail::RequestContext context = detail::requestContext(tsp_req);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         sgrn::datastore::services::admin::AdminRepository repository(db);
-        auto res = co_await repository.deleteRole(role_id, context.organisation);
+        Result<bool, BackendError> res = co_await repository.deleteRole(role_id, context.organisation);
         CO_RETURN_IF(res.hasError() || !res.value(),
             createTypedResponse(BackendErrorResponse{"Role not found or is a protected system role", k400BadRequest, "AdminApi"}));
 
@@ -196,20 +197,20 @@ Task<HttpResponsePtr> AdminApiHandler::handleDeleteRole(HttpRequestPtr tsp_req, 
 
 Task<HttpResponsePtr> AdminApiHandler::handleAssignRole(HttpRequestPtr tsp_req) {
     try {
-        const auto context = detail::requestContext(tsp_req);
+        const detail::RequestContext context = detail::requestContext(tsp_req);
         const std::string& org = context.organisation;
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
         const int32_t actor_id = context.actor_id;
         const std::string& actor_name = context.actor_name;
 
-        auto req_res = parseTypedRequest<RoleTargetRequest>(tsp_req);
+        Result<RoleTargetRequest, std::string> req_res = parseTypedRequest<RoleTargetRequest>(tsp_req);
         CO_RETURN_IF(req_res.hasError() || req_res->role_id <= 0,
             createTypedResponse(BackendErrorResponse{"'role_id' is required", k400BadRequest, "AdminApi"}));
 
-        const auto& req = req_res.value();
+        const RoleTargetRequest& req = req_res.value();
         const int32_t role_id = req.role_id;
-        const auto& user_id = req.user_id;
-        const auto& service_id = req.automated_service_id;
+        const std::optional<int32_t>& user_id = req.user_id;
+        const std::optional<int32_t>& service_id = req.automated_service_id;
 
         if (!user_id.has_value() && !service_id.has_value()) {
             co_return createTypedResponse(
@@ -218,7 +219,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleAssignRole(HttpRequestPtr tsp_req) 
 
         // Escalation guard: self-grant is strictly forbidden (checked before DB dependency)
         if (user_id.has_value() && *user_id == actor_id) {
-            auto db_res = sgrn::datastore::core::getDbClient();
+            Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
             if (!db_res.hasError()) {
                 co_await sgrn::datastore::audit::AuditLogger::log(db_res.value(), org, "user", actor_id, actor_name,
                     "role.assign_rejected_self_grant", "user", std::to_string(*user_id), tsp_req->getPeerAddr().toIp(), req, "failed");
@@ -227,14 +228,14 @@ Task<HttpResponsePtr> AdminApiHandler::handleAssignRole(HttpRequestPtr tsp_req) 
                 BackendErrorResponse{"Forbidden: cannot assign roles to yourself (self-grant prohibited)", k403Forbidden, "AdminApi"});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
         sgrn::datastore::services::admin::AdminRepository repository(db);
         const sgrn::datastore::services::admin::RoleTarget target{user_id, service_id};
 
         if (!is_platform) {
-            auto role_hit = co_await repository.roleAccess(role_id);
+            Result<sgrn::datastore::services::admin::RoleAccess, BackendError> role_hit = co_await repository.roleAccess(role_id);
             if (role_hit.hasError() || role_hit.value().organisation != org) {
                 co_return createTypedResponse(BackendErrorResponse{"Role not found in caller's organisation", k404NotFound, "AdminApi"});
             }
@@ -245,14 +246,16 @@ Task<HttpResponsePtr> AdminApiHandler::handleAssignRole(HttpRequestPtr tsp_req) 
                     BackendErrorResponse{"Forbidden: cannot assign system roles (above level)", k403Forbidden, "AdminApi"});
             }
             if (user_id.has_value()) {
-                auto u_hit = co_await repository.userOrganisation(*user_id);
+                Result<sgrn::datastore::services::admin::SubjectOrganisation, BackendError> u_hit =
+                    co_await repository.userOrganisation(*user_id);
                 if (u_hit.hasError() || u_hit.value().organisation != org) {
                     co_return createTypedResponse(
                         BackendErrorResponse{"User not found in caller's organisation", k404NotFound, "AdminApi"});
                 }
             }
             if (service_id.has_value()) {
-                auto s_hit = co_await repository.serviceOrganisation(*service_id);
+                Result<sgrn::datastore::services::admin::SubjectOrganisation, BackendError> s_hit =
+                    co_await repository.serviceOrganisation(*service_id);
                 if (s_hit.hasError() || s_hit.value().organisation != org) {
                     co_return createTypedResponse(
                         BackendErrorResponse{"Automated service not found in caller's organisation", k404NotFound, "AdminApi"});
@@ -260,7 +263,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleAssignRole(HttpRequestPtr tsp_req) 
             }
         }
 
-        auto assigned = co_await repository.assignRole(target, role_id);
+        Result<void, BackendError> assigned = co_await repository.assignRole(target, role_id);
         CO_RETURN_IF(assigned.hasError(), createTypedResponse(BackendErrorResponse{AdminApiError::DbError}));
 
         co_await sgrn::datastore::audit::AuditLogger::log(db, org, "user", actor_id, actor_name, "role.assigned",
@@ -280,35 +283,35 @@ Task<HttpResponsePtr> AdminApiHandler::handleAssignRole(HttpRequestPtr tsp_req) 
 
 Task<HttpResponsePtr> AdminApiHandler::handleRevokeRole(HttpRequestPtr tsp_req) {
     try {
-        const auto context = detail::requestContext(tsp_req);
+        const detail::RequestContext context = detail::requestContext(tsp_req);
         const std::string& org = context.organisation;
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
         const int32_t actor_id = context.actor_id;
         const std::string& actor_name = context.actor_name;
 
-        auto req_res = parseTypedRequest<RoleTargetRequest>(tsp_req);
+        Result<RoleTargetRequest, std::string> req_res = parseTypedRequest<RoleTargetRequest>(tsp_req);
         CO_RETURN_IF(req_res.hasError() || req_res->role_id <= 0,
             createTypedResponse(BackendErrorResponse{"'role_id' is required", k400BadRequest, "AdminApi"}));
 
-        const auto& req = req_res.value();
+        const RoleTargetRequest& req = req_res.value();
         const int32_t role_id = req.role_id;
-        const auto& user_id = req.user_id;
-        const auto& service_id = req.automated_service_id;
+        const std::optional<int32_t>& user_id = req.user_id;
+        const std::optional<int32_t>& service_id = req.automated_service_id;
 
         if (!user_id.has_value() && !service_id.has_value()) {
             co_return createTypedResponse(
                 BackendErrorResponse{"Specify either 'user_id' or 'automated_service_id'", k400BadRequest, "AdminApi"});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
         sgrn::datastore::services::admin::AdminRepository repository(db);
         const sgrn::datastore::services::admin::RoleTarget target{user_id, service_id};
 
         // Escalation guard: protect the last active platform administrator
         if (user_id.has_value()) {
-            auto last_admin = co_await repository.isLastPlatformAdmin(*user_id);
+            Result<bool, BackendError> last_admin = co_await repository.isLastPlatformAdmin(*user_id);
             if (!last_admin.hasError() && last_admin.value()) {
                 co_await sgrn::datastore::audit::AuditLogger::log(db, org, "user", actor_id, actor_name, "role.revoke_rejected_last_admin",
                     "user", std::to_string(*user_id), tsp_req->getPeerAddr().toIp(), req, "failed");
@@ -318,7 +321,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokeRole(HttpRequestPtr tsp_req) 
         }
 
         if (!is_platform) {
-            auto role_hit = co_await repository.roleAccess(role_id);
+            Result<sgrn::datastore::services::admin::RoleAccess, BackendError> role_hit = co_await repository.roleAccess(role_id);
             if (role_hit.hasError() || role_hit.value().organisation != org) {
                 co_return createTypedResponse(BackendErrorResponse{"Role not found in caller's organisation", k404NotFound, "AdminApi"});
             }
@@ -329,14 +332,16 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokeRole(HttpRequestPtr tsp_req) 
                     BackendErrorResponse{"Forbidden: cannot revoke system roles (above level)", k403Forbidden, "AdminApi"});
             }
             if (user_id.has_value()) {
-                auto u_hit = co_await repository.userOrganisation(*user_id);
+                Result<sgrn::datastore::services::admin::SubjectOrganisation, BackendError> u_hit =
+                    co_await repository.userOrganisation(*user_id);
                 if (u_hit.hasError() || u_hit.value().organisation != org) {
                     co_return createTypedResponse(
                         BackendErrorResponse{"User not found in caller's organisation", k404NotFound, "AdminApi"});
                 }
             }
             if (service_id.has_value()) {
-                auto s_hit = co_await repository.serviceOrganisation(*service_id);
+                Result<sgrn::datastore::services::admin::SubjectOrganisation, BackendError> s_hit =
+                    co_await repository.serviceOrganisation(*service_id);
                 if (s_hit.hasError() || s_hit.value().organisation != org) {
                     co_return createTypedResponse(
                         BackendErrorResponse{"Automated service not found in caller's organisation", k404NotFound, "AdminApi"});
@@ -344,7 +349,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokeRole(HttpRequestPtr tsp_req) 
             }
         }
 
-        auto revoked = co_await repository.revokeRole(target, role_id);
+        Result<void, BackendError> revoked = co_await repository.revokeRole(target, role_id);
         CO_RETURN_IF(revoked.hasError(), createTypedResponse(BackendErrorResponse{AdminApiError::DbError}));
 
         co_await sgrn::datastore::audit::AuditLogger::log(db, org, "user", actor_id, actor_name, "role.revoked",
@@ -367,11 +372,11 @@ Task<HttpResponsePtr> AdminApiHandler::handleRevokeRole(HttpRequestPtr tsp_req) 
 // filtered out (defense in depth; assignment writes already enforce this).
 Task<HttpResponsePtr> AdminApiHandler::handleListRoleAssignments(HttpRequestPtr tsp_req) {
     try {
-        const auto context = detail::requestContext(tsp_req);
+        const detail::RequestContext context = detail::requestContext(tsp_req);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         CO_RETURN_IF(db_res.hasError(), createTypedResponse(BackendErrorResponse{db_res.error()}));
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         static constexpr char kRoleAssignmentsQuery[] = "SELECT ur.role_id, r.name AS role_name, ur.user_id, ur.automated_service_id, "
                                                         "       u.email AS user_email, a.name AS service_name "
@@ -383,12 +388,12 @@ Task<HttpResponsePtr> AdminApiHandler::handleListRoleAssignments(HttpRequestPtr 
                                                         "  AND (ur.user_id IS NULL OR u.organisation = $1) "
                                                         "  AND (ur.automated_service_id IS NULL OR a.organisation = $1) "
                                                         "ORDER BY ur.role_id, ur.user_id NULLS LAST, ur.automated_service_id NULLS LAST";
-        auto res = co_await sgrn::datastore::core::execSqlCoroVec(db, kRoleAssignmentsQuery, {context.organisation});
+        drogon::orm::Result res = co_await sgrn::datastore::core::execSqlCoroVec(db, kRoleAssignmentsQuery, {context.organisation});
 
-        const auto rows = sgrn::orm::fromResult<detail::RoleAssignmentRow, kRoleAssignmentsQuery>(res);
+        const std::vector<detail::RoleAssignmentRow> rows = sgrn::orm::fromResult<detail::RoleAssignmentRow, kRoleAssignmentsQuery>(res);
         std::vector<RoleAssignmentEntry> assignments;
         assignments.reserve(rows.size());
-        for (const auto& row : rows) {
+        for (const detail::RoleAssignmentRow& row : rows) {
             RoleAssignmentEntry item;
             item.role_id = row.role_id;
             item.role_name = row.role_name;

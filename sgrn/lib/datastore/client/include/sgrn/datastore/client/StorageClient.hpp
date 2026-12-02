@@ -55,6 +55,11 @@ public:
         std::optional<int32_t> t_version = std::nullopt, DriveItemType t_type = DriveItemType::File, bool t_recursive = false);
     bool deleteItem(int64_t t_id, DriveItemType t_type, StorageScope t_scope = StorageScope::Auto);
     TransferOutcome downloadZip(const std::string& t_path, const std::string& t_local_path, StorageScope t_scope = StorageScope::Auto);
+    TransferOutcome downloadRange(const std::string& t_remote_path, int64_t t_offset, int64_t t_length, const std::string& t_local_path,
+        StorageScope t_scope = StorageScope::Auto);
+    sgrn::Result<PresignedUrlResponse, std::string> getPresignedUrl(
+        int64_t t_file_id, const std::string& t_action = "get", int32_t t_expiry = 3600);
+    sgrn::Result<BulkActionResponse, std::string> bulkAction(const BulkActionRequest& t_req);
 
     // File version history (user sessions only; see DatastoreClient::tryListFileVersions).
     /// Versions of one file, newest first. Files that predate versioning come back as a single current version.

@@ -5,13 +5,13 @@ namespace sgrn::datastore::shell
 
 // ── Live sessions & webhooks ─────────────────────────────────────────────────
 
-sgrn::Result<void> DatastoreShell::cmdSessions() {
+Result<void> DatastoreShell::cmdSessions() {
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->tryListActiveSessions();
+    Result<std::vector<sgrn::datastore::admin::ActiveSession>, std::string> r = client_->tryListActiveSessions();
     RETURN_IF(r.hasError(), r.error());
     std::vector<std::vector<std::string>> rows;
     rows.reserve(r.value().size());
-    for (const auto& s : r.value()) {
+    for (const sgrn::datastore::admin::ActiveSession& s : r.value()) {
         // A session belongs to either a user or an automated service.
         std::string id;
         if (s.user_id)
@@ -28,13 +28,13 @@ sgrn::Result<void> DatastoreShell::cmdSessions() {
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdWebhooks() {
+Result<void> DatastoreShell::cmdWebhooks() {
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->tryListWebhooks();
+    Result<std::vector<sgrn::datastore::admin::Webhook>, std::string> r = client_->tryListWebhooks();
     RETURN_IF(r.hasError(), r.error());
     std::vector<std::vector<std::string>> rows;
     rows.reserve(r.value().size());
-    for (const auto& w : r.value()) {
+    for (const sgrn::datastore::admin::Webhook& w : r.value()) {
         rows.push_back({std::to_string(w.id), w.url, w.organisation, w.is_active ? "active" : "inactive", w.created_at});
     }
     if (rows.empty()) {
@@ -45,11 +45,11 @@ sgrn::Result<void> DatastoreShell::cmdWebhooks() {
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdWebhookAdd(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdWebhookAdd(const std::vector<std::string>& t_args) {
     std::string url;
     std::string secret;
     for (size_t i = 0; i < t_args.size(); ++i) {
-        const auto& a = t_args[i];
+        const std::string& a = t_args[i];
         if ((a == "--secret" || a == "-s") && i + 1 < t_args.size())
             secret = t_args[++i];
         else if (url.empty() && !a.empty() && a[0] != '-')
@@ -57,13 +57,13 @@ sgrn::Result<void> DatastoreShell::cmdWebhookAdd(const std::vector<std::string>&
     }
     RETURN_ERROR_IF(url.empty(), "missing URL (webhook-add <URL> [--secret S])");
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->registerWebhookJson(url, secret);
+    Result<std::string, std::string> r = client_->registerWebhookJson(url, secret);
     RETURN_IF(r.hasError(), r.error());
     printJsonPretty(r.value());
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdWebhookDel(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdWebhookDel(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(t_args.empty(), "missing webhook ID");
     int32_t id = 0;
     try {
@@ -72,7 +72,7 @@ sgrn::Result<void> DatastoreShell::cmdWebhookDel(const std::vector<std::string>&
         return ::sgrn::Error("ID must be an integer");
     }
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->deleteWebhookJson(id);
+    Result<std::string, std::string> r = client_->deleteWebhookJson(id);
     RETURN_IF(r.hasError(), r.error());
     printJsonPretty(r.value());
     return {};

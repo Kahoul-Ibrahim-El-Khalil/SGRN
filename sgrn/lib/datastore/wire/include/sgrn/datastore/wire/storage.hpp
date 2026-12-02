@@ -216,4 +216,40 @@ struct CopyItemResponse {
     std::optional<int32_t> version_copied{};
 };
 
+/// GET /api/v1/storage/files/presign
+struct PresignedUrlResponse {
+    std::string url{};
+    std::string action{};
+    int32_t expiry{3600};
+    int64_t file_id{0};
+};
+
+/// POST /api/v1/storage/drive/bulk
+struct BulkActionItem {
+    int64_t id{0};
+    std::string type{"file"}; ///< "file" | "folder"
+};
+
+struct BulkActionRequest {
+    std::string action{}; ///< "move" | "copy" | "delete"
+    std::vector<BulkActionItem> items{};
+    std::optional<int64_t> target_parent_id{};
+    std::optional<std::string> target_domain{};
+};
+
+struct BulkActionResponse {
+    std::string status{"ok"};
+    int32_t succeeded{0};
+    int32_t failed{0};
+};
+
+/// /api/v1/admin/storage/formats
+struct StorageFormatEntry {
+    std::string extension{};
+    std::string mime_type{};
+    bool is_compressed{false};
+    bool is_allowed{true};
+    std::optional<std::string> description{};
+};
+
 } // namespace sgrn::datastore::storage

@@ -60,7 +60,8 @@ drogon::Task<std::optional<HydratedAccessContext>> hydrateFromRequest(const drog
         co_return std::nullopt;
     }
 
-    const auto& claims = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+    const ::sgrn::datastore::auth::SessionClaims& claims =
+        tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
     AdminLevel level = AdminLevel::NONE;
     if (tsp_req->attributes()->find("admin_level")) {
         level = tsp_req->attributes()->get<AdminLevel>("admin_level");
@@ -82,7 +83,8 @@ drogon::Task<std::optional<HydratedAccessContext>> hydrateFromRequest(const drog
     ctx.can_delete_personal = claims.user.can_delete_personal;
 
     if (ctx.user_id > 0 && static_cast<uint8_t>(ctx.admin_level) < static_cast<uint8_t>(AdminLevel::ORG)) {
-        auto grants = co_await DocumentAccessCache::instance().resolveUserGrants(ctx.user_id, ctx.organisation);
+        DocumentAccessCache::CachedGrants grants =
+            co_await DocumentAccessCache::instance().resolveUserGrants(ctx.user_id, ctx.organisation);
         ctx.admin_domain_ids = std::move(grants.admin_domain_ids);
         ctx.domain_permissions = std::move(grants.domain_permissions);
     }
@@ -153,7 +155,7 @@ bool HydratedAccessContext::canAccessFile(const std::string& t_org, const std::s
         *t_owner_service_id == *automated_service_id) {
         return true;
     }
-    for (const auto& grant : domain_permissions) {
+    for (const DomainPermissionGrant& grant : domain_permissions) {
         if (grant.domain != t_domain) {
             continue;
         }
@@ -182,7 +184,7 @@ drogon::Task<DocumentAccessCache::CachedGrants> DocumentAccessCache::resolveUser
 
     {
         std::shared_lock lock(m_mutex);
-        auto it = m_cache.find(key);
+        const std::unordered_map<CacheKey, CacheEntry, CacheKeyHash>::const_iterator it = m_cache.find(key);
         if (it != m_cache.end() && std::chrono::steady_clock::now() < it->second.expiry) {
             co_return it->second.grants;
         }
@@ -192,15 +194,15 @@ drogon::Task<DocumentAccessCache::CachedGrants> DocumentAccessCache::resolveUser
     bool db_ok = false;
 
     try {
-        auto db = drogon::app().hasDbClient("default") ? drogon::app().getDbClient() : nullptr;
+        const drogon::orm::DbClientPtr db = drogon::app().hasDbClient("default") ? drogon::app().getDbClient() : nullptr;
         if (db) {
-            auto dom_rows = co_await db->execSqlCoro(detail::kDomainAdminIdsQuery, t_user_id, t_org);
-            for (const auto& r : sgrn::orm::fromResult<detail::DomainAdminRow, detail::kDomainAdminIdsQuery>(dom_rows)) {
+            const drogon::orm::Result dom_rows = co_await db->execSqlCoro(detail::kDomainAdminIdsQuery, t_user_id, t_org);
+            for (const detail::DomainAdminRow& r : sgrn::orm::fromResult<detail::DomainAdminRow, detail::kDomainAdminIdsQuery>(dom_rows)) {
                 grants.admin_domain_ids.push_back(r.domain_id);
             }
 
-            auto perm_rows = co_await db->execSqlCoro(detail::kDomainPermsQuery, t_user_id, t_org);
-            for (const auto& p : sgrn::orm::fromResult<detail::DomainPermRow, detail::kDomainPermsQuery>(perm_rows)) {
+            const drogon::orm::Result perm_rows = co_await db->execSqlCoro(detail::kDomainPermsQuery, t_user_id, t_org);
+            for (const detail::DomainPermRow& p : sgrn::orm::fromResult<detail::DomainPermRow, detail::kDomainPermsQuery>(perm_rows)) {
                 grants.domain_permissions.push_back(DomainPermissionGrant{
                     .domain = p.domain,
                     .allowed_subpath = p.allowed_subpath,
@@ -227,7 +229,7 @@ drogon::Task<DocumentAccessCache::CachedGrants> DocumentAccessCache::resolveUser
 
 void DocumentAccessCache::invalidateUser(int32_t t_user_id) {
     std::unique_lock lock(m_mutex);
-    for (auto it = m_cache.begin(); it != m_cache.end();) {
+    for (std::unordered_map<CacheKey, CacheEntry, CacheKeyHash>::iterator it = m_cache.begin(); it != m_cache.end();) {
         if (it->first.user_id == t_user_id) {
             it = m_cache.erase(it);
         } else {
@@ -245,7 +247,7 @@ void IndexingAuthFilter::doFilter(const drogon::HttpRequestPtr& tsp_req, drogon:
     drogon::FilterChainCallback&& t_filter_chain_callback) {
     drogon::async_run(
         [tsp_req, tsp_cb = std::move(tsp_filter_callback), t_chain = std::move(t_filter_chain_callback)]() mutable -> drogon::Task<void> {
-            auto ctx_opt = co_await detail::hydrateFromRequest(tsp_req);
+            std::optional<HydratedAccessContext> ctx_opt = co_await detail::hydrateFromRequest(tsp_req);
             if (!ctx_opt) {
                 tsp_cb(createTypedResponse(BackendErrorResponse{"Unauthorized: Session missing", drogon::k401Unauthorized}));
                 co_return;
@@ -263,7 +265,7 @@ void SearchAuthFilter::doFilter(const drogon::HttpRequestPtr& tsp_req, drogon::F
     drogon::FilterChainCallback&& t_filter_chain_callback) {
     drogon::async_run(
         [tsp_req, tsp_cb = std::move(tsp_filter_callback), t_chain = std::move(t_filter_chain_callback)]() mutable -> drogon::Task<void> {
-            auto ctx_opt = co_await detail::hydrateFromRequest(tsp_req);
+            std::optional<HydratedAccessContext> ctx_opt = co_await detail::hydrateFromRequest(tsp_req);
             if (!ctx_opt) {
                 tsp_cb(createTypedResponse(BackendErrorResponse{"Unauthorized: Session missing", drogon::k401Unauthorized}));
                 co_return;

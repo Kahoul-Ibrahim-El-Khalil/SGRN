@@ -64,25 +64,27 @@ using sgrn::datastore::services::storage::StorageScope;
 Task<HttpResponsePtr> StorageApiHandler::handleDriveList(HttpRequestPtr tsp_req) {
     try {
         // 1. Session Validation
-        auto actor_opt = resolveDriveActor(tsp_req);
+        std::optional<DriveActor> actor_opt = resolveDriveActor(tsp_req);
         if (!actor_opt) {
             co_return createTypedResponse(BackendErrorResponse{"No valid session found", k401Unauthorized});
         }
 
-        const auto& actor = *actor_opt;
+        const DriveActor& actor = *actor_opt;
         const int32_t user_id = actor.user_id;
         const std::string& role = actor.role;
         const bool is_admin = actor.is_admin;
-        const auto& session = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+        const ::sgrn::datastore::auth::SessionClaims& session =
+            tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
 
         // 2. Scope and Path Resolution
         std::string scope_str = tsp_req->getOptionalParameter<std::string>("scope").value_or("personal");
-        auto path_param = tsp_req->getOptionalParameter<std::string>("path");
+        std::optional<std::string> path_param = tsp_req->getOptionalParameter<std::string>("path");
         std::string req_path = path_param.value_or("/");
 
         StorageScope scope = storage_service_.parseScope(scope_str);
 
-        auto scope_res = co_await storage_service_.resolveScopeSession(session, scope, req_path);
+        Result<sgrn::datastore::services::storage::ScopeContext, BackendError> scope_res =
+            co_await storage_service_.resolveScopeSession(session, scope, req_path);
 
         if (!scope_res.has_value()) {
             co_return createTypedResponse(BackendErrorResponse{scope_res.error()});
@@ -113,7 +115,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleDriveList(HttpRequestPtr tsp_req)
                     namespace_prefix = "/domains/" + domain_name;
                 }
             } else {
-                auto first_slash_pos = path_no_slash.find('/');
+                const std::string::size_type first_slash_pos = path_no_slash.find('/');
                 if (first_slash_pos == std::string::npos) {
                     namespace_prefix = "/" + path_no_slash;
                 } else {
@@ -122,11 +124,11 @@ Task<HttpResponsePtr> StorageApiHandler::handleDriveList(HttpRequestPtr tsp_req)
             }
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (!db_res) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db_client = db_res.value();
+        drogon::orm::DbClientPtr db_client = db_res.value();
 
         // 4. Trail Construction
         std::string target_domain = "";
@@ -145,7 +147,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleDriveList(HttpRequestPtr tsp_req)
         auto make_pg_array = [](const std::vector<std::string>& paths) -> std::string {
             std::string arr = "{";
             bool first = true;
-            for (const auto& p : paths) {
+            for (const std::string& p : paths) {
                 if (!first)
                     arr += ',';
                 first = false;
@@ -195,7 +197,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleDriveList(HttpRequestPtr tsp_req)
                 const std::string path_noslash = (current_path.front() == '/') ? current_path.substr(1) : current_path;
                 std::size_t s = 0;
                 while (s < path_noslash.size()) {
-                    auto sl = path_noslash.find('/', s);
+                    const std::string::size_type sl = path_noslash.find('/', s);
                     std::string seg = (sl == std::string::npos) ? path_noslash.substr(s) : path_noslash.substr(s, sl - s);
                     if (seg.empty())
                         break;
@@ -213,20 +215,22 @@ Task<HttpResponsePtr> StorageApiHandler::handleDriveList(HttpRequestPtr tsp_req)
             if (!trail_paths.empty()) {
                 const std::string pg_arr = make_pg_array(trail_paths);
                 // drogon::orm::Result has no default constructor — use an IIFE.
-                auto batch_rows = co_await [&]() -> Task<std::vector<detail::DirectoryTrailRow>> {
+                std::vector<detail::DirectoryTrailRow> batch_rows = co_await [&]() -> Task<std::vector<detail::DirectoryTrailRow>> {
                     if (scope == StorageScope::Domain) {
-                        auto batch = co_await db_client->execSqlCoro(detail::kDomainDirectoryTrailQuery, target_domain, pg_arr);
+                        drogon::orm::Result batch =
+                            co_await db_client->execSqlCoro(detail::kDomainDirectoryTrailQuery, target_domain, pg_arr);
                         co_return sgrn::orm::fromResult<detail::DirectoryTrailRow, detail::kDomainDirectoryTrailQuery>(batch);
                     }
                     if (scope == StorageScope::Personal || scope == StorageScope::Users) {
                         const int32_t trail_owner = (scope == StorageScope::Personal) ? user_id : target_owner_id;
-                        auto batch = co_await db_client->execSqlCoro(detail::kUserDirectoryTrailQuery, trail_owner, pg_arr);
+                        drogon::orm::Result batch = co_await db_client->execSqlCoro(detail::kUserDirectoryTrailQuery, trail_owner, pg_arr);
                         co_return sgrn::orm::fromResult<detail::DirectoryTrailRow, detail::kUserDirectoryTrailQuery>(batch);
                     }
-                    auto batch = co_await db_client->execSqlCoro(detail::kServiceDirectoryTrailQuery, target_owner_id, pg_arr);
+                    drogon::orm::Result batch =
+                        co_await db_client->execSqlCoro(detail::kServiceDirectoryTrailQuery, target_owner_id, pg_arr);
                     co_return sgrn::orm::fromResult<detail::DirectoryTrailRow, detail::kServiceDirectoryTrailQuery>(batch);
                 }();
-                for (const auto& row : batch_rows) {
+                for (const detail::DirectoryTrailRow& row : batch_rows) {
                     dir_map[row.path] = {row.id, row.name};
                 }
             }
@@ -241,13 +245,13 @@ Task<HttpResponsePtr> StorageApiHandler::handleDriveList(HttpRequestPtr tsp_req)
             const std::string path_noslash2 = (current_path.front() == '/') ? current_path.substr(1) : current_path;
             std::size_t s2 = 0;
             while (s2 < path_noslash2.size()) {
-                auto sl2 = path_noslash2.find('/', s2);
+                const std::string::size_type sl2 = path_noslash2.find('/', s2);
                 std::string seg2 = (sl2 == std::string::npos) ? path_noslash2.substr(s2) : path_noslash2.substr(s2, sl2 - s2);
                 if (seg2.empty())
                     break;
                 cur_rel += '/' + seg2;
                 const std::string disp = namespace_prefix.empty() ? cur_rel : namespace_prefix + cur_rel;
-                auto it = dir_map.find(cur_rel);
+                const std::unordered_map<std::string, std::pair<int64_t, std::string>>::const_iterator it = dir_map.find(cur_rel);
                 if (it != dir_map.end()) {
                     append_trail_node(disp, it->second.second, it->second.first);
                 } else {
@@ -300,12 +304,13 @@ Task<HttpResponsePtr> StorageApiHandler::handleDriveList(HttpRequestPtr tsp_req)
         if (is_virtual_root) {
             const std::string& organisation = actor.organisation;
 
-            auto vrl_res = co_await buildVirtualRootListing(namespace_prefix, scope, organisation, db_client);
+            Result<std::vector<detail::VirtualFolderItem>, BackendError> vrl_res =
+                co_await buildVirtualRootListing(namespace_prefix, scope, organisation, db_client);
             if (vrl_res.hasError()) {
                 co_return createTypedResponse(BackendErrorResponse{
                     std::format("Failed to list virtual root: {}", vrl_res.error().message), drogon::k500InternalServerError});
             }
-            auto v_folders = std::move(vrl_res).value();
+            std::vector<detail::VirtualFolderItem> v_folders = std::move(vrl_res).value();
             total_folders = static_cast<int32_t>(v_folders.size());
             total_files = 0;
 
@@ -334,7 +339,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleDriveList(HttpRequestPtr tsp_req)
             };
             co_return createTypedResponse(tsp_req, resp, k200OK);
         } else {
-            auto listing = co_await buildNormalDriveListing(
+            detail::NormalDriveListingResult listing = co_await buildNormalDriveListing(
                 namespace_prefix, current_path, user_id, target_owner_id, scope, db_client, limit, page, search, sort_key, sort_desc);
             total_folders = listing.total_folders;
             total_files = listing.total_files;
@@ -378,7 +383,7 @@ Task<Result<std::vector<detail::VirtualFolderItem>, BackendError>> StorageApiHan
     const drogon::orm::DbClientPtr& tsp_db_client) {
 
     try {
-        auto res = co_await [&]() -> Task<drogon::orm::Result> {
+        drogon::orm::Result res = co_await [&]() -> Task<drogon::orm::Result> {
             if (t_scope == StorageScope::AutomatedServices) {
                 co_return co_await tsp_db_client->execSqlCoro(detail::kServiceVirtualRootQuery, t_organisation);
             }
@@ -387,14 +392,14 @@ Task<Result<std::vector<detail::VirtualFolderItem>, BackendError>> StorageApiHan
             }
             co_return co_await tsp_db_client->execSqlCoro(detail::kUserVirtualRootQuery, t_organisation);
         }();
-        auto entries = t_scope == StorageScope::AutomatedServices
-                           ? sgrn::orm::fromResult<detail::VirtualRootEntry, detail::kServiceVirtualRootQuery>(res)
-                       : t_scope == StorageScope::Domain
-                           ? sgrn::orm::fromResult<detail::VirtualRootEntry, detail::kDomainVirtualRootQuery>(res)
-                           : sgrn::orm::fromResult<detail::VirtualRootEntry, detail::kUserVirtualRootQuery>(res);
+        std::vector<detail::VirtualRootEntry> entries =
+            t_scope == StorageScope::AutomatedServices
+                ? sgrn::orm::fromResult<detail::VirtualRootEntry, detail::kServiceVirtualRootQuery>(res)
+            : t_scope == StorageScope::Domain ? sgrn::orm::fromResult<detail::VirtualRootEntry, detail::kDomainVirtualRootQuery>(res)
+                                              : sgrn::orm::fromResult<detail::VirtualRootEntry, detail::kUserVirtualRootQuery>(res);
         std::vector<detail::VirtualFolderItem> items;
         items.reserve(entries.size());
-        for (auto& entry : entries) {
+        for (detail::VirtualRootEntry& entry : entries) {
             detail::VirtualFolderItem item;
             item.name = std::move(entry.name);
             item.path = t_namespace_prefix + "/" + item.name;
@@ -673,7 +678,7 @@ SELECT * FROM (
         {"modified", {"created_at", "created_at"}},    // tables have no updated_at
     };
 
-    const auto key_it = kSortKeys.find(t_sort_key);
+    const std::unordered_map<std::string_view, SortColumns>::const_iterator key_it = kSortKeys.find(t_sort_key);
     const SortColumns& sort_cols = (key_it != kSortKeys.end()) ? key_it->second : kSortKeys.at("name");
 
     auto make_order = [t_sort_desc](std::string_view t_column, bool t_qualified) {
@@ -730,11 +735,11 @@ SELECT * FROM (
         co_return result;
     }
 
-    const auto rows = sgrn::orm::fromResultByName<detail::DriveListingRow>(listing_res);
+    const std::vector<detail::DriveListingRow> rows = sgrn::orm::fromResultByName<detail::DriveListingRow>(listing_res);
     result.total_folders = static_cast<int32_t>(rows[0].total_folders);
     result.total_files = static_cast<int32_t>(rows[0].total_files);
 
-    for (const auto& row : rows) {
+    for (const detail::DriveListingRow& row : rows) {
         if (row.item_type == 1) {
             detail::FolderItem folder;
             folder.id = row.id;

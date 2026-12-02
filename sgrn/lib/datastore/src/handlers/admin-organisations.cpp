@@ -87,20 +87,20 @@ inline std::optional<int64_t> optionalCap(const Json::Value& t_json, const char*
 
 Task<HttpResponsePtr> AdminApiHandler::handleListOrganisations(HttpRequestPtr tsp_req) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         static constexpr char kSelect[] =
             "SELECT name, description, domain, status, total_virtual_size, storage_limit, total_entry_count, entry_count_limit, "
             "rate_limit_rpm FROM core.organisations ";
-        auto rows = is_platform ? co_await db->execSqlCoro(std::string(kSelect) + "ORDER BY name")
-                                : co_await db->execSqlCoro(std::string(kSelect) + "WHERE name = $1", ctx.organisation);
+        drogon::orm::Result rows = is_platform ? co_await db->execSqlCoro(std::string(kSelect) + "ORDER BY name")
+                                               : co_await db->execSqlCoro(std::string(kSelect) + "WHERE name = $1", ctx.organisation);
 
         const detail::OrganisationListResponse resp{
             .organisations = sgrn::orm::fromResult<detail::OrganisationRow, kSelect>(rows),
@@ -115,12 +115,12 @@ Task<HttpResponsePtr> AdminApiHandler::handleListOrganisations(HttpRequestPtr ts
 
 Task<HttpResponsePtr> AdminApiHandler::handleCreateOrganisation(HttpRequestPtr tsp_req) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
-        auto req_res = parseTypedRequest<detail::CreateOrganisationRequest>(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
+        Result<detail::CreateOrganisationRequest, std::string> req_res = parseTypedRequest<detail::CreateOrganisationRequest>(tsp_req);
         if (req_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
         }
-        const auto& req = req_res.value();
+        const detail::CreateOrganisationRequest& req = req_res.value();
 
         const std::string name = sgrn::utils::strings::trim(req.name);
         // Canonical authorities render as "<organisation>-<domain>"; '-' and
@@ -138,15 +138,15 @@ Task<HttpResponsePtr> AdminApiHandler::handleCreateOrganisation(HttpRequestPtr t
                 BackendErrorResponse{"entry_count_limit must be null or a non-negative integer", k400BadRequest, "AdminApi"});
         }
 
-        const auto storage_limit = req.storage_limit;
-        const auto entry_limit = req.entry_count_limit;
+        const std::optional<int64_t> storage_limit = req.storage_limit;
+        const std::optional<int64_t> entry_limit = req.entry_count_limit;
 
         std::optional<std::string> admin_email;
         std::optional<std::string> admin_first;
         std::optional<std::string> admin_family;
         std::optional<std::string> admin_password;
         if (req.admin.has_value()) {
-            const auto& a = *req.admin;
+            const detail::CreateOrganisationAdminPayload& a = *req.admin;
             admin_email = sgrn::utils::strings::toLower(sgrn::utils::strings::trim(a.email));
             admin_first = sgrn::utils::strings::trim(a.first_name);
             admin_family = sgrn::utils::strings::trim(a.family_name);
@@ -170,25 +170,26 @@ Task<HttpResponsePtr> AdminApiHandler::handleCreateOrganisation(HttpRequestPtr t
             }
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         std::optional<std::string> description;
         std::optional<std::string> domain;
         if (req.description.has_value()) {
-            const auto d = sgrn::utils::strings::trim(*req.description);
+            const std::string d = sgrn::utils::strings::trim(*req.description);
             description = d.empty() ? std::nullopt : std::optional<std::string>(d);
         }
         if (req.domain.has_value()) {
-            const auto d = sgrn::utils::strings::toLower(sgrn::utils::strings::trim(*req.domain));
+            const std::string d = sgrn::utils::strings::toLower(sgrn::utils::strings::trim(*req.domain));
             domain = d.empty() ? std::nullopt : std::optional<std::string>(d);
         }
 
-        auto res = co_await db->execSqlCoro("SELECT * FROM core.create_organisation($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)", name,
-            description, domain, storage_limit, entry_limit, admin_email, admin_first, admin_family, admin_password, ctx.actor_id);
+        drogon::orm::Result res =
+            co_await db->execSqlCoro("SELECT * FROM core.create_organisation($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)", name, description,
+                domain, storage_limit, entry_limit, admin_email, admin_first, admin_family, admin_password, ctx.actor_id);
 
         Json::Value details(Json::objectValue); // never include admin.password
         details["name"] = name;
@@ -199,7 +200,7 @@ Task<HttpResponsePtr> AdminApiHandler::handleCreateOrganisation(HttpRequestPtr t
             "organisation", name, tsp_req->getPeerAddr().toIp(), details, "success");
 
         if (!res.empty() && !res[0]["out_admin_user_id"].isNull()) {
-            const auto row = sgrn::orm::fromRowByName<detail::OrganisationAdminIdRow>(res[0]);
+            const detail::OrganisationAdminIdRow row = sgrn::orm::fromRowByName<detail::OrganisationAdminIdRow>(res[0]);
             co_return createTypedResponse(tsp_req, detail::OrganisationCreatedWithAdminResponse{name, row.out_admin_user_id}, k201Created);
         }
         co_return createTypedResponse(tsp_req, detail::OrganisationCreatedResponse{name}, k201Created);
@@ -218,27 +219,28 @@ Task<HttpResponsePtr> AdminApiHandler::handleCreateOrganisation(HttpRequestPtr t
 
 Task<HttpResponsePtr> AdminApiHandler::handleUpdateOrganisation(HttpRequestPtr tsp_req, std::string t_id) {
     try {
-        const auto ctx = detail::requestContext(tsp_req);
+        const detail::RequestContext ctx = detail::requestContext(tsp_req);
         const std::string name = sgrn::utils::strings::trim(t_id);
-        auto req_res = parseTypedRequest<detail::UpdateOrganisationRequest>(tsp_req);
+        Result<detail::UpdateOrganisationRequest, std::string> req_res = parseTypedRequest<detail::UpdateOrganisationRequest>(tsp_req);
         if (name.empty() || req_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{AdminApiError::InvalidPayload});
         }
-        const auto& req = req_res.value();
+        const detail::UpdateOrganisationRequest& req = req_res.value();
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         static constexpr char kCurrentOrganisationQuery[] = "SELECT description, domain, status FROM core.organisations WHERE name = $1";
-        auto current = co_await db->execSqlCoro(kCurrentOrganisationQuery, name);
+        drogon::orm::Result current = co_await db->execSqlCoro(kCurrentOrganisationQuery, name);
         if (current.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"No such organisation", k404NotFound, "AdminApi"});
         }
 
-        const auto current_organisation = sgrn::orm::fromRow<detail::CurrentOrganisation, kCurrentOrganisationQuery>(current[0]);
+        const detail::CurrentOrganisation current_organisation =
+            sgrn::orm::fromRow<detail::CurrentOrganisation, kCurrentOrganisationQuery>(current[0]);
         std::optional<std::string> description;
         std::optional<std::string> domain;
         std::string status = current_organisation.status;

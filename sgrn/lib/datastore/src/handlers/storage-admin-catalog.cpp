@@ -68,17 +68,17 @@ Task<HttpResponsePtr> StorageAdminHandler::handleListFormats(HttpRequestPtr tsp_
         }
         const std::size_t limit = clampParam(queryParam(tsp_req, "limit", ""), 500, 5000);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         static constexpr char kQuery[] =
             "SELECT extension, mime_type, is_compressed, is_allowed, description, created_at FROM storage.formats";
 
         // $1 search (empty matches all), $2 allowed filter (empty = any).
-        auto rows = co_await sgrn::datastore::core::execSqlCoroVec(db,
+        drogon::orm::Result rows = co_await sgrn::datastore::core::execSqlCoroVec(db,
             std::string(kQuery) +
                 " WHERE (extension LIKE '%' || $1 || '%' ESCAPE '\\' OR mime_type ILIKE '%' || $1 || '%' ESCAPE '\\') "
                 "AND ($2 = '' OR is_allowed = ($2 = 'true')) "
@@ -99,11 +99,11 @@ Task<HttpResponsePtr> StorageAdminHandler::handleListFormats(HttpRequestPtr tsp_
 
 Task<HttpResponsePtr> StorageAdminHandler::handleUpsertFormat(HttpRequestPtr tsp_req) {
     try {
-        auto req_res = parseTypedRequest<detail::UpsertFormatRequest>(tsp_req);
+        Result<detail::UpsertFormatRequest, std::string> req_res = parseTypedRequest<detail::UpsertFormatRequest>(tsp_req);
         if (req_res.hasError()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{"Expected JSON body", k400BadRequest, "StorageAdmin"});
         }
-        const auto& req = req_res.value();
+        const detail::UpsertFormatRequest& req = req_res.value();
         if (req.extension.empty()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{"extension (string) is required", k400BadRequest, "StorageAdmin"});
         }
@@ -123,15 +123,15 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpsertFormat(HttpRequestPtr tsp
         const bool has_description = req.description.has_value();
         const std::string description = has_description ? *req.description : "";
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         // Read-then-write so an upsert without `description` keeps the stored
         // text instead of blanking it — unlike a blind ON CONFLICT overwrite.
-        auto existing =
+        drogon::orm::Result existing =
             co_await sgrn::datastore::core::execSqlCoroVec(db, "SELECT extension FROM storage.formats WHERE extension = $1", {ext});
         FormatRecord row;
         bool created = false;
@@ -141,7 +141,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpsertFormat(HttpRequestPtr tsp
         const std::vector<std::string> format_binds{
             ext, mime, is_compressed ? "true" : "false", is_allowed ? "true" : "false", description};
         if (existing.empty()) {
-            auto inserted = co_await sgrn::datastore::core::execSqlCoroVec(db,
+            drogon::orm::Result inserted = co_await sgrn::datastore::core::execSqlCoroVec(db,
                 "INSERT INTO storage.formats (extension, mime_type, is_compressed, is_allowed, description) "
                 "VALUES ($1, $2, ($3 = 'true'), ($4 = 'true'), NULLIF($5, '')) "
                 "RETURNING extension, mime_type, is_compressed, is_allowed, description, created_at",
@@ -152,7 +152,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpsertFormat(HttpRequestPtr tsp
             // Only touch description when the caller sent one.
             const std::vector<std::string> update_binds{ext, mime, is_compressed ? "true" : "false", is_allowed ? "true" : "false",
                 description, has_description ? "true" : "false"};
-            auto updated = co_await sgrn::datastore::core::execSqlCoroVec(db,
+            drogon::orm::Result updated = co_await sgrn::datastore::core::execSqlCoroVec(db,
                 "UPDATE storage.formats SET mime_type = $2, is_compressed = ($3 = 'true'), is_allowed = ($4 = 'true'), "
                 "description = CASE WHEN $6 = 'true' THEN NULLIF($5, '') ELSE description END "
                 "WHERE extension = $1 "
@@ -186,17 +186,18 @@ Task<HttpResponsePtr> StorageAdminHandler::handleDeleteFormat(HttpRequestPtr tsp
             co_return sgrn::createTypedResponse(BackendErrorResponse{err, k400BadRequest, "StorageAdmin"});
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         // The FK from storage.files has no ON DELETE action: deleting a
         // referenced format would fail deep in Postgres. Refuse loudly with
         // the blast radius instead (toggle is_allowed=false to block new
         // uploads while history stays intact).
-        auto refs = co_await sgrn::datastore::core::execSqlCoroVec(db, "SELECT COUNT(*) FROM storage.files WHERE extension = $1", {ext});
+        drogon::orm::Result refs =
+            co_await sgrn::datastore::core::execSqlCoroVec(db, "SELECT COUNT(*) FROM storage.files WHERE extension = $1", {ext});
         const long long referencing = refs.empty() ? 0 : fieldInt(refs[0][0]);
         if (referencing > 0) {
             co_return sgrn::createTypedResponse(tsp_req,
@@ -208,7 +209,8 @@ Task<HttpResponsePtr> StorageAdminHandler::handleDeleteFormat(HttpRequestPtr tsp
                 k409Conflict);
         }
 
-        auto deleted = co_await sgrn::datastore::core::execSqlCoroVec(db, "DELETE FROM storage.formats WHERE extension = $1", {ext});
+        drogon::orm::Result deleted =
+            co_await sgrn::datastore::core::execSqlCoroVec(db, "DELETE FROM storage.formats WHERE extension = $1", {ext});
         if (deleted.affectedRows() == 0) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{"Unknown format: " + ext, k404NotFound, "StorageAdmin"});
         }
@@ -230,11 +232,11 @@ Task<HttpResponsePtr> StorageAdminHandler::handleListQuotas(HttpRequestPtr tsp_r
         const std::string session_org = sgrn::datastore::getSessionOrganisation(tsp_req);
         const bool is_platform = sgrn::datastore::isPlatformAdmin(tsp_req);
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         std::string quota_sql;
         std::vector<std::string> quota_binds = {escapeLike(search)};
@@ -284,7 +286,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleListQuotas(HttpRequestPtr tsp_r
             }
             quota_sql += "ORDER BY name LIMIT " + std::to_string(limit);
         }
-        auto rows = co_await sgrn::datastore::core::execSqlCoroVec(db, quota_sql, quota_binds);
+        drogon::orm::Result rows = co_await sgrn::datastore::core::execSqlCoroVec(db, quota_sql, quota_binds);
 
         std::vector<UserQuotaRow> users;
         std::vector<ServiceQuotaRow> services;
@@ -292,22 +294,22 @@ Task<HttpResponsePtr> StorageAdminHandler::handleListQuotas(HttpRequestPtr tsp_r
         std::vector<OrganisationQuotaRow> organisations;
         if (kind == "user") {
             users = sgrn::orm::fromResultByName<UserQuotaRow>(rows);
-            for (auto& row : users) {
+            for (UserQuotaRow& row : users) {
                 row.kind = kind;
             }
         } else if (kind == "service") {
             services = sgrn::orm::fromResultByName<ServiceQuotaRow>(rows);
-            for (auto& row : services) {
+            for (ServiceQuotaRow& row : services) {
                 row.kind = kind;
             }
         } else if (kind == "domain") {
             domains = sgrn::orm::fromResultByName<DomainQuotaRow>(rows);
-            for (auto& row : domains) {
+            for (DomainQuotaRow& row : domains) {
                 row.kind = kind;
             }
         } else {
             organisations = sgrn::orm::fromResultByName<OrganisationQuotaRow>(rows);
-            for (auto& row : organisations) {
+            for (OrganisationQuotaRow& row : organisations) {
                 row.kind = kind;
             }
         }
@@ -332,11 +334,12 @@ Task<HttpResponsePtr> StorageAdminHandler::handleListQuotas(HttpRequestPtr tsp_r
 
 Task<HttpResponsePtr> StorageAdminHandler::handleUpdateQuota(HttpRequestPtr tsp_req) {
     try {
-        auto req_res = parseTypedRequest<detail::StorageAdminUpdateQuotaRequest>(tsp_req);
+        Result<detail::StorageAdminUpdateQuotaRequest, std::string> req_res =
+            parseTypedRequest<detail::StorageAdminUpdateQuotaRequest>(tsp_req);
         if (req_res.hasError()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{"Expected JSON body", k400BadRequest, "StorageAdmin"});
         }
-        const auto& req = req_res.value();
+        const detail::StorageAdminUpdateQuotaRequest& req = req_res.value();
         if (req.kind.empty()) {
             co_return sgrn::createTypedResponse(
                 BackendErrorResponse{"kind (user|service|organisation) is required", k400BadRequest, "StorageAdmin"});
@@ -400,11 +403,11 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpdateQuota(HttpRequestPtr tsp_
             }
         }
 
-        auto db_res = sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
         if (db_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
         }
-        auto db = db_res.value();
+        drogon::orm::DbClientPtr db = db_res.value();
 
         std::string quota_sql;
         if (kind == "user" || kind == "service") {
@@ -446,12 +449,12 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpdateQuota(HttpRequestPtr tsp_
                         "total_virtual_size AS storage_used_bytes, storage_limit AS storage_limit_bytes, "
                         "total_entry_count AS entries_used, entry_count_limit";
         }
-        auto rows = co_await sgrn::datastore::core::execSqlCoroVec(db, quota_sql, binds);
+        drogon::orm::Result rows = co_await sgrn::datastore::core::execSqlCoroVec(db, quota_sql, binds);
         if (rows.empty()) {
             co_return sgrn::createTypedResponse(
                 BackendErrorResponse{"No such " + kind + " (or it is soft-deleted)", k404NotFound, "StorageAdmin"});
         }
-        const auto row = sgrn::orm::fromRowByName<QuotaUpdateRow>(rows[0]);
+        const QuotaUpdateRow row = sgrn::orm::fromRowByName<QuotaUpdateRow>(rows[0]);
 
         // WP4c: this handler previously wrote no audit row at all (F7).
         // Details are the applied caps only — never request-echoed blobs.
@@ -465,13 +468,14 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpdateQuota(HttpRequestPtr tsp_
         std::string user_email;
         bool has_user = false;
         if (tsp_req->attributes()->find("auth_context")) {
-            const auto& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
+            const filters::AuthContext& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
             user_org = auth.user.organisation;
             user_id = auth.user.id;
             user_email = auth.user.email;
             has_user = (user_id > 0);
         } else if (tsp_req->attributes()->find("session_claims")) {
-            const auto& user = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user;
+            const ::sgrn::datastore::auth::SessionUserInfo& user =
+                tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user;
             user_org = user.organisation;
             user_id = user.id;
             user_email = user.email;

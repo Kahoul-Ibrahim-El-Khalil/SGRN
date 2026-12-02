@@ -241,7 +241,7 @@ inline std::optional<DriveActor> resolveDriveActor(const drogon::HttpRequestPtr&
         return std::nullopt;
     }
     if (tsp_req->attributes()->find("auth_context")) {
-        const auto& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
+        const filters::AuthContext& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
         if (auth.user.id > 0) {
             DriveActor a;
             a.user_id = auth.user.id;
@@ -253,7 +253,8 @@ inline std::optional<DriveActor> resolveDriveActor(const drogon::HttpRequestPtr&
         }
     }
     if (tsp_req->attributes()->find("session_claims")) {
-        const auto& claims = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+        const ::sgrn::datastore::auth::SessionClaims& claims =
+            tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
         if (claims.user.id > 0) {
             DriveActor a;
             a.user_id = claims.user.id;

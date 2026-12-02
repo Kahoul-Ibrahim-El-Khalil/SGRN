@@ -118,11 +118,11 @@ static constexpr char kInsertServiceSessionQuery[] =
 
 Task<HttpResponsePtr> performSignInProcess(HttpRequestPtr tsp_http_req, std::string t_email, std::string t_password) {
     t_email = sgrn::utils::strings::trim(std::move(t_email));
-    auto db_res = sgrn::datastore::core::getDbClient();
+    sgrn::Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
-    auto db_client = db_res.value();
+    drogon::orm::DbClientPtr db_client = db_res.value();
 
     const std::string t_secret = app().getCustomConfig()["jwt_secret"].asString();
     if (t_secret.empty()) {
@@ -161,7 +161,7 @@ Task<HttpResponsePtr> performSignInProcess(HttpRequestPtr tsp_http_req, std::str
         co_return createTypedResponse(BackendErrorResponse{AuthApiError::InvalidCredentials});
     }
 
-    const auto row = sgrn::orm::fromRowByName<UserSignInRow>((*result_opt)[0]);
+    const UserSignInRow row = sgrn::orm::fromRowByName<UserSignInRow>((*result_opt)[0]);
     UserDetails user_data;
     ::sgrn::datastore::auth::SessionClaims claims;
     std::string t_token;
@@ -199,7 +199,7 @@ Task<HttpResponsePtr> performSignInProcess(HttpRequestPtr tsp_http_req, std::str
         std::optional<int32_t> admin_domain_id;
         const std::string& user_domain = user_data.domain;
         if (!user_domain.empty() && !user_data.organisation.empty()) {
-            auto dom = co_await db_client->execSqlCoro(kDomainIdQuery, user_data.organisation, user_domain);
+            drogon::orm::Result dom = co_await db_client->execSqlCoro(kDomainIdQuery, user_data.organisation, user_domain);
             if (!dom.empty()) {
                 admin_domain_id = sgrn::orm::fromRow<IdRow, kDomainIdQuery>(dom[0]).id;
             }
@@ -254,12 +254,12 @@ Task<HttpResponsePtr> performSignInProcess(HttpRequestPtr tsp_http_req, std::str
         const int32_t user_id = user_data.id;
 
         // 4. Reuse the most recent session for this user
-        auto session_lookup = co_await db_client->execSqlCoro(kUserSessionLookupQuery, user_id);
+        drogon::orm::Result session_lookup = co_await db_client->execSqlCoro(kUserSessionLookupQuery, user_id);
 
         int64_t session_id = 0;
         std::string previous_token;
         if (!session_lookup.empty()) {
-            const auto existing_session = sgrn::orm::fromRow<SessionLookupRow, kUserSessionLookupQuery>(session_lookup[0]);
+            const SessionLookupRow existing_session = sgrn::orm::fromRow<SessionLookupRow, kUserSessionLookupQuery>(session_lookup[0]);
             session_id = existing_session.id;
             previous_token = existing_session.token;
 
@@ -268,7 +268,7 @@ Task<HttpResponsePtr> performSignInProcess(HttpRequestPtr tsp_http_req, std::str
                                             "WHERE id = $1",
                 session_id, t_token, peer_ip);
         } else {
-            auto session_result = co_await db_client->execSqlCoro(kInsertUserSessionQuery, user_id, t_token, peer_ip);
+            drogon::orm::Result session_result = co_await db_client->execSqlCoro(kInsertUserSessionQuery, user_id, t_token, peer_ip);
             if (session_result.empty()) {
                 co_return createTypedResponse(BackendErrorResponse{GenericApiError::InternalServerError});
             }
@@ -302,21 +302,21 @@ Task<HttpResponsePtr> performSignInProcess(HttpRequestPtr tsp_http_req, std::str
     co_await sgrn::datastore::audit::AuditLogger::log(db_client, user_data.organisation, "user", user_data.id, user_data.email,
         "auth.login", "user", std::to_string(user_data.id), peer_ip, ::sgrn::json::Value::object_t{}, "success");
 
-    auto resp = createTypedResponse(tsp_http_req, response, k200OK);
+    HttpResponsePtr resp = createTypedResponse(tsp_http_req, response, k200OK);
     resp->addHeader("Authorization", "Bearer " + t_token);
     co_return resp;
 }
 
 Task<HttpResponsePtr> updatePassword(
     HttpRequestPtr tsp_http_req, std::string t_email, std::string t_old_password, std::string t_new_password) {
-    auto db_res = sgrn::datastore::core::getDbClient();
+    sgrn::Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
-    auto db_client = db_res.value();
+    drogon::orm::DbClientPtr db_client = db_res.value();
 
     try {
-        auto check = co_await db_client->execSqlCoro(kCheckPasswordQuery, t_email, t_old_password);
+        drogon::orm::Result check = co_await db_client->execSqlCoro(kCheckPasswordQuery, t_email, t_old_password);
         if (check.empty()) {
             co_return createTypedResponse(BackendErrorResponse{AuthApiError::InvalidCredentials});
         }
@@ -326,8 +326,8 @@ Task<HttpResponsePtr> updatePassword(
             "UPDATE core.users SET password = crypt($1, gen_salt('bf', 10)), updated_at = NOW() WHERE id = $2", t_new_password, user_id);
 
         // Terminate active sessions in DB & notify RAM cache
-        auto active_sessions = co_await db_client->execSqlCoro(kActiveSessionTokensQuery, user_id);
-        for (const auto& srow : sgrn::orm::fromResult<SessionTokenRow, kActiveSessionTokensQuery>(active_sessions)) {
+        drogon::orm::Result active_sessions = co_await db_client->execSqlCoro(kActiveSessionTokensQuery, user_id);
+        for (const SessionTokenRow& srow : sgrn::orm::fromResult<SessionTokenRow, kActiveSessionTokensQuery>(active_sessions)) {
             co_await SessionStore::instance().revokeSession(srow.token);
         }
 
@@ -340,19 +340,19 @@ Task<HttpResponsePtr> updatePassword(
 
 Task<HttpResponsePtr> performAutomatedServiceSignInProcess(HttpRequestPtr tsp_http_req, std::string t_token, std::string t_secret) {
     const std::string peer_ip = tsp_http_req->getPeerAddr().toIp();
-    auto db_res = sgrn::datastore::core::getDbClient();
+    sgrn::Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
     }
-    auto db_client = db_res.value();
+    drogon::orm::DbClientPtr db_client = db_res.value();
 
     try {
-        auto result = co_await db_client->execSqlCoro(kServiceSignInQuery, t_token, t_secret);
+        drogon::orm::Result result = co_await db_client->execSqlCoro(kServiceSignInQuery, t_token, t_secret);
         if (result.empty()) {
             co_return createTypedResponse(BackendErrorResponse{AuthApiError::InvalidCredentials});
         }
 
-        const auto row = sgrn::orm::fromRow<ServiceSignInRow, kServiceSignInQuery>(result[0]);
+        const ServiceSignInRow row = sgrn::orm::fromRow<ServiceSignInRow, kServiceSignInQuery>(result[0]);
 
         AutomatedServiceDetails automated_service_data;
         automated_service_data.automated_service_id = row.id;
@@ -362,7 +362,7 @@ Task<HttpResponsePtr> performAutomatedServiceSignInProcess(HttpRequestPtr tsp_ht
         automated_service_data.status = row.status;
         automated_service_data.domain = std::move(row.domain).value_or("");
         if (row.metadata) {
-            auto metadata = sgrn::json::parseValue(row.metadata.value());
+            sgrn::Result<sgrn::json::Value, sgrn::json::JsonError> metadata = sgrn::json::parseValue(row.metadata.value());
             if (!metadata.hasError()) {
                 automated_service_data.metadata = std::move(metadata).value();
             }
@@ -408,9 +408,10 @@ Task<HttpResponsePtr> performAutomatedServiceSignInProcess(HttpRequestPtr tsp_ht
         std::string session_token = drogon::utils::getUuid();
         const int32_t automated_service_id = automated_service_data.automated_service_id;
 
-        auto active_sessions = co_await db_client->execSqlCoro(kServiceSessionLookupQuery, automated_service_id);
+        drogon::orm::Result active_sessions = co_await db_client->execSqlCoro(kServiceSessionLookupQuery, automated_service_id);
 
-        const auto session_rows = sgrn::orm::fromResult<SessionLookupRow, kServiceSessionLookupQuery>(active_sessions);
+        const std::vector<SessionLookupRow> session_rows =
+            sgrn::orm::fromResult<SessionLookupRow, kServiceSessionLookupQuery>(active_sessions);
         int64_t session_id = 0;
         std::vector<std::string> old_tokens;
 
@@ -428,14 +429,15 @@ Task<HttpResponsePtr> performAutomatedServiceSignInProcess(HttpRequestPtr tsp_ht
             co_await db_client->execSqlCoro(
                 "UPDATE core.sessions SET token = $2::uuid, ip = $3::inet WHERE id = $1", session_id, session_token, peer_ip);
         } else {
-            auto ins = co_await db_client->execSqlCoro(kInsertServiceSessionQuery, automated_service_id, session_token, peer_ip);
+            drogon::orm::Result ins =
+                co_await db_client->execSqlCoro(kInsertServiceSessionQuery, automated_service_id, session_token, peer_ip);
             session_id = sgrn::orm::fromRowByName<SessionIdRow>(ins[0]).id;
         }
 
         claims.session_id = session_id;
         co_await SessionStore::instance().storeSession(session_token, claims, automated_service_id, 86400);
 
-        for (const auto& old_token : old_tokens) {
+        for (const std::string& old_token : old_tokens) {
             if (!old_token.empty() && old_token != session_token) {
                 co_await SessionStore::instance().revokeSession(old_token);
             }
@@ -443,7 +445,7 @@ Task<HttpResponsePtr> performAutomatedServiceSignInProcess(HttpRequestPtr tsp_ht
 
         const ServiceSignInResponse response{session_token, session_id, automated_service_data};
 
-        auto resp = createTypedResponse(tsp_http_req, response, k200OK);
+        HttpResponsePtr resp = createTypedResponse(tsp_http_req, response, k200OK);
         resp->addHeader("Authorization", "Bearer " + session_token);
         co_return resp;
 

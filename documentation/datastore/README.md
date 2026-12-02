@@ -1,35 +1,44 @@
-# HTTP API (sgrn)
+---
+title: SGRN Datastore Documentation
+description: Single-source documentation portal for SGRN Datastore users, administrators, integrators, and operators.
+section: overview
+audience:
+  - user
+  - admin
+  - developer
+  - operator
+tags:
+  - overview
+  - datastore
+order: 0
+related_route: /drive
+---
 
-This API is implemented natively in C++ using Drogon. All endpoints, filters, and serialization are custom-coded for high throughput and security. Endpoints are grouped by function: authentication, telemetry, storage, admin, query, and compile-time generated CRUD views. See the referenced files in this directory for details on each group.
+# SGRN Datastore Documentation
 
-Base path: `/api/v1/`
-
-All JSON requests should send `Content-Type: application/json` unless explicitly stated otherwise.
+**SGRN Datastore** is the persistence, object storage, and multi-tenant orchestration engine of the SGRN suite. It combines a high-throughput C++23 / Drogon HTTP server, PostgreSQL metadata and full-text indexing, Garage S3-compatible object storage, a `datastore_shell` CLI with AngelScript automation, a C++23 client SDK, and an embedded React web dashboard.
 
 > [!NOTE]
-> This API is entirely natively built on top of the Drogon C++ web framework. Rather than utilizing pre-configured application servers, every endpoint, routing configuration, security filter, and JSON serialization parser you see documented below was strictly coded from scratch to guarantee high throughput and IT/OT safety.
+> This documentation is maintained as Markdown under `documentation/datastore/` in the SGRN repository and is embedded directly into the SGRN Datastore dashboard at build time. Both interfaces always present the same content.
 
-## Authentication & Custom Filtering
+## Documentation Map
 
-There are two primary session paradigms, strictly gated by bespoke, natively-developed Drogon filters that intercept the controller paths:
+| Section                      | Audience                 | What you will find                                                                                                                                                                                                                                                                                                                                                                                        |
+| :--------------------------- | :----------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Getting Started**          | All users, operators     | [Installation](getting-started/installation.md), [Configuration](getting-started/configuration.md), [First Login](getting-started/first-login.md), [First Upload](getting-started/first-upload.md)                                                                                                                                                                                                        |
+| **User Guide**               | End users                | [Drive Workspace](user-guide/workspace.md), [File Management](user-guide/file-management.md), [Uploads & Downloads](user-guide/uploads-downloads.md), [Versioning](user-guide/versioning.md), [Encryption](user-guide/encryption.md)                                                                                                                                                                      |
+| **Administration**           | Org & Platform admins    | [Organisations](administration/organisations.md), [Domains](administration/domains.md), [Users](administration/users.md), [Automated Services](administration/automated-services.md), [Permissions & RBAC](administration/permissions.md), [Quotas](administration/quotas.md), [Sessions](administration/sessions.md), [Webhooks](administration/webhooks.md), [Audit Logs](administration/audit-logs.md) |
+| **HTTP API Reference**       | Developers, integrators  | [API Overview](api/README.md), [Authentication](api/authentication.md), [Storage](api/storage.md), [Drive](api/drive.md), [Versioning](api/versioning.md), [Indexing & Search](api/indexing.md), [Administration](api/administration.md), [Generated CRUD](api/generated-crud.md), [Errors](api/errors.md)                                                                                                |
+| **SDK & CLI**                | Developers, operators    | [C++ SDK](sdk/cpp.md), [Datastore Shell CLI](sdk/cli.md), [AngelScript Automation](sdk/angelscript.md)                                                                                                                                                                                                                                                                                                    |
+| **Operations & Deployment**  | Operators                | [Deployment](operations/deployment.md), [Runtime Configuration](operations/configuration.md), [Backup & Restore](operations/backup-restore.md), [Upgrades & Migrations](operations/upgrades.md), [Monitoring](operations/monitoring.md), [Troubleshooting](operations/troubleshooting.md)                                                                                                                 |
+| **Architecture & Internals** | Architects, contributors | [System Overview](architecture/overview.md), [Storage Model](architecture/storage-model.md), [Versioning Model](architecture/versioning-model.md), [Authentication Model](architecture/authentication-model.md), [Indexing Pipeline](architecture/indexing-pipeline.md), [Development Guide](development.md)                                                                                              |
 
-- **Human Workflows:** Gated by the `UserAuthFilter`. This validates high-level React dashboard operators, validating multi-tenancy and extracting their internal role structures through custom, high-performance in-process session caching logic.
-- **Agent Workflows:** Gated by the `AgentAuthFilter`. This focuses solely on IoT data aggregation (`gateway`/automated services), providing strict validation for embedded M2M tokens without bloated web-session overhead.
+## Key Concepts & Terminology
 
-Session propagation:
-
-- Strictly uses standard `Authorization: Bearer <jwt>`, ensuring stateless validation scaled securely across node distributions.
-- _Some legacy OT clients may fall back to the `SGRN-TOKEN` header, but modern tooling heavily prefers `Authorization`._
-
-## Development
-
-- [development.md](development.md): end-to-end checklist (SQL → manifest → codegen → React → embedded web assets), out-of-scope boundaries (joins, storage, admin), and why **Bun** is required at build time.
-
-## Endpoint Index
-
-- [auth.md](auth.md): user sign-in/out, agent (automated service) sign-in/out and sessions.
-- [services_api.md](services_api.md): the northbound automated-service interface (agent auth, storage, telemetry).
-- [storage.md](storage.md): storage VFS, upload/download and drive operations.
-- [admin.md](admin.md): admin endpoints (users, agents, endpoint list).
-- [query.md](query.md): query endpoints for organisations/departments/statuses/user info.
-- [crud_views.md](crud_views.md): compile-time generated table CRUD (`/api/v1/domains`, `/api/v1/users`, …) — filters, pagination, JSON bodies, and error shapes.
+- **Organisation**: Top-level tenant boundary (`core.organisations`). Users, domains, automated services, and storage namespaces are isolated per organisation.
+- **Domain**: A hierarchical, lower-case namespace within an organisation (e.g. `production.line1`). Domains enforce sub-tree quotas, access permissions, and encryption policies (`none`, `optional`, `required`).
+- **User**: A human account (`core.users`) authenticated via email and password, receiving a UUID session token (`Authorization: Bearer <token>`).
+- **Automated Service**: A machine-to-machine client (`core.automated_services`, e.g., `sgrn_gateway`) authenticated via `token` + `secret`.
+- **Namespace / Scope**: The logical storage root used in Drive and Storage APIs: `personal`, `users`, `domains`, or `automated_services`.
+- **Object vs. File**: An **object** (`storage.objects`) is a content-addressed, Zstd-compressed (and optionally encrypted) blob stored in Garage S3, keyed by its SHA-512 digest. A **file** (`storage.files`) is a user-visible named entry in a virtual folder pointing to an object and its version history.
+- **Version**: An immutable snapshot (`storage.file_versions`) of a file's contents, stored as a full checkpoint or a binary delta against a prior anchor.

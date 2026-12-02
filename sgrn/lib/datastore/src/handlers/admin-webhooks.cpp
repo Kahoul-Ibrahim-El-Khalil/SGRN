@@ -24,10 +24,11 @@ Task<HttpResponsePtr> AdminApiHandler::handleListWebhooks(HttpRequestPtr tsp_req
     try {
         const std::string org = sgrn::datastore::getSessionOrganisation(tsp_req);
 
-        auto endpoints = co_await sgrn::datastore::services::WebhookService::instance().getWebhooks(org);
+        std::vector<sgrn::datastore::services::WebhookEndpoint> endpoints =
+            co_await sgrn::datastore::services::WebhookService::instance().getWebhooks(org);
         std::vector<detail::WebhookResponse> list;
         list.reserve(endpoints.size());
-        for (const auto& ep : endpoints) {
+        for (const sgrn::datastore::services::WebhookEndpoint& ep : endpoints) {
             list.push_back({ep.id, ep.organisation, ep.url, ep.is_active, ep.created_at});
         }
         co_return createTypedResponse(tsp_req, list, k200OK);
@@ -40,16 +41,17 @@ Task<HttpResponsePtr> AdminApiHandler::handleListWebhooks(HttpRequestPtr tsp_req
 Task<HttpResponsePtr> AdminApiHandler::handleRegisterWebhook(HttpRequestPtr tsp_req) {
     try {
         const std::string org = sgrn::datastore::getSessionOrganisation(tsp_req);
-        auto body_res = parseTypedRequest<detail::RegisterWebhookRequest>(tsp_req);
+        Result<detail::RegisterWebhookRequest, std::string> body_res = parseTypedRequest<detail::RegisterWebhookRequest>(tsp_req);
         if (body_res.hasError() || body_res->url.empty()) {
             co_return createTypedResponse(BackendErrorResponse{"url is required", k400BadRequest, "AdminApi"});
         }
 
-        const auto& req = body_res.value();
+        const detail::RegisterWebhookRequest& req = body_res.value();
         const std::vector<std::string>& events =
             req.events.empty() ? std::vector<std::string>{"user.signin", "user.signout", "service.signin"} : req.events;
 
-        auto ep_opt = co_await sgrn::datastore::services::WebhookService::instance().createWebhook(org, req.url, req.secret, events);
+        std::optional<sgrn::datastore::services::WebhookEndpoint> ep_opt =
+            co_await sgrn::datastore::services::WebhookService::instance().createWebhook(org, req.url, req.secret, events);
         if (!ep_opt) {
             co_return createTypedResponse(BackendErrorResponse{"Failed creating webhook subscription", k400BadRequest, "AdminApi"});
         }

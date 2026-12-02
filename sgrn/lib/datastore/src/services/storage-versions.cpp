@@ -36,7 +36,7 @@ namespace
 {
 std::string sha512Hex(std::string_view t_data) {
 
-    auto r = sgrn::utils::computeSha512Data(t_data, sgrn::utils::HashEncoding::base64url);
+    Result<std::string> r = sgrn::utils::computeSha512Data(t_data, sgrn::utils::HashEncoding::base64url);
 
     RETURN_IF(r.hasError(), std::string{});
 
@@ -61,15 +61,15 @@ trantor::EventLoop* compactorLoop() {
 }
 
 Result<std::string, BackendError> decryptWithKey(const std::string& t_cipher, const std::string& t_key_id) {
-    auto ks = sgrn::datastore::crypto::getKeyStore();
+    sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore();
 
     RETURN_ERROR_IF(!ks, BackendError(BackendErrorKind::Runtime, "Key store unavailable"));
 
-    auto key = ks->get(t_key_id);
+    Result<sgrn::utils::crypto::KeyRecord> key = ks->get(t_key_id);
 
     RETURN_ERROR_IF(key.hasError(), BackendError(BackendErrorKind::Runtime, "Version key unavailable (shredded?)"));
 
-    auto dec = sgrn::utils::crypto::decryptBuffer(asBytes(t_cipher), key.value().dek, t_key_id);
+    Result<std::vector<uint8_t>> dec = sgrn::utils::crypto::decryptBuffer(asBytes(t_cipher), key.value().dek, t_key_id);
 
     RETURN_ERROR_IF(dec.hasError(), BackendError(BackendErrorKind::Runtime, "Decryption failed"));
 
@@ -78,15 +78,16 @@ Result<std::string, BackendError> decryptWithKey(const std::string& t_cipher, co
 
 Result<std::string, BackendError> encryptWithKey(const std::string& t_plain, const std::string& t_key_id) {
 
-    auto ks = sgrn::datastore::crypto::getKeyStore();
+    sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore();
 
     RETURN_ERROR_IF(!ks, BackendError(BackendErrorKind::Runtime, "Key store unavailable"));
 
-    auto key = ks->get(t_key_id);
+    Result<sgrn::utils::crypto::KeyRecord> key = ks->get(t_key_id);
 
     RETURN_ERROR_IF(key.hasError(), BackendError(BackendErrorKind::Runtime, "Version key unavailable (shredded?)"));
 
-    auto enc = sgrn::utils::crypto::encryptBuffer(asBytes(t_plain), key.value().dek, t_key_id, key.value().chunk_size);
+    Result<std::vector<uint8_t>> enc =
+        sgrn::utils::crypto::encryptBuffer(asBytes(t_plain), key.value().dek, t_key_id, key.value().chunk_size);
 
     RETURN_ERROR_IF(enc.hasError(), BackendError(BackendErrorKind::Runtime, "Encryption failed"));
 
@@ -102,16 +103,17 @@ Result<std::string, BackendError> encryptWithKey(const std::string& t_plain, con
 Task<Result<std::string, BackendError>> loadFullVersionBytes(DbClientPtr t_db, S3Client* t_s3, const std::string& t_bucket,
     int64_t t_version_id, bool t_is_encrypted, const std::optional<std::string>& t_key_id, size_t t_original_size) {
     try {
-        auto rows = co_await t_db->execSqlCoro("SELECT o.key, o.is_compressed, o.compression_algorithm "
-                                               "FROM storage.version_objects vo JOIN storage.objects o ON o.id = vo.object_id "
-                                               "WHERE vo.version_id = $1 ORDER BY vo.part_index",
-            t_version_id);
+        drogon::orm::Result rows =
+            co_await t_db->execSqlCoro("SELECT o.key, o.is_compressed, o.compression_algorithm "
+                                       "FROM storage.version_objects vo JOIN storage.objects o ON o.id = vo.object_id "
+                                       "WHERE vo.version_id = $1 ORDER BY vo.part_index",
+                t_version_id);
 
         CO_RETURN_ERROR_IF(rows.empty(), BackendError(BackendErrorKind::Runtime, "Version has no stored objects"));
 
         std::string bytes;
-        for (const auto& row : rows) {
-            auto part = co_await t_s3->getObjectContent(t_bucket, row["key"].as<std::string>());
+        for (const drogon::orm::Row& row : rows) {
+            Result<std::string, BackendError> part = co_await t_s3->getObjectContent(t_bucket, row["key"].as<std::string>());
 
             CO_RETURN_ERROR_IF(part.hasError(), BackendError(BackendErrorKind::Runtime, "Failed to read version object from storage"));
 
@@ -121,7 +123,7 @@ Task<Result<std::string, BackendError>> loadFullVersionBytes(DbClientPtr t_db, S
 
             CO_RETURN_ERROR_IF(!t_key_id, BackendError(BackendErrorKind::Runtime, "Encrypted version has no key"));
 
-            auto dec = decryptWithKey(bytes, *t_key_id);
+            Result<std::string, BackendError> dec = decryptWithKey(bytes, *t_key_id);
 
             CO_RETURN_ERROR_IF(dec.hasError(), dec.error());
 
@@ -133,7 +135,7 @@ Task<Result<std::string, BackendError>> loadFullVersionBytes(DbClientPtr t_db, S
 
             CO_RETURN_ERROR_IF(algo != "zstd", BackendError(BackendErrorKind::Runtime, "Unsupported compression for versioning: " + algo));
 
-            auto inflated = sgrn::utils::compression::decompressStringZstd(bytes, t_original_size);
+            Result<std::string> inflated = sgrn::utils::compression::decompressStringZstd(bytes, t_original_size);
 
             CO_RETURN_ERROR_IF(inflated.hasError(), BackendError(BackendErrorKind::Runtime, "Inflate failed: " + inflated.error()));
 
@@ -149,7 +151,7 @@ Task<Result<std::string, BackendError>> loadFullVersionBytes(DbClientPtr t_db, S
 Task<Result<std::string, BackendError>> loadVersionContent(
     DbClientPtr t_db, S3Client* t_s3, const std::string& t_bucket, int64_t t_version_id) {
     try {
-        auto plan = co_await t_db->execSqlCoro(
+        drogon::orm::Result plan = co_await t_db->execSqlCoro(
             "SELECT step, version_id, storage_kind, delta_object_key, delta_is_encrypted, delta_key_id, original_size, content_sha512 "
             "FROM storage.version_plan($1)",
             t_version_id);
@@ -157,13 +159,13 @@ Task<Result<std::string, BackendError>> loadVersionContent(
             co_return BackendError(BackendErrorKind::Runtime, "Version not found");
         }
 
-        auto base_meta = co_await t_db->execSqlCoro(
+        drogon::orm::Result base_meta = co_await t_db->execSqlCoro(
             "SELECT is_encrypted, key_id FROM storage.file_versions WHERE id = $1", plan[0]["version_id"].as<int64_t>());
         std::optional<std::string> base_key;
         if (!base_meta[0]["key_id"].isNull()) {
             base_key = base_meta[0]["key_id"].as<std::string>();
         }
-        auto cur = co_await loadFullVersionBytes(t_db, t_s3, t_bucket, plan[0]["version_id"].as<int64_t>(),
+        Result<std::string, BackendError> cur = co_await loadFullVersionBytes(t_db, t_s3, t_bucket, plan[0]["version_id"].as<int64_t>(),
             base_meta[0]["is_encrypted"].as<bool>(), base_key, static_cast<size_t>(plan[0]["original_size"].as<int64_t>()));
 
         CO_IF_ERROR_PROPAGATE(cur);
@@ -171,20 +173,21 @@ Task<Result<std::string, BackendError>> loadVersionContent(
         std::string content = std::move(cur.value());
 
         for (size_t i = 0; i + 1 < plan.size(); ++i) {
-            auto blob = co_await t_s3->getObjectContent(t_bucket, plan[i]["delta_object_key"].as<std::string>());
+            Result<std::string, BackendError> blob =
+                co_await t_s3->getObjectContent(t_bucket, plan[i]["delta_object_key"].as<std::string>());
             if (blob.hasError()) {
                 co_return BackendError(BackendErrorKind::Runtime, "Failed to read delta from storage");
             }
             std::string delta = *blob;
             if (plan[i]["delta_is_encrypted"].as<bool>()) {
-                auto dec = decryptWithKey(delta, plan[i]["delta_key_id"].as<std::string>());
+                Result<std::string, BackendError> dec = decryptWithKey(delta, plan[i]["delta_key_id"].as<std::string>());
                 if (dec.hasError()) {
                     co_return dec.error();
                 }
                 delta = std::move(dec.value());
             }
             std::string next, err;
-            const auto expected = static_cast<size_t>(plan[i + 1]["original_size"].as<int64_t>());
+            const size_t expected = static_cast<size_t>(plan[i + 1]["original_size"].as<int64_t>());
             const Result<void, std::string> result = co_await drogon::queueInLoopCoro<Result<void, std::string>>(compactorLoop(),
                 [&] { return delta::applyDelta(content, delta, expected, next); }); // SEAM: queueInLoopCoro (Drogon >= 1.8)
 
@@ -210,8 +213,9 @@ Task<Result<std::string, BackendError>> loadVersionContent(
 
 // After attach_delta / trim, delete Garage blobs whose storage.objects row is gone.
 Task<void> deleteBlobsIfRowGone(DbClientPtr t_db, S3Client* t_s3, const std::string& t_bucket, const std::vector<std::string>& t_keys) {
-    for (const auto& key : t_keys) {
-        auto still = co_await t_db->execSqlCoro("SELECT 1 FROM storage.objects WHERE bucket = $1 AND key = $2", t_bucket, key);
+    for (const std::string& key : t_keys) {
+        drogon::orm::Result still =
+            co_await t_db->execSqlCoro("SELECT 1 FROM storage.objects WHERE bucket = $1 AND key = $2", t_bucket, key);
         if (still.empty()) {
             co_await t_s3->deleteFile(t_bucket, key);
         }
@@ -228,18 +232,19 @@ Task<Result<versioning::DeltaStorageStatus, BackendError>> compactVersion(
         const std::string bucket = t_cfg.default_bucket;
         // stored_size is what the full version actually occupies at rest
         // (compressed and/or encrypted), which is the number a delta must beat.
-        auto meta = co_await t_db->execSqlCoro("SELECT fv.file_id, fv.original_size, fv.content_sha512, fv.is_encrypted, fv.key_id, "
-                                               "coalesce((SELECT sum(o.size) FROM storage.version_objects vo "
-                                               "          JOIN storage.objects o ON o.id = vo.object_id "
-                                               "          WHERE vo.version_id = fv.id), 0)::bigint AS stored_size "
-                                               "FROM storage.file_versions fv "
-                                               "WHERE fv.id = $1 AND fv.storage_kind = 'full' AND NOT fv.is_checkpoint",
-            t_target_id);
+        drogon::orm::Result meta =
+            co_await t_db->execSqlCoro("SELECT fv.file_id, fv.original_size, fv.content_sha512, fv.is_encrypted, fv.key_id, "
+                                       "coalesce((SELECT sum(o.size) FROM storage.version_objects vo "
+                                       "          JOIN storage.objects o ON o.id = vo.object_id "
+                                       "          WHERE vo.version_id = fv.id), 0)::bigint AS stored_size "
+                                       "FROM storage.file_versions fv "
+                                       "WHERE fv.id = $1 AND fv.storage_kind = 'full' AND NOT fv.is_checkpoint",
+                t_target_id);
 
         CO_RETURN_IF(meta.empty(), DeltaStorageStatus::DeltaWasNotStored); // raced with another worker / already handled
 
         const int64_t file_id = meta[0]["file_id"].as<int64_t>();
-        const auto original_size = static_cast<size_t>(meta[0]["original_size"].as<int64_t>());
+        const size_t original_size = static_cast<size_t>(meta[0]["original_size"].as<int64_t>());
         const std::string target_sha = meta[0]["content_sha512"].as<std::string>();
         const bool enc = meta[0]["is_encrypted"].as<bool>();
         std::optional<std::string> key_id;
@@ -257,7 +262,7 @@ Task<Result<versioning::DeltaStorageStatus, BackendError>> compactVersion(
             co_return DeltaStorageStatus::DeltaWasNotStored;
         }
 
-        auto target = co_await loadVersionContent(t_db, t_s3, bucket, t_target_id);
+        Result<std::string, BackendError> target = co_await loadVersionContent(t_db, t_s3, bucket, t_target_id);
 
         CO_IF_ERROR_PROPAGATE(target);
 
@@ -266,13 +271,13 @@ Task<Result<versioning::DeltaStorageStatus, BackendError>> compactVersion(
             co_return DeltaStorageStatus::DeltaWasNotStored;
         }
 
-        auto base = co_await loadVersionContent(t_db, t_s3, bucket, t_base_id);
+        Result<std::string, BackendError> base = co_await loadVersionContent(t_db, t_s3, bucket, t_base_id);
 
         CO_IF_ERROR_PROPAGATE(base);
 
         std::string delta;
 
-        const auto result = co_await drogon::queueInLoopCoro<Result<void, std::string>>(
+        const Result<void, std::string> result = co_await drogon::queueInLoopCoro<Result<void, std::string>>(
             compactorLoop(), [&] { return delta::makeDelta(base.value(), target.value(), t_cfg.delta_zstd_level, delta); });
 
         CO_RETURN_IF(result.hasError(), BackendError(BackendErrorKind::Runtime, "Delta generation failed: " + result.error()));
@@ -281,7 +286,7 @@ Task<Result<versioning::DeltaStorageStatus, BackendError>> compactVersion(
         // Compare against the bytes the full version actually occupies, not the
         // logical size: a delta that only beats the uncompressed target can
         // still be larger than the compressed object that would replace it.
-        const auto stored_size_json = meta[0]["stored_size"];
+        const drogon::orm::Field stored_size_json = meta[0]["stored_size"];
         const uint64_t stored_size = stored_size_json.isNull() ? 0 : static_cast<uint64_t>(stored_size_json.as<int64_t>());
         const uint64_t full_size = stored_size > 0 ? stored_size : static_cast<uint64_t>(target.value().size());
         if (static_cast<uint64_t>(delta.size()) * 100 > full_size * (100 - t_cfg.delta_min_saving_pct)) {
@@ -291,7 +296,7 @@ Task<Result<versioning::DeltaStorageStatus, BackendError>> compactVersion(
         // Prove the delta round-trips BEFORE the full copy is released.
         std::string rebuilt;
 
-        const auto result_delta = co_await drogon::queueInLoopCoro<Result<void, std::string>>(
+        const Result<void, std::string> result_delta = co_await drogon::queueInLoopCoro<Result<void, std::string>>(
             compactorLoop(), [&] { return delta::applyDelta(base.value(), delta, target.value().size(), rebuilt); });
 
         CO_RETURN_IF(result_delta.hasError() || sha512Hex(rebuilt) != target_sha,
@@ -302,7 +307,7 @@ Task<Result<versioning::DeltaStorageStatus, BackendError>> compactVersion(
         std::string blob = std::move(delta);
 
         if (enc) { // delta is encrypted with the key of the version it PRODUCES
-            auto sealed = encryptWithKey(blob, *key_id);
+            Result<std::string, BackendError> sealed = encryptWithKey(blob, *key_id);
 
             CO_IF_ERROR_PROPAGATE(sealed);
 
@@ -313,13 +318,13 @@ Task<Result<versioning::DeltaStorageStatus, BackendError>> compactVersion(
 
         // Keys of the full copy we are about to release (for blob deletion afterwards).
         std::vector<std::string> freed_keys;
-        for (const auto& r : co_await t_db->execSqlCoro(
+        for (const drogon::orm::Row& r : co_await t_db->execSqlCoro(
                  "SELECT o.key FROM storage.version_objects vo JOIN storage.objects o ON o.id = vo.object_id WHERE vo.version_id = $1",
                  t_target_id)) {
             freed_keys.push_back(r["key"].as<std::string>());
         }
 
-        auto put = co_await t_s3->uploadFromMemory(bucket, blob_key, blob, "application/octet-stream");
+        Result<void, BackendError> put = co_await t_s3->uploadFromMemory(bucket, blob_key, blob, "application/octet-stream");
 
         CO_RETURN_ERROR_IF(put.hasError(), BackendError(BackendErrorKind::Runtime, "Failed to upload delta"));
 
@@ -363,21 +368,22 @@ Task<void> runCompactionSweep(StorageService& t_svc) {
     if (!cfg.versioning_enabled) {
         co_return;
     }
-    auto db = t_svc.getDbClient();
-    auto s3 = t_svc.S3Client();
+    Result<DbClientPtr, BackendError> db = t_svc.getDbClient();
+    Result<S3Client*, BackendError> s3 = t_svc.S3Client();
     if (db.hasError() || s3.hasError()) {
         co_return;
     }
     try {
-        auto work = co_await db.value()->execSqlCoro(
+        drogon::orm::Result work = co_await db.value()->execSqlCoro(
             "SELECT fv.id AS target_id, nx.id AS base_id "
             "FROM storage.file_versions fv "
             "JOIN storage.files f ON f.id = fv.file_id "
             "JOIN storage.file_versions nx ON nx.file_id = fv.file_id AND nx.version_no = fv.version_no + 1 "
             "WHERE fv.storage_kind = 'full' AND NOT fv.is_checkpoint AND fv.id <> f.current_version_id "
             "ORDER BY fv.created_at LIMIT 20");
-        for (const auto& row : work) {
-            auto res = co_await compactVersion(db.value(), s3.value(), cfg, row["base_id"].as<int64_t>(), row["target_id"].as<int64_t>());
+        for (const drogon::orm::Row& row : work) {
+            Result<versioning::DeltaStorageStatus, BackendError> res =
+                co_await compactVersion(db.value(), s3.value(), cfg, row["base_id"].as<int64_t>(), row["target_id"].as<int64_t>());
             if (res.hasError()) {
                 SGRN_WARN("StorageVersioning", "Compaction of version {} failed: {}", row["target_id"].as<int64_t>(), res.error().message);
             }
@@ -404,15 +410,15 @@ void startVersionCompactor(StorageService& t_svc) {
 Task<Result<RestoreResult, BackendError>> restoreVersion(StorageService& t_svc, int64_t t_file_id, int32_t t_version_no,
     bool t_file_encrypted, std::optional<int32_t> t_user_id, std::optional<int32_t> t_service_id, std::optional<std::string> t_comment) {
     try {
-        auto db_res = t_svc.getDbClient();
-        auto s3_res = t_svc.S3Client();
+        Result<DbClientPtr, BackendError> db_res = t_svc.getDbClient();
+        Result<S3Client*, BackendError> s3_res = t_svc.S3Client();
 
         CO_RETURN_IF(db_res.hasError() || s3_res.hasError(), BackendError(BackendErrorKind::Runtime, "Storage unavailable"));
 
-        auto db = db_res.value();
+        DbClientPtr db = db_res.value();
         const StorageConfig cfg = currentStorageConfig();
 
-        auto vrow = co_await db->execSqlCoro(
+        drogon::orm::Result vrow = co_await db->execSqlCoro(
             "SELECT fv.id, fv.storage_kind, fv.content_sha512, fv.original_size, fv.is_encrypted, (fv.id = f.current_version_id) AS "
             "is_current "
             "FROM storage.file_versions fv JOIN storage.files f ON f.id = fv.file_id WHERE fv.file_id = $1 AND fv.version_no = $2",
@@ -435,7 +441,7 @@ Task<Result<RestoreResult, BackendError>> restoreVersion(StorageService& t_svc, 
             vrow[0]["storage_kind"].as<std::string>() == "full" && !vrow[0]["is_encrypted"].as<bool>() && !t_file_encrypted;
         if (fast_path) {
             // Zero-copy: point file_objects at the old version's (content-addressed) objects.
-            auto tx = co_await db->newTransactionCoro();
+            std::shared_ptr<drogon::orm::Transaction> tx = co_await db->newTransactionCoro();
 
             co_await tx->execSqlCoro("DELETE FROM storage.file_objects WHERE file_id = $1", t_file_id);
 
@@ -445,13 +451,14 @@ Task<Result<RestoreResult, BackendError>> restoreVersion(StorageService& t_svc, 
 
             co_await tx->execSqlCoro("UPDATE storage.files SET key_id = NULL, is_encrypted = false WHERE id = $1", t_file_id);
 
-            auto r = co_await tx->execSqlCoro("SELECT * FROM storage.commit_new_version($1,$2,$3,false,NULL,false,$4,$5,$6,$7,$8)",
-                t_file_id, sha, size, t_user_id, t_service_id, t_comment, src_id, static_cast<int32_t>(cfg.versioning_snapshot_interval));
+            drogon::orm::Result r =
+                co_await tx->execSqlCoro("SELECT * FROM storage.commit_new_version($1,$2,$3,false,NULL,false,$4,$5,$6,$7,$8)", t_file_id,
+                    sha, size, t_user_id, t_service_id, t_comment, src_id, static_cast<int32_t>(cfg.versioning_snapshot_interval));
             co_return RestoreResult{r[0]["version_id"].as<int64_t>(), r[0]["version_no"].as<int32_t>(), r[0]["created"].as<bool>()};
         }
 
         // Slow path: rebuild bytes, store them as a fresh head object (re-encrypted when the file is).
-        auto content = co_await loadVersionContent(db, s3_res.value(), cfg.default_bucket, src_id);
+        Result<std::string, BackendError> content = co_await loadVersionContent(db, s3_res.value(), cfg.default_bucket, src_id);
 
         CO_IF_ERROR_PROPAGATE(content);
 
@@ -459,17 +466,17 @@ Task<Result<RestoreResult, BackendError>> restoreVersion(StorageService& t_svc, 
         std::string obj_key;
         std::optional<std::string> new_key_id;
         if (t_file_encrypted) {
-            auto ks = sgrn::datastore::crypto::getKeyStore();
+            sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore();
 
             CO_RETURN_ERROR_IF(!ks, BackendError(BackendErrorKind::Runtime, "Key store unavailable"));
 
             obj_key = "enc/restore-" + drogon::utils::getUuid() + "/0";
-            auto pending = ks->createPending(obj_key);
+            Result<sgrn::utils::crypto::KeyRecord> pending = ks->createPending(obj_key);
 
             CO_RETURN_ERROR_IF(pending.hasError(), BackendError(BackendErrorKind::Runtime, "Failed to create key"));
 
             new_key_id = pending.value().key_id;
-            auto sealed =
+            Result<std::vector<uint8_t>> sealed =
                 sgrn::utils::crypto::encryptBuffer(asBytes(content.value()), pending.value().dek, *new_key_id, pending.value().chunk_size);
 
             if (sealed.hasError()) {
@@ -481,7 +488,8 @@ Task<Result<RestoreResult, BackendError>> restoreVersion(StorageService& t_svc, 
         } else {
             obj_key = fmt::format("versions/{}/{}", t_file_id, sha);
         }
-        auto put = co_await s3_res.value()->uploadFromMemory(cfg.default_bucket, obj_key, payload, "application/octet-stream");
+        Result<void, BackendError> put =
+            co_await s3_res.value()->uploadFromMemory(cfg.default_bucket, obj_key, payload, "application/octet-stream");
         if (put.hasError()) {
 
             if (new_key_id) {
@@ -490,9 +498,9 @@ Task<Result<RestoreResult, BackendError>> restoreVersion(StorageService& t_svc, 
             co_return BackendError(BackendErrorKind::Runtime, "Failed to upload restored content");
         }
 
-        auto tx = co_await db->newTransactionCoro();
+        std::shared_ptr<drogon::orm::Transaction> tx = co_await db->newTransactionCoro();
 
-        auto obj =
+        drogon::orm::Result obj =
             co_await tx->execSqlCoro("SELECT storage.upsert_object($1, $2, $3::bigint, $4::bigint, $5::text) AS id", cfg.default_bucket,
                 obj_key, static_cast<int64_t>(payload.size()), static_cast<int64_t>(content.value().size()), sha512Hex(payload));
 
@@ -504,8 +512,8 @@ Task<Result<RestoreResult, BackendError>> restoreVersion(StorageService& t_svc, 
         co_await tx->execSqlCoro(
             "UPDATE storage.files SET key_id = $2, is_encrypted = $3 WHERE id = $1", t_file_id, new_key_id, new_key_id.has_value());
 
-        auto r = co_await tx->execSqlCoro("SELECT * FROM storage.commit_new_version($1,$2,$3,$4,$5,false,$6,$7,$8,$9,$10)", t_file_id, sha,
-            size, new_key_id.has_value(), new_key_id, t_user_id, t_service_id, t_comment, src_id,
+        drogon::orm::Result r = co_await tx->execSqlCoro("SELECT * FROM storage.commit_new_version($1,$2,$3,$4,$5,false,$6,$7,$8,$9,$10)",
+            t_file_id, sha, size, new_key_id.has_value(), new_key_id, t_user_id, t_service_id, t_comment, src_id,
             static_cast<int32_t>(cfg.versioning_snapshot_interval));
 
         if (new_key_id) {
@@ -521,22 +529,22 @@ Task<Result<RestoreResult, BackendError>> restoreVersion(StorageService& t_svc, 
 // Retention: drop the oldest versions, crypto-shred their keys, delete orphaned blobs.
 Task<Result<int, BackendError>> trimVersions(StorageService& t_svc, int64_t t_file_id, int t_keep, std::optional<int> t_older_than_days) {
     try {
-        auto db_res = t_svc.getDbClient();
-        auto s3_res = t_svc.S3Client();
+        Result<DbClientPtr, BackendError> db_res = t_svc.getDbClient();
+        Result<S3Client*, BackendError> s3_res = t_svc.S3Client();
 
         CO_RETURN_ERROR_IF(db_res.hasError() || s3_res.hasError(), BackendError(BackendErrorKind::Runtime, "Storage unavailable"));
 
         const std::string bucket = currentStorageConfig().default_bucket;
 
-        auto rows = co_await db_res.value()->execSqlCoro(
+        drogon::orm::Result rows = co_await db_res.value()->execSqlCoro(
             "SELECT version_id, key_id, blob_keys FROM storage.trim_versions($1, $2, $3::interval)", t_file_id, t_keep,
             t_older_than_days ? std::optional<std::string>(std::to_string(*t_older_than_days) + " days") : std::nullopt);
 
         std::vector<std::string> blobs;
 
-        auto ks = sgrn::datastore::crypto::getKeyStore();
+        sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore();
 
-        for (const auto& r : rows) {
+        for (const drogon::orm::Row& r : rows) {
             if (!r["key_id"].isNull() && ks) {
                 (void)ks->shred(r["key_id"].as<std::string>());
             }
@@ -546,7 +554,7 @@ Task<Result<int, BackendError>> trimVersions(StorageService& t_svc, int64_t t_fi
                 arr = arr.substr(1, arr.size() - 2);
                 size_t pos = 0;
                 while (pos <= arr.size()) {
-                    auto next = arr.find(',', pos);
+                    size_t next = arr.find(',', pos);
                     blobs.push_back(arr.substr(pos, next == std::string::npos ? std::string::npos : next - pos));
                     if (next == std::string::npos) {
                         break;
@@ -570,9 +578,9 @@ Task<Result<void, BackendError>> commitFileVersion(DbClientPtr t_db, int64_t t_f
     std::optional<int32_t> t_service_id, uint32_t t_snapshot_interval) {
 
     try {
-        auto rows = co_await t_db->execSqlCoro("SELECT version_id FROM storage.commit_new_version($1,$2,$3,$4,$5,false,$6,$7,NULL,NULL,$8)",
-            t_file_id, t_content_sha512, t_original_size, t_is_encrypted, t_key_id, t_user_id, t_service_id,
-            static_cast<int32_t>(t_snapshot_interval));
+        drogon::orm::Result rows = co_await t_db->execSqlCoro(
+            "SELECT version_id FROM storage.commit_new_version($1,$2,$3,$4,$5,false,$6,$7,NULL,NULL,$8)", t_file_id, t_content_sha512,
+            t_original_size, t_is_encrypted, t_key_id, t_user_id, t_service_id, static_cast<int32_t>(t_snapshot_interval));
 
         CO_RETURN_IF(rows.empty(), BackendError(BackendErrorKind::Database, "Version registration returned no version"));
 

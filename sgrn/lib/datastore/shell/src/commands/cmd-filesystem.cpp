@@ -6,17 +6,17 @@ namespace sgrn::datastore::shell
 Result<void> DatastoreShell::cmdLs(const std::vector<std::string>& t_args) {
     const std::string path = t_args.empty() ? cwd_ : normalizePath(t_args[0]);
     RETURN_ERROR_IF(!storage_, "not connected");
-    auto r = storage_->tryListDrive(path, scope_);
+    Result<sgrn::datastore::client::DriveListing, std::string> r = storage_->tryListDrive(path, scope_);
     RETURN_IF(r.hasError(), fmt::format("{}: {}", path, r.error()));
     // Align the size column; directories render cyan with a trailing slash.
     size_t name_width = 0;
-    for (const auto& d : r.value().folders)
+    for (const sgrn::datastore::client::DriveFolderInfo& d : r.value().folders)
         name_width = std::max(name_width, displayWidth(d.name));
-    for (const auto& f : r.value().files)
+    for (const sgrn::datastore::client::DriveFileInfo& f : r.value().files)
         name_width = std::max(name_width, displayWidth(f.name));
-    for (const auto& d : r.value().folders)
+    for (const sgrn::datastore::client::DriveFolderInfo& d : r.value().folders)
         fmt::print(styleDir(), "{}/\n", padCell(d.name, name_width, false));
-    for (const auto& f : r.value().files) {
+    for (const sgrn::datastore::client::DriveFileInfo& f : r.value().files) {
         if (f.is_encrypted) {
             fmt::print("{}  {}  [enc]\n", padCell(f.name, name_width, false), humanBytes(f.size));
         } else {
@@ -36,7 +36,7 @@ Result<void> DatastoreShell::cmdCd(const std::vector<std::string>& t_args) {
         cwd_ = "/";
         return {};
     }
-    auto hit = resolve(path);
+    Result<std::optional<Resolved>> hit = resolve(path);
 
     RETURN_IF(hit.hasError(), hit.error());
 
@@ -49,7 +49,7 @@ Result<void> DatastoreShell::cmdCat(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(t_args.empty(), "missing file operand");
     const std::string path = normalizePath(t_args[0]);
     RETURN_ERROR_IF(!client_, "not connected");
-    auto r = client_->doDownload(path, scope_);
+    sgrn::datastore::client::DatastoreClient::DownloadResult r = client_->doDownload(path, scope_);
     RETURN_ERROR_IF(!r.ok, fmt::format("{}: {}", path, r.message.empty() ? "download failed" : r.message));
     fmt::print("{}", r.bytes);
     return {};
@@ -63,7 +63,7 @@ Result<void> DatastoreShell::cmdGet(const std::vector<std::string>& t_args) {
         local = (std::filesystem::path(local) / baseName(remote)).string();
     }
     RETURN_ERROR_IF(!storage_, "not connected");
-    const auto outcome = storage_->download(remote, local, scope_);
+    const sgrn::datastore::client::TransferOutcome outcome = storage_->download(remote, local, scope_);
     RETURN_ERROR_IF(!outcome.ok, fmt::format("{}: {}", remote, outcome.detail));
     return {};
 }
@@ -79,13 +79,13 @@ Result<void> DatastoreShell::cmdPut(const std::vector<std::string>& t_args) {
     if (remote == "/" || (t_args.size() > 1 && (t_args[1] == "." || t_args[1] == ".." || t_args[1].back() == '/'))) {
         remote = normalizePath(remote + "/" + baseName(local));
     } else {
-        auto hit = resolve(remote);
+        Result<std::optional<Resolved>> hit = resolve(remote);
         RETURN_IF(hit.hasError(), hit.error());
         if (hit.value() && hit.value()->is_dir)
             remote = normalizePath(remote + "/" + baseName(local));
     }
     RETURN_ERROR_IF(!storage_, "not connected");
-    const auto outcome = storage_->upload(remote, local, scope_);
+    const sgrn::datastore::client::TransferOutcome outcome = storage_->upload(remote, local, scope_);
     RETURN_ERROR_IF(!outcome.ok, fmt::format("{} -> {}: {}", local, remote, outcome.detail));
     return {};
 }
@@ -103,14 +103,14 @@ Result<void> DatastoreShell::cmdMv(const std::vector<std::string>& t_args) {
     const DatastoreShell::ScopedPath dst_sp = resolveScopedPath(t_args[1]);
     const std::string& src = src_sp.path;
     const std::string& dst = dst_sp.path;
-    sgrn::Result<std::optional<DatastoreShell::Resolved>> hit = resolve(src, src_sp.scope);
+    Result<std::optional<DatastoreShell::Resolved>> hit = resolve(src, src_sp.scope);
     RETURN_IF(hit.hasError(), hit.error());
     RETURN_ERROR_IF(!hit.value(), fmt::format("{}: No such file or directory", src));
     const Resolved& src_hit = hit.value().value();
     IF_ERROR_PROPAGATE(requireId(src, src_hit));
     std::string parent;
     std::string new_name;
-    sgrn::Result<std::optional<DatastoreShell::Resolved>> dst_hit = resolve(dst, dst_sp.scope);
+    Result<std::optional<DatastoreShell::Resolved>> dst_hit = resolve(dst, dst_sp.scope);
     RETURN_IF(dst_hit.hasError(), dst_hit.error());
     if (dst_hit.value().has_value() && dst_hit.value().value().is_dir) {
         parent = dst;
@@ -121,7 +121,7 @@ Result<void> DatastoreShell::cmdMv(const std::vector<std::string>& t_args) {
     }
     std::optional<int64_t> parent_id;
     if (parent != "/") {
-        sgrn::Result<std::optional<DatastoreShell::Resolved>> parent_hit = resolve(parent, dst_sp.scope);
+        Result<std::optional<DatastoreShell::Resolved>> parent_hit = resolve(parent, dst_sp.scope);
         RETURN_IF(parent_hit.hasError(), parent_hit.error());
         RETURN_ERROR_IF(
             !parent_hit.value().has_value() || !parent_hit.value().value().is_dir, fmt::format("{}: No such directory", parent));
@@ -165,7 +165,7 @@ Result<void> DatastoreShell::cmdCp(const std::vector<std::string>& t_args) {
 
     const DatastoreShell::ScopedPath src_sp = resolveScopedPath(raw_src);
     const std::string& src = src_sp.path;
-    sgrn::Result<std::optional<DatastoreShell::Resolved>> hit = resolve(src, src_sp.scope);
+    Result<std::optional<DatastoreShell::Resolved>> hit = resolve(src, src_sp.scope);
     RETURN_IF(hit.hasError(), hit.error());
     RETURN_ERROR_IF(!hit.value(), fmt::format("{}: No such file or directory", src));
     const Resolved& src_hit = hit.value().value();
@@ -177,7 +177,7 @@ Result<void> DatastoreShell::cmdCp(const std::vector<std::string>& t_args) {
     const std::string& dst = dst_sp.path;
     std::string parent;
     std::string new_name;
-    sgrn::Result<std::optional<DatastoreShell::Resolved>> dst_hit = resolve(dst, dst_sp.scope);
+    Result<std::optional<DatastoreShell::Resolved>> dst_hit = resolve(dst, dst_sp.scope);
     RETURN_IF(dst_hit.hasError(), dst_hit.error());
     if (dst_hit.value().has_value() && dst_hit.value().value().is_dir) {
         parent = dst;
@@ -190,7 +190,7 @@ Result<void> DatastoreShell::cmdCp(const std::vector<std::string>& t_args) {
     std::optional<int64_t> parent_id;
     std::string target_domain;
     if (parent != "/") {
-        sgrn::Result<std::optional<DatastoreShell::Resolved>> parent_hit = resolve(parent, dst_sp.scope);
+        Result<std::optional<DatastoreShell::Resolved>> parent_hit = resolve(parent, dst_sp.scope);
         RETURN_IF(parent_hit.hasError(), parent_hit.error());
         RETURN_ERROR_IF(
             !parent_hit.value().has_value() || !parent_hit.value().value().is_dir, fmt::format("{}: No such directory", parent));
@@ -202,7 +202,7 @@ Result<void> DatastoreShell::cmdCp(const std::vector<std::string>& t_args) {
         target_domain = (slash == std::string::npos) ? rest : rest.substr(0, slash);
     }
 
-    sgrn::Result<bool, std::string> res =
+    Result<bool, std::string> res =
         storage_->copyItem(src_hit.id.value(), new_name, parent_id, target_domain, version, src_hit.type, recursive);
     RETURN_IF(res.hasError(), fmt::format("{} -> {}: {}", src, dst, res.error()));
     return {};
@@ -219,13 +219,13 @@ Result<void> DatastoreShell::cmdRm(const std::vector<std::string>& t_args) {
     }
     RETURN_ERROR_IF(paths.empty(), "missing operand (rm [-r] <path>)");
     std::vector<std::string> errors;
-    for (const auto& p : paths) {
+    for (const std::string& p : paths) {
         const std::string path = normalizePath(p);
         if (path == "/") {
             errors.push_back("refusing to remove root");
             continue;
         }
-        auto hit = resolve(path);
+        Result<std::optional<Resolved>> hit = resolve(path);
         if (hit.hasError()) {
             errors.push_back(hit.error());
             continue;
@@ -239,7 +239,7 @@ Result<void> DatastoreShell::cmdRm(const std::vector<std::string>& t_args) {
             errors.push_back(fmt::format("{}: is a directory (use -r)", path));
             continue;
         }
-        auto id_check = requireId(path, entry);
+        Result<void> id_check = requireId(path, entry);
         if (id_check.hasError()) {
             errors.push_back(id_check.error());
             continue;
@@ -267,7 +267,7 @@ Result<void> DatastoreShell::cmdTree(const std::vector<std::string>& t_args) {
 
 Result<void> DatastoreShell::cmdDu(const std::vector<std::string>& t_args) {
     const std::string path = t_args.empty() ? cwd_ : normalizePath(t_args[0]);
-    auto total = duRecursive(path);
+    Result<uint64_t> total = duRecursive(path);
     RETURN_IF(total.hasError(), total.error());
     fmt::print("{} {}\n", humanBytes(static_cast<int64_t>(total.value())), path);
     return {};
@@ -278,7 +278,7 @@ Result<void> DatastoreShell::cmdZip(const std::vector<std::string>& t_args) {
     const std::string remote = normalizePath(t_args[0]);
     const std::string local = (t_args.size() > 1) ? expandLocalPath(t_args[1]) : baseName(remote) + ".zip";
     RETURN_ERROR_IF(!storage_, "not connected");
-    const auto outcome = storage_->downloadZip(remote, local, scope_);
+    const sgrn::datastore::client::TransferOutcome outcome = storage_->downloadZip(remote, local, scope_);
     RETURN_ERROR_IF(!outcome.ok, fmt::format("{}: {}", remote, outcome.detail));
     return {};
 }

@@ -76,7 +76,7 @@ std::string urlEncode(const std::string& t_val) {
 
 } // namespace
 
-sgrn::Result<void> DatastoreShell::cmdPerms(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdPerms(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
 
     std::string query;
@@ -93,7 +93,8 @@ sgrn::Result<void> DatastoreShell::cmdPerms(const std::vector<std::string>& t_ar
     appendParam("organisation", shellFlag(t_args, "--org"));
     appendParam("limit", shellFlag(t_args, "--limit"));
 
-    auto res = client_->makeTypedRequest<PermissionListResponse>("GET", "/api/v1/admin/permissions" + query);
+    Result<PermissionListResponse, std::string> res =
+        client_->makeTypedRequest<PermissionListResponse>("GET", "/api/v1/admin/permissions" + query);
     RETURN_IF(res.hasError(), res.error());
 
     if (res.value().permissions.empty()) {
@@ -103,7 +104,7 @@ sgrn::Result<void> DatastoreShell::cmdPerms(const std::vector<std::string>& t_ar
 
     std::vector<std::vector<std::string>> rows;
     rows.reserve(res.value().permissions.size());
-    for (const auto& p : res.value().permissions) {
+    for (const PermissionRow& p : res.value().permissions) {
         rows.push_back({
             std::to_string(p.id),
             p.email.empty() ? ("#" + std::to_string(p.user_id)) : p.email,
@@ -121,10 +122,10 @@ sgrn::Result<void> DatastoreShell::cmdPerms(const std::vector<std::string>& t_ar
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdPermGrant(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdPermGrant(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
 
-    auto pos = shellPositionals(t_args, {"--subpath", "--org"});
+    std::vector<std::string> pos = shellPositionals(t_args, {"--subpath", "--org"});
     RETURN_ERROR_IF(pos.size() < 2,
         "usage: perm-grant <USER-ID-or-EMAIL> <DOMAIN> [--subpath P] [--org O] "
         "[--read|--no-read] [--write|--no-write] [--delete|--no-delete] [--index|--no-index] [--search|--no-search]");
@@ -146,9 +147,9 @@ sgrn::Result<void> DatastoreShell::cmdPermGrant(const std::vector<std::string>& 
     }
 
     body.domain = pos[1];
-    if (auto sp = shellFlag(t_args, "--subpath"); !sp.empty())
+    if (std::string sp = shellFlag(t_args, "--subpath"); !sp.empty())
         body.allowed_subpath = sp;
-    if (auto org = shellFlag(t_args, "--org"); !org.empty())
+    if (std::string org = shellFlag(t_args, "--org"); !org.empty())
         body.organisation = org;
 
     if (shellHasFlag(t_args, "--read"))
@@ -176,13 +177,13 @@ sgrn::Result<void> DatastoreShell::cmdPermGrant(const std::vector<std::string>& 
     if (shellHasFlag(t_args, "--no-search"))
         body.can_search = false;
 
-    auto payload = sgrn::json::writeOmitNull(body);
+    Result<std::string, sgrn::json::JsonError> payload = sgrn::json::writeOmitNull(body);
     RETURN_IF(payload.hasError(), Error("Failed to serialize request"));
 
-    auto res = client_->makeTypedRequest<PermissionRow>("POST", "/api/v1/admin/permissions", payload.value());
+    Result<PermissionRow, std::string> res = client_->makeTypedRequest<PermissionRow>("POST", "/api/v1/admin/permissions", payload.value());
     RETURN_IF(res.hasError(), res.error());
 
-    const auto& r = res.value();
+    const PermissionRow& r = res.value();
     fmt::print("granted permission #{} for {} on {} ({}): read={} write={} delete={} index={} search={}\n", r.id,
         r.email.empty() ? ("user #" + std::to_string(r.user_id)) : r.email, r.domain, r.allowed_subpath, r.can_read ? "yes" : "no",
         r.can_write ? "yes" : "no", r.can_delete ? "yes" : "no", r.can_index ? "yes" : "no", r.can_search ? "yes" : "no");
@@ -191,7 +192,7 @@ sgrn::Result<void> DatastoreShell::cmdPermGrant(const std::vector<std::string>& 
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdPermRevoke(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdPermRevoke(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
     RETURN_ERROR_IF(t_args.empty(), "usage: perm-revoke <PERMISSION-ID>");
 
@@ -204,7 +205,8 @@ sgrn::Result<void> DatastoreShell::cmdPermRevoke(const std::vector<std::string>&
         return ::sgrn::Error("permission ID must be a positive integer");
     }
 
-    auto res = client_->makeTypedRequest<RevokePermissionResponse>("DELETE", "/api/v1/admin/permissions?id=" + std::to_string(id));
+    Result<RevokePermissionResponse, std::string> res =
+        client_->makeTypedRequest<RevokePermissionResponse>("DELETE", "/api/v1/admin/permissions?id=" + std::to_string(id));
     RETURN_IF(res.hasError(), res.error());
 
     fmt::print("revoked: {}\n", res.value().revoked);
@@ -213,7 +215,7 @@ sgrn::Result<void> DatastoreShell::cmdPermRevoke(const std::vector<std::string>&
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdRoles(const std::vector<std::string>&) {
+Result<void> DatastoreShell::cmdRoles(const std::vector<std::string>&) {
     RETURN_ERROR_IF(!client_, "not connected");
     sgrn::json::Value doc = client_->makeRequest("GET", "/api/v1/admin/roles");
     RETURN_ERROR_IF(doc.is_null(), "failed to fetch roles");
@@ -221,7 +223,7 @@ sgrn::Result<void> DatastoreShell::cmdRoles(const std::vector<std::string>&) {
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdRoleAssign(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdRoleAssign(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
     RETURN_ERROR_IF(t_args.size() < 2, "usage: role-assign <ROLE-ID> <USER-ID>");
     RoleTargetBody body;
@@ -237,7 +239,7 @@ sgrn::Result<void> DatastoreShell::cmdRoleAssign(const std::vector<std::string>&
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdRoleRevoke(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdRoleRevoke(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
     RETURN_ERROR_IF(t_args.size() < 2, "usage: role-revoke <ROLE-ID> <USER-ID>");
     RoleTargetBody body;
@@ -253,7 +255,7 @@ sgrn::Result<void> DatastoreShell::cmdRoleRevoke(const std::vector<std::string>&
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdIndexAcl(const std::vector<std::string>&) {
+Result<void> DatastoreShell::cmdIndexAcl(const std::vector<std::string>&) {
     RETURN_ERROR_IF(!client_, "not connected");
     sgrn::json::Value doc = client_->makeRequest("GET", "/api/v1/admin/index-acl");
     RETURN_ERROR_IF(doc.is_null(), "failed to fetch index ACLs");
@@ -261,7 +263,7 @@ sgrn::Result<void> DatastoreShell::cmdIndexAcl(const std::vector<std::string>&) 
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdAdminAssign(const std::vector<std::string>& t_args) {
+Result<void> DatastoreShell::cmdAdminAssign(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
     RETURN_ERROR_IF(t_args.size() < 2, "usage: admin-assign <USER-ID> <organisation|domain> [DOMAIN-ID]");
     AdminAssignmentBody body;
@@ -279,7 +281,7 @@ sgrn::Result<void> DatastoreShell::cmdAdminAssign(const std::vector<std::string>
     return {};
 }
 
-sgrn::Result<void> DatastoreShell::cmdAuditVerify(const std::vector<std::string>&) {
+Result<void> DatastoreShell::cmdAuditVerify(const std::vector<std::string>&) {
     RETURN_ERROR_IF(!client_, "not connected");
     sgrn::json::Value doc = client_->makeRequest("GET", "/api/v1/admin/audit-logs/verify");
     RETURN_ERROR_IF(doc.is_null(), "audit-verify failed");

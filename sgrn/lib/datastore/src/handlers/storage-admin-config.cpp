@@ -71,7 +71,7 @@ std::vector<std::string> splitConfigPath(const std::string& t_dotted) {
 
 const Json::Value* lookupPath(const Json::Value& t_root, const std::string& t_dotted) {
     const Json::Value* node = &t_root;
-    for (const auto& part : splitConfigPath(t_dotted)) {
+    for (const std::string& part : splitConfigPath(t_dotted)) {
         if (!node->isObject() || !node->isMember(part)) {
             return nullptr;
         }
@@ -82,7 +82,7 @@ const Json::Value* lookupPath(const Json::Value& t_root, const std::string& t_do
 
 void assignPath(Json::Value& t_root, const std::string& t_dotted, const Json::Value& t_value) {
     Json::Value* node = &t_root;
-    const auto parts = splitConfigPath(t_dotted);
+    const std::vector<std::string> parts = splitConfigPath(t_dotted);
     for (size_t i = 0; i + 1 < parts.size(); ++i) {
         Json::Value& child = (*node)[parts[i]];
         if (!child.isObject()) {
@@ -160,7 +160,7 @@ std::string fieldTypeName(sgrn::datastore::sysconfig::FieldType t_type) {
 
 Json::Value systemConfigSchemaJson() {
     Json::Value schema = Json::arrayValue;
-    for (const auto& spec : sgrn::datastore::sysconfig::systemConfigSchema()) {
+    for (const sgrn::datastore::sysconfig::FieldSpec& spec : sgrn::datastore::sysconfig::systemConfigSchema()) {
         Json::Value e;
         e["path"] = spec.path;
         e["type"] = fieldTypeName(spec.type);
@@ -182,7 +182,7 @@ Json::Value systemConfigSchemaJson() {
 // (secrets can never appear here — sanitizeForAdmin redacts them first).
 Json::Value systemConfigValuesJson(const Json::Value& t_sanitized_root) {
     Json::Value values = Json::Value(Json::objectValue);
-    for (const auto& spec : sgrn::datastore::sysconfig::systemConfigSchema()) {
+    for (const sgrn::datastore::sysconfig::FieldSpec& spec : sgrn::datastore::sysconfig::systemConfigSchema()) {
         if (const Json::Value* node = lookupPath(t_sanitized_root, spec.path)) {
             if (!node->isNull()) {
                 assignPath(values, spec.path, *node);
@@ -228,17 +228,16 @@ std::string compactJson(const Json::Value& t_value) {
 } // namespace
 
 Task<HttpResponsePtr> StorageAdminHandler::handleGetSystemConfig(HttpRequestPtr tsp_req) {
-    if (!sgrn::datastore::isPlatformAdmin(tsp_req)) {
-        co_return sgrn::createTypedResponse(
-            BackendErrorResponse{"Forbidden: Platform administrator privileges required", k403Forbidden, "SystemConfig"});
-    }
+    // Platform-only: gated by PlatformAdminFilter on the route registration (see kRoutes);
+    // the handler does not re-check.
     try {
         const std::string path = sgrn::datastore::config::currentConfigPath();
         Json::Value root;
         if (const std::string err = readConfigFile(path, root); !err.empty()) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{err, k500InternalServerError, "SystemConfig"});
         }
-        const auto live_s3 = sgrn::json::write(sgrn::datastore::services::storage::currentStorageConfig().toJsonConfig());
+        const Result<std::string, sgrn::json::JsonError> live_s3 =
+            sgrn::json::write(sgrn::datastore::services::storage::currentStorageConfig().toJsonConfig());
         if (live_s3.hasError()) {
             co_return sgrn::createTypedResponse(
                 BackendErrorResponse{"Failed to serialize live storage configuration", k500InternalServerError, "SystemConfig"});
@@ -265,12 +264,10 @@ Task<HttpResponsePtr> StorageAdminHandler::handleGetSystemConfig(HttpRequestPtr 
 }
 
 Task<HttpResponsePtr> StorageAdminHandler::handleUpdateSystemConfig(HttpRequestPtr tsp_req) {
-    if (!sgrn::datastore::isPlatformAdmin(tsp_req)) {
-        co_return sgrn::createTypedResponse(
-            BackendErrorResponse{"Forbidden: Platform administrator privileges required", k403Forbidden, "SystemConfig"});
-    }
+    // Platform-only: gated by PlatformAdminFilter on the route registration (see kRoutes);
+    // the handler does not re-check.
     try {
-        auto req_res = parseTypedRequest<detail::UpdateSystemConfigRequest>(tsp_req);
+        Result<detail::UpdateSystemConfigRequest, std::string> req_res = parseTypedRequest<detail::UpdateSystemConfigRequest>(tsp_req);
         if (req_res.hasError() || req_res->values.str.empty()) {
             co_return sgrn::createTypedResponse(
                 BackendErrorResponse{"Expected JSON body {\"values\": {...}}", k400BadRequest, "SystemConfig"});
@@ -279,7 +276,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpdateSystemConfig(HttpRequestP
         Json::Value values_json;
         std::string errs;
         const std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
-        const auto& val_str = req_res->values.str;
+        const std::string& val_str = req_res->values.str;
         if (!reader->parse(val_str.data(), val_str.data() + val_str.size(), &values_json, &errs) || !values_json.isObject()) {
             co_return sgrn::createTypedResponse(
                 BackendErrorResponse{"Expected JSON body {\"values\": {...}}", k400BadRequest, "SystemConfig"});
@@ -303,11 +300,11 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpdateSystemConfig(HttpRequestP
         // it up on the next upload — never mid-upload).
         bool touched_s3 = false;
         bool touched_rl = false;
-        for (const auto& p : report.hot) {
+        for (const std::string& p : report.hot) {
             touched_s3 = touched_s3 || startsWithPath(p, "custom_config.s3");
             touched_rl = touched_rl || startsWithPath(p, "custom_config.rate_limiting");
         }
-        for (const auto& p : report.restart) {
+        for (const std::string& p : report.restart) {
             touched_s3 = touched_s3 || startsWithPath(p, "custom_config.s3");
             touched_rl = touched_rl || startsWithPath(p, "custom_config.rate_limiting");
         }
@@ -325,7 +322,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpdateSystemConfig(HttpRequestP
                     sgrn::datastore::ratelimit::RateLimitConfig::fromJson(root["custom_config"]));
             } else {
                 std::vector<std::string> still_hot;
-                for (const auto& p : applied_hot) {
+                for (const std::string& p : applied_hot) {
                     if (startsWithPath(p, "custom_config.rate_limiting")) {
                         restart_required.push_back(p);
                     } else {
@@ -338,7 +335,7 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpdateSystemConfig(HttpRequestP
 
         {
             std::lock_guard lock(g_pending_restart_mutex);
-            for (const auto& p : restart_required) {
+            for (const std::string& p : restart_required) {
                 g_pending_restart.insert(p);
             }
         }
@@ -351,18 +348,19 @@ Task<HttpResponsePtr> StorageAdminHandler::handleUpdateSystemConfig(HttpRequestP
 
         // --- Audit: system.config_updated ------------------------------------
         {
-            auto db_res = sgrn::datastore::core::getDbClient();
+            Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
             if (!db_res.hasError()) {
                 std::string config_org;
                 int32_t actor_id = 0;
                 std::string actor_name;
                 if (tsp_req->attributes()->find("auth_context")) {
-                    const auto& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
+                    const filters::AuthContext& auth = tsp_req->attributes()->get<filters::AuthContext>("auth_context");
                     actor_id = auth.user.id;
                     actor_name = auth.user.email;
                     config_org = auth.user.organisation;
                 } else if (tsp_req->attributes()->find("session_claims")) {
-                    const auto& user = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user;
+                    const ::sgrn::datastore::auth::SessionUserInfo& user =
+                        tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims").user;
                     actor_id = user.id;
                     actor_name = user.email;
                     config_org = user.organisation;

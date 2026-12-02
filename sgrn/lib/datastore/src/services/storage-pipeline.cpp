@@ -49,11 +49,11 @@ using namespace sgrn::datastore::core;
 
 Task<Result<void, BackendError>> StorageService::deleteFile(drogon::orm::DbClientPtr tsp_db_client, int64_t t_file_id) {
     try {
-        auto key_rows = co_await tsp_db_client->execSqlCoro(kFileEncryptionQuery, t_file_id);
+        drogon::orm::Result key_rows = co_await tsp_db_client->execSqlCoro(kFileEncryptionQuery, t_file_id);
         if (!key_rows.empty()) {
-            const auto file = sgrn::orm::fromRow<FileEncryptionRow, kFileEncryptionQuery>(key_rows[0]);
+            const FileEncryptionRow file = sgrn::orm::fromRow<FileEncryptionRow, kFileEncryptionQuery>(key_rows[0]);
             if (file.is_encrypted && file.key_id) {
-                auto ks = sgrn::datastore::crypto::getKeyStore();
+                sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore();
                 if (ks) {
                     (void)ks->shred(*file.key_id);
                 }
@@ -77,9 +77,9 @@ Task<HttpResponsePtr> StorageService::handleUploadFilesBatchRequest(::sgrn::data
 
     uint16_t fail_count = 0;
 
-    for (const auto& t_file : t_files) {
+    for (const drogon::HttpFile& t_file : t_files) {
         std::string decoded_name = drogon::utils::urlDecode(t_file.getFileName());
-        auto sanitized_opt = sgrn::utils::strings::sanitizeRelativeFilename(decoded_name);
+        std::optional<std::string> sanitized_opt = sgrn::utils::strings::sanitizeRelativeFilename(decoded_name);
         if (!sanitized_opt.has_value()) {
             fail_count++;
             results.emplace_back(R"({"success":false,"error":"Invalid filename: path traversal detected"})");
@@ -110,18 +110,18 @@ Task<HttpResponsePtr> StorageService::handleUploadFilesBatchRequest(::sgrn::data
 
 Task<Result<UploadResponse, BackendError>> StorageService::uploadFile(UploadContext t_context, drogon::HttpFile t_file) {
     try {
-        auto db_res = getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
 
         CO_IF_ERROR_PROPAGATE(db_res);
 
         drogon::orm::DbClientPtr sp_db_client = db_res.value();
 
-        auto validation = co_await validateUpload(t_context, t_file.fileLength());
+        Result<bool, BackendError> validation = co_await validateUpload(t_context, t_file.fileLength());
 
         CO_IF_ERROR_PROPAGATE(validation);
 
         // Formats-registry veto (admin-toggleable per extension).
-        auto format_ok = co_await enforceFormatAllowed(sp_db_client, t_context.original_filename);
+        Result<void, BackendError> format_ok = co_await enforceFormatAllowed(sp_db_client, t_context.original_filename);
 
         CO_IF_ERROR_PROPAGATE(format_ok);
 
@@ -136,14 +136,14 @@ Task<Result<UploadResponse, BackendError>> StorageService::uploadFile(UploadCont
 
         if (process_in_memory) {
             file_data_copy = std::string(t_file.fileData(), t_file.fileLength());
-            auto hash = helpers::computeHashInMemory(file_data_copy);
+            Result<FileHash, BackendError> hash = helpers::computeHashInMemory(file_data_copy);
             CO_RETURN_ERROR_IF(hash.hasError(), hash.error());
             t_original_hash = std::move(hash.value());
         } else {
             // Hash directly from Drogon's in-memory upload buffer on the CPU pool,
             // avoiding an extra temp-file write + delete before executeStreamingUpload.
             std::string_view raw_view(t_file.fileData(), t_file.fileLength());
-            auto r = co_await sgrn::utils::runInPool(
+            Result<FileHash, BackendError> r = co_await sgrn::utils::runInPool(
                 &plugins::aws::S3Client::getWorkerPool(), [raw_view]() { return helpers::computeHashInMemory(raw_view); });
             CO_RETURN_ERROR_IF(r.hasError(), r.error());
             t_original_hash = std::move(r.value());
@@ -160,7 +160,7 @@ Task<Result<UploadResponse, BackendError>> StorageService::uploadFile(UploadCont
                 sp_transaction, t_context, t_file, t_mime_type, t_thresholds, live_cfg.compression_level, t_original_hash);
         }
         CO_RETURN_ERROR_IF(upload_res.hasError(), upload_res.error()); // transaction destructs here → rollback
-        auto finalize_res = co_await finalizeUpload(sp_transaction, t_context);
+        Result<void, BackendError> finalize_res = co_await finalizeUpload(sp_transaction, t_context);
         CO_RETURN_ERROR_IF(finalize_res.hasError(), finalize_res.error());
         co_return Result<UploadResponse, BackendError>(UploadResponse{true, t_context.file_id, t_context.object_id,
             t_context.original_filename, t_context.identity.hash.key, t_context.upload_mode, t_context.part_count,
@@ -170,14 +170,8 @@ Task<Result<UploadResponse, BackendError>> StorageService::uploadFile(UploadCont
     }
 }
 
-Task<Result<std::string, BackendError>> StorageService::downloadFile(std::string t_bucket, std::string t_key) {
-    auto client_res = S3Client();
-    CO_RETURN_ERROR_IF(client_res.hasError(), client_res.error());
-    co_return co_await client_res.value()->getObjectContent(std::move(t_bucket), std::move(t_key));
-}
-
 Task<bool> StorageService::objectExists(std::string t_bucket, std::string t_key) {
-    auto db_res = getDbClient();
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
     if (db_res.hasError()) {
         co_return false;
     }
@@ -200,11 +194,11 @@ Result<bool, BackendError> StorageService::validateExtension(std::string_view t_
 }
 
 Task<Result<bool, BackendError>> StorageService::validateUpload(const UploadContext& t_context, size_t t_size) {
-    auto r1 = validateFileSize(t_size);
+    Result<bool, BackendError> r1 = validateFileSize(t_size);
     if (r1.hasError()) {
         co_return r1;
     }
-    auto r2 = validateExtension(t_context.original_filename);
+    Result<bool, BackendError> r2 = validateExtension(t_context.original_filename);
     if (r2.hasError()) {
         co_return r2;
     }
@@ -247,7 +241,7 @@ Task<Result<std::pair<FileIdentity, std::string>, BackendError>> StorageService:
 
     if (!identity.is_compressed &&
         t_thresholds.shouldCompress(t_file_data.size(), sgrn::utils::mime::isCompressibleMimeType(identity.mime_type))) {
-        auto comp_res = co_await helpers::compressInMemory(std::move(t_file_data), t_compression_level);
+        Result<std::string, BackendError> comp_res = co_await helpers::compressInMemory(std::move(t_file_data), t_compression_level);
         if (comp_res.has_value()) {
             identity.is_compressed = true;
             identity.final_size = comp_res->size();
@@ -270,7 +264,7 @@ Task<Result<std::pair<FileIdentity, std::filesystem::path>, BackendError>> Stora
     const drogon::HttpFile& t_http_file, std::string t_mime_type, const UploadThresholds& t_thresholds, uint8_t t_compression_level,
     FileHash t_original_hash) {
 
-    auto temp_res = helpers::saveToTempFile(t_http_file);
+    Result<sgrn::utils::filesystem::TempFileGuard, BackendError> temp_res = helpers::saveToTempFile(t_http_file);
     CO_RETURN_ERROR_IF(temp_res.hasError(), temp_res.error());
     sgrn::utils::filesystem::TempFileGuard input_guard = std::move(temp_res.value());
 
@@ -291,7 +285,7 @@ Task<Result<std::pair<FileIdentity, std::filesystem::path>, BackendError>> Stora
     if (!identity.is_compressed &&
         t_thresholds.shouldCompress(identity.original_size, sgrn::utils::mime::isCompressibleMimeType(identity.mime_type))) {
         fs::path out_path = sgrn::utils::filesystem::generateTempPath("comp_");
-        auto comp_res = co_await helpers::compressFileAsync(input_guard.path, out_path, t_compression_level);
+        Result<fs::path, BackendError> comp_res = co_await helpers::compressFileAsync(input_guard.path, out_path, t_compression_level);
         if (comp_res.has_value()) {
             identity.is_compressed = true;
             identity.final_size = fs::file_size(out_path);
@@ -316,24 +310,24 @@ Task<Result<void, BackendError>> StorageService::executeInMemoryUpload(drogon::o
     const drogon::HttpFile& t_file, std::string t_mime_type, UploadThresholds t_thresholds, uint8_t t_compression_level,
     std::string t_file_data, FileHash t_original_hash) {
 
-    auto proc_res = co_await processInMemory(
+    Result<std::pair<FileIdentity, std::string>, BackendError> proc_res = co_await processInMemory(
         t_file, std::move(t_mime_type), t_thresholds, t_compression_level, std::move(t_file_data), std::move(t_original_hash));
     CO_RETURN_ERROR_IF(proc_res.hasError(), proc_res.error());
 
     t_context.identity = std::move(proc_res->first);
     std::string final_data = std::move(proc_res->second);
 
-    auto sha512_res = helpers::computeSha512InMemory(final_data);
+    Result<std::string, BackendError> sha512_res = helpers::computeSha512InMemory(final_data);
     CO_RETURN_ERROR_IF(sha512_res.hasError(), std::move(sha512_res).error());
     std::string sha512 = *sha512_res;
 
-    auto obj_res = co_await helpers::insertObject(tsp_transaction, t_context.bucket, t_context.identity.hash.key,
+    Result<int64_t, BackendError> obj_res = co_await helpers::insertObject(tsp_transaction, t_context.bucket, t_context.identity.hash.key,
         t_context.identity.final_size, t_context.identity.original_size, std::move(sha512), t_context.identity.is_compressed,
         t_context.identity.compression_algorithm, t_context.identity.compression_level);
     CO_RETURN_ERROR_IF(obj_res.hasError(), obj_res.error());
     t_context.object_id = *obj_res;
 
-    auto s3_res = S3Client();
+    Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res = S3Client();
     CO_RETURN_ERROR_IF(s3_res.hasError(), s3_res.error());
 
     // Same threshold as the streaming path: when the admin lowers it to at or
@@ -345,12 +339,12 @@ Task<Result<void, BackendError>> StorageService::executeInMemoryUpload(drogon::o
     // number the admin sees — not wire bytes. Same basis as max_file_size.
     const StorageConfig live_cfg = currentStorageConfig();
     if (t_context.identity.original_size >= live_cfg.chunkingThresholdBytes()) {
-        auto spill_res = helpers::saveToTempFile(final_data);
+        Result<sgrn::utils::filesystem::TempFileGuard, BackendError> spill_res = helpers::saveToTempFile(final_data);
         CO_RETURN_ERROR_IF(spill_res.hasError(), spill_res.error());
         sgrn::utils::filesystem::TempFileGuard spill_guard = std::move(*spill_res);
         t_context.upload_mode = "multipart";
         t_context.part_size_bytes = static_cast<int64_t>(live_cfg.chunkPartSizeBytes());
-        auto mp_res = co_await s3_res.value()->uploadFileMultipart(
+        Result<int, BackendError> mp_res = co_await s3_res.value()->uploadFileMultipart(
             t_context.bucket, t_context.identity.hash.key, t_context.identity.mime_type, spill_guard.path, live_cfg.chunkPartSizeBytes());
         CO_RETURN_ERROR_IF(mp_res.hasError(), std::move(mp_res).error());
         t_context.part_count = static_cast<int64_t>(*mp_res);
@@ -366,7 +360,7 @@ Task<Result<void, BackendError>> StorageService::executeStreamingUpload(drogon::
     const drogon::HttpFile& t_file, std::string t_mime_type, UploadThresholds t_thresholds, uint8_t t_compression_level,
     FileHash t_original_hash) {
 
-    auto proc_res =
+    Result<std::pair<FileIdentity, std::filesystem::path>, BackendError> proc_res =
         co_await processStreaming(t_file, std::move(t_mime_type), t_thresholds, t_compression_level, std::move(t_original_hash));
     CO_RETURN_ERROR_IF(proc_res.hasError(), std::move(proc_res).error());
 
@@ -374,17 +368,17 @@ Task<Result<void, BackendError>> StorageService::executeStreamingUpload(drogon::
     fs::path upload_path = std::move(proc_res->second);
     sgrn::utils::filesystem::TempFileGuard guard(upload_path);
 
-    auto sha512_res = helpers::computeSha512FromFile(guard.path);
+    Result<std::string, BackendError> sha512_res = helpers::computeSha512FromFile(guard.path);
     CO_RETURN_ERROR_IF(sha512_res.hasError(), std::move(sha512_res).error());
     std::string sha512 = *sha512_res;
 
-    auto obj_res = co_await helpers::insertObject(tsp_transaction, t_context.bucket, t_context.identity.hash.key,
+    Result<int64_t, BackendError> obj_res = co_await helpers::insertObject(tsp_transaction, t_context.bucket, t_context.identity.hash.key,
         t_context.identity.final_size, t_context.identity.original_size, std::move(sha512), t_context.identity.is_compressed,
         t_context.identity.compression_algorithm, t_context.identity.compression_level);
     CO_RETURN_ERROR_IF(obj_res.hasError(), std::move(obj_res).error());
     t_context.object_id = *obj_res;
 
-    auto s3_res = S3Client();
+    Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res = S3Client();
     CO_RETURN_ERROR_IF(s3_res.hasError(), std::move(s3_res).error());
 
     // Large files go out as real multipart uploads with
@@ -398,7 +392,7 @@ Task<Result<void, BackendError>> StorageService::executeStreamingUpload(drogon::
     if (t_context.identity.original_size >= live_cfg.chunkingThresholdBytes()) {
         t_context.upload_mode = "multipart";
         t_context.part_size_bytes = static_cast<int64_t>(live_cfg.chunkPartSizeBytes());
-        auto mp_res = co_await s3_res.value()->uploadFileMultipart(
+        Result<int, BackendError> mp_res = co_await s3_res.value()->uploadFileMultipart(
             t_context.bucket, t_context.identity.hash.key, t_context.identity.mime_type, upload_path, live_cfg.chunkPartSizeBytes());
         CO_RETURN_ERROR_IF(mp_res.hasError(), std::move(mp_res).error());
         t_context.part_count = static_cast<int64_t>(*mp_res);
@@ -410,7 +404,7 @@ Task<Result<void, BackendError>> StorageService::executeStreamingUpload(drogon::
 }
 
 Task<Result<void, BackendError>> StorageService::finalizeUpload(drogon::orm::DbClientPtr tsp_transaction, UploadContext& t_context) {
-    auto dir_res = co_await helpers::resolveDirectoryPath(
+    Result<std::optional<int64_t>, BackendError> dir_res = co_await helpers::resolveDirectoryPath(
         tsp_transaction, t_context.user_id, t_context.automated_service_id, t_context.session_id, t_context.virtual_path, t_context.domain);
     CO_RETURN_ERROR_IF(dir_res.hasError(), std::move(dir_res).error());
     t_context.directory_id = *dir_res;
@@ -421,13 +415,14 @@ Task<Result<void, BackendError>> StorageService::finalizeUpload(drogon::orm::DbC
     // which is correct and expected — sniffing would produce a false positive.
     std::string declared_ext = t_context.identity.storageExtension();
     if (!t_context.identity.is_compressed) {
-        auto s3_res = S3Client();
+        Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res = S3Client();
         if (s3_res.has_value()) {
-            auto* s3 = s3_res.value();
-            auto content_res = co_await s3->getObjectResponse(t_context.bucket, t_context.identity.hash.key, 4096);
+            sgrn::datastore::plugins::aws::S3Client* s3 = s3_res.value();
+            Result<sgrn::datastore::plugins::aws::S3Response, BackendError> content_res =
+                co_await s3->getObjectResponse(t_context.bucket, t_context.identity.hash.key, 4096);
             if (content_res.has_value()) {
                 std::string_view preview = content_res->body.substr(0, std::min<size_t>(content_res->body.size(), 4096));
-                auto sniff_res = sgrn::utils::file_signature::sniffExtension(preview);
+                std::optional<std::string> sniff_res = sgrn::utils::file_signature::sniffExtension(preview);
                 if (sniff_res.has_value()) {
                     std::string sniffed_ext = *sniff_res;
                     // Normalize both to lowercase for comparison
@@ -439,7 +434,8 @@ Task<Result<void, BackendError>> StorageService::finalizeUpload(drogon::orm::DbC
                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                     if (!sgrn::utils::file_signature::isCompatibleSniffedFormat(declared_lower, sniffed_lower)) {
                         // Check if sniffed extension is a known format in registry
-                        auto format_res = co_await helpers::getFormat(tsp_transaction, sniffed_lower);
+                        std::optional<drogon_model::sgrn::storage::Formats> format_res =
+                            co_await helpers::getFormat(tsp_transaction, sniffed_lower);
                         if (format_res.has_value()) {
                             // Sniffed type is a known format but differs from declared → reject
                             co_return BackendError{BackendErrorKind::Runtime,
@@ -454,9 +450,9 @@ Task<Result<void, BackendError>> StorageService::finalizeUpload(drogon::orm::DbC
     }
 
     const StorageConfig version_cfg = currentStorageConfig();
-    auto file_res = co_await helpers::insertFile(tsp_transaction, t_context.original_filename, *t_context.object_id, t_context.user_id,
-        t_context.automated_service_id, t_context.session_id, declared_ext, t_context.directory_id, t_context.domain, std::nullopt, false,
-        version_cfg.versioning_enabled);
+    Result<int64_t, BackendError> file_res = co_await helpers::insertFile(tsp_transaction, t_context.original_filename,
+        *t_context.object_id, t_context.user_id, t_context.automated_service_id, t_context.session_id, declared_ext, t_context.directory_id,
+        t_context.domain, std::nullopt, false, version_cfg.versioning_enabled);
     CO_RETURN_ERROR_IF(file_res.hasError(), std::move(file_res).error());
     t_context.file_id = *file_res;
     if (version_cfg.versioning_enabled) {
@@ -466,9 +462,9 @@ Task<Result<void, BackendError>> StorageService::finalizeUpload(drogon::orm::DbC
         CO_RETURN_ERROR_IF(t_context.identity.hash.sha512_hex.empty(),
             BackendError(BackendErrorKind::Hashing, "Missing SHA-512 of original content for version registration"));
 
-        auto version_res = co_await commitFileVersion(tsp_transaction, *t_context.file_id, t_context.identity.hash.sha512_hex,
-            static_cast<int64_t>(t_context.identity.original_size), false, std::nullopt, t_context.user_id, t_context.automated_service_id,
-            version_cfg.versioning_snapshot_interval);
+        Result<void, BackendError> version_res = co_await commitFileVersion(tsp_transaction, *t_context.file_id,
+            t_context.identity.hash.sha512_hex, static_cast<int64_t>(t_context.identity.original_size), false, std::nullopt,
+            t_context.user_id, t_context.automated_service_id, version_cfg.versioning_snapshot_interval);
 
         CO_RETURN_ERROR_IF(version_res.hasError(), std::move(version_res).error());
     }

@@ -18,8 +18,12 @@ namespace sgrn::datastore::handlers::indexing
 {
 
 using namespace drogon;
+using ::sgrn::datastore::services::indexing::BatchIndexResult;
+using ::sgrn::datastore::services::indexing::BootstrapResult;
+using ::sgrn::datastore::services::indexing::IndexedDocumentSummary;
 using ::sgrn::datastore::services::indexing::IndexingActor;
 using ::sgrn::datastore::services::indexing::IndexingScope;
+using ::sgrn::datastore::services::indexing::IndexingStatusResponse;
 
 namespace
 {
@@ -112,13 +116,13 @@ std::optional<IndexingActor> extractActor(const HttpRequestPtr& tsp_req) {
 
 template <typename IntT>
 std::optional<IntT> parseIntParam(const HttpRequestPtr& tsp_req, const std::string& t_name) {
-    auto val = tsp_req->getOptionalParameter<std::string>(t_name);
+    std::optional<std::string> val = tsp_req->getOptionalParameter<std::string>(t_name);
     if (!val.has_value() || val->empty()) {
         return std::nullopt;
     }
     IntT out = 0;
-    const auto* begin = val->data();
-    const auto* end = val->data() + val->size();
+    const char* begin = val->data();
+    const char* end = val->data() + val->size();
     auto [ptr, ec] = std::from_chars(begin, end, out);
     if (ec != std::errc{} || ptr != end) {
         return std::nullopt;
@@ -129,14 +133,14 @@ std::optional<IntT> parseIntParam(const HttpRequestPtr& tsp_req, const std::stri
 } // namespace
 
 Task<HttpResponsePtr> IndexingApiHandler::handleBootstrap(HttpRequestPtr tsp_req) {
-    auto actor_opt = extractActor(tsp_req);
+    std::optional<IndexingActor> actor_opt = extractActor(tsp_req);
     if (!actor_opt) {
         co_return createTypedResponse(BackendErrorResponse{"No valid hydrated session found", k401Unauthorized});
     }
 
     BootstrapRequest req_body;
     if (!tsp_req->body().empty()) {
-        auto err = glz::read_json(req_body, tsp_req->body());
+        glz::error_ctx err = glz::read_json(req_body, tsp_req->body());
         if (err) {
             co_return createTypedResponse(BackendErrorResponse{"Invalid JSON request body", k400BadRequest});
         }
@@ -150,7 +154,7 @@ Task<HttpResponsePtr> IndexingApiHandler::handleBootstrap(HttpRequestPtr tsp_req
     scope.path_prefix = req_body.path_prefix.has_value() ? req_body.path_prefix : tsp_req->getOptionalParameter<std::string>("path");
     scope.file_id = req_body.file_id.has_value() ? req_body.file_id : parseIntParam<int64_t>(tsp_req, "file_id");
 
-    auto res = co_await indexing_service_.bootstrapDocuments(*actor_opt, scope);
+    Result<BootstrapResult, BackendError> res = co_await indexing_service_.bootstrapDocuments(*actor_opt, scope);
     if (res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{res.error()});
     }
@@ -158,21 +162,21 @@ Task<HttpResponsePtr> IndexingApiHandler::handleBootstrap(HttpRequestPtr tsp_req
 }
 
 Task<HttpResponsePtr> IndexingApiHandler::handleIndexFile(HttpRequestPtr tsp_req) {
-    auto actor_opt = extractActor(tsp_req);
+    std::optional<IndexingActor> actor_opt = extractActor(tsp_req);
     if (!actor_opt) {
         co_return createTypedResponse(BackendErrorResponse{"No valid hydrated session found", k401Unauthorized});
     }
 
     IndexFileRequest req_body;
     if (!tsp_req->body().empty()) {
-        auto err = glz::read_json(req_body, tsp_req->body());
+        glz::error_ctx err = glz::read_json(req_body, tsp_req->body());
         if (err) {
             co_return createTypedResponse(BackendErrorResponse{"Invalid JSON request body", k400BadRequest});
         }
     }
 
     if (req_body.file_id <= 0) {
-        if (auto q_id = parseIntParam<int64_t>(tsp_req, "file_id")) {
+        if (std::optional<int64_t> q_id = parseIntParam<int64_t>(tsp_req, "file_id")) {
             req_body.file_id = *q_id;
         }
     }
@@ -180,7 +184,7 @@ Task<HttpResponsePtr> IndexingApiHandler::handleIndexFile(HttpRequestPtr tsp_req
         co_return createTypedResponse(BackendErrorResponse{"Missing or invalid 'file_id'", k400BadRequest});
     }
 
-    auto res = co_await indexing_service_.indexFile(*actor_opt, req_body.file_id, req_body.force);
+    Result<IndexedDocumentSummary, BackendError> res = co_await indexing_service_.indexFile(*actor_opt, req_body.file_id, req_body.force);
     if (res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{res.error()});
     }
@@ -188,14 +192,14 @@ Task<HttpResponsePtr> IndexingApiHandler::handleIndexFile(HttpRequestPtr tsp_req
 }
 
 Task<HttpResponsePtr> IndexingApiHandler::handleIndexPending(HttpRequestPtr tsp_req) {
-    auto actor_opt = extractActor(tsp_req);
+    std::optional<IndexingActor> actor_opt = extractActor(tsp_req);
     if (!actor_opt) {
         co_return createTypedResponse(BackendErrorResponse{"No valid hydrated session found", k401Unauthorized});
     }
 
     IndexPendingRequest req_body;
     if (!tsp_req->body().empty()) {
-        auto err = glz::read_json(req_body, tsp_req->body());
+        glz::error_ctx err = glz::read_json(req_body, tsp_req->body());
         if (err) {
             co_return createTypedResponse(BackendErrorResponse{"Invalid JSON request body", k400BadRequest});
         }
@@ -209,7 +213,7 @@ Task<HttpResponsePtr> IndexingApiHandler::handleIndexPending(HttpRequestPtr tsp_
     scope.path_prefix = req_body.path_prefix.has_value() ? req_body.path_prefix : tsp_req->getOptionalParameter<std::string>("path");
     scope.file_id = req_body.file_id.has_value() ? req_body.file_id : parseIntParam<int64_t>(tsp_req, "file_id");
 
-    auto res = co_await indexing_service_.indexPending(*actor_opt, scope, req_body.limit);
+    Result<BatchIndexResult, BackendError> res = co_await indexing_service_.indexPending(*actor_opt, scope, req_body.limit);
     if (res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{res.error()});
     }
@@ -240,7 +244,7 @@ Task<HttpResponsePtr> IndexingApiHandler::handleEvents(HttpRequestPtr tsp_req) {
 }
 
 Task<HttpResponsePtr> IndexingApiHandler::handleGetStatus(HttpRequestPtr tsp_req) {
-    auto actor_opt = extractActor(tsp_req);
+    std::optional<IndexingActor> actor_opt = extractActor(tsp_req);
     if (!actor_opt) {
         co_return createTypedResponse(BackendErrorResponse{"No valid hydrated session found", k401Unauthorized});
     }
@@ -252,7 +256,7 @@ Task<HttpResponsePtr> IndexingApiHandler::handleGetStatus(HttpRequestPtr tsp_req
     scope.path_prefix = tsp_req->getOptionalParameter<std::string>("path");
     scope.file_id = parseIntParam<int64_t>(tsp_req, "file_id");
 
-    auto res = co_await indexing_service_.getStatus(*actor_opt, scope);
+    Result<IndexingStatusResponse, BackendError> res = co_await indexing_service_.getStatus(*actor_opt, scope);
     if (res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{res.error()});
     }
@@ -260,24 +264,25 @@ Task<HttpResponsePtr> IndexingApiHandler::handleGetStatus(HttpRequestPtr tsp_req
 }
 
 Task<HttpResponsePtr> IndexingApiHandler::handleQueue(HttpRequestPtr tsp_req) {
-    auto actor_opt = extractActor(tsp_req);
+    std::optional<IndexingActor> actor_opt = extractActor(tsp_req);
     if (!actor_opt || !actor_opt->hasAnyIndexCapability())
         co_return createTypedResponse(BackendErrorResponse{"Indexing capability required", k403Forbidden});
     try {
-        auto db_res = ::sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = ::sgrn::datastore::core::getDbClient();
         if (db_res.hasError())
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
-        const auto status = tsp_req->getParameter("status");
-        const auto domain = tsp_req->getParameter("domain");
-        const auto limit = std::clamp(parseIntParam<int64_t>(tsp_req, "limit").value_or(50L), 1L, 200L);
-        const auto cursor = parseIntParam<int64_t>(tsp_req, "cursor").value_or(0L);
+        const std::string status = tsp_req->getParameter("status");
+        const std::string domain = tsp_req->getParameter("domain");
+        const int64_t limit = std::clamp(parseIntParam<int64_t>(tsp_req, "limit").value_or(50L), 1L, 200L);
+        const int64_t cursor = parseIntParam<int64_t>(tsp_req, "cursor").value_or(0L);
         const bool elevated =
             actor_opt->is_platform_admin || static_cast<uint8_t>(actor_opt->admin_level) >= static_cast<uint8_t>(filters::AdminLevel::ORG);
-        auto result = co_await db_res.value()->execSqlCoro(kQueueQuery, elevated, actor_opt->organisation, status, domain, cursor, limit);
-        auto fetched = sgrn::orm::fromResult<QueueJobRow, kQueueQuery>(result);
+        drogon::orm::Result result =
+            co_await db_res.value()->execSqlCoro(kQueueQuery, elevated, actor_opt->organisation, status, domain, cursor, limit);
+        std::vector<QueueJobRow> fetched = sgrn::orm::fromResult<QueueJobRow, kQueueQuery>(result);
         QueueResponse out;
         out.jobs.reserve(fetched.size());
-        for (auto& row : fetched) {
+        for (QueueJobRow& row : fetched) {
             if (!elevated && !actor_opt->canAccessFile(row.organisation, row.domain, row.domain_id, row.full_path, row.user_id,
                                  row.automated_service_id, false)) {
                 continue;
@@ -304,11 +309,11 @@ Task<HttpResponsePtr> IndexingApiHandler::handleQueue(HttpRequestPtr tsp_req) {
 }
 
 Task<HttpResponsePtr> IndexingApiHandler::handleClearQueue(HttpRequestPtr tsp_req) {
-    auto actor_opt = extractActor(tsp_req);
+    std::optional<IndexingActor> actor_opt = extractActor(tsp_req);
     if (!actor_opt || !actor_opt->hasAnyIndexCapability())
         co_return createTypedResponse(BackendErrorResponse{"Indexing capability required", k403Forbidden});
 
-    const auto status = tsp_req->getParameter("status");
+    const std::string status = tsp_req->getParameter("status");
     if (!status.empty() && status != "completed" && status != "failed" && status != "cancelled" && status != "all") {
         co_return createTypedResponse(
             BackendErrorResponse{"Invalid 'status' (expected completed, failed, cancelled, or all)", k400BadRequest});
@@ -319,7 +324,7 @@ Task<HttpResponsePtr> IndexingApiHandler::handleClearQueue(HttpRequestPtr tsp_re
     const int32_t svc_id = actor_opt->automated_service_id.value_or(0);
 
     try {
-        auto db_res = ::sgrn::datastore::core::getDbClient();
+        Result<drogon::orm::DbClientPtr, BackendError> db_res = ::sgrn::datastore::core::getDbClient();
         if (db_res.hasError())
             co_return createTypedResponse(BackendErrorResponse{db_res.error()});
 
@@ -335,8 +340,8 @@ Task<HttpResponsePtr> IndexingApiHandler::handleClearQueue(HttpRequestPtr tsp_re
             "f.automated_service_id = $7::int))))";
 
         const std::string effective_status = (status == "all") ? "all" : status;
-        auto res = co_await db_res.value()->execSqlCoro(kClearQueueQuery, effective_status, include_pending, actor_opt->is_platform_admin,
-            actor_opt->organisation, elevated, actor_opt->user_id, svc_id);
+        drogon::orm::Result res = co_await db_res.value()->execSqlCoro(kClearQueueQuery, effective_status, include_pending,
+            actor_opt->is_platform_admin, actor_opt->organisation, elevated, actor_opt->user_id, svc_id);
         co_return createTypedResponse(ClearQueueResponse{static_cast<int64_t>(res.affectedRows())}, negotiateFormat(tsp_req));
     } catch (const std::exception& ex) {
         co_return createTypedResponse(BackendErrorResponse{ex.what(), k500InternalServerError});
@@ -344,17 +349,17 @@ Task<HttpResponsePtr> IndexingApiHandler::handleClearQueue(HttpRequestPtr tsp_re
 }
 
 Task<HttpResponsePtr> IndexingApiHandler::handleRemoveDocument(HttpRequestPtr tsp_req) {
-    auto actor_opt = extractActor(tsp_req);
+    std::optional<IndexingActor> actor_opt = extractActor(tsp_req);
     if (!actor_opt) {
         co_return createTypedResponse(BackendErrorResponse{"No valid hydrated session found", k401Unauthorized});
     }
 
-    auto file_id_opt = parseIntParam<int64_t>(tsp_req, "file_id");
+    std::optional<int64_t> file_id_opt = parseIntParam<int64_t>(tsp_req, "file_id");
     if (!file_id_opt || *file_id_opt <= 0) {
         co_return createTypedResponse(BackendErrorResponse{"Missing or invalid 'file_id'", k400BadRequest});
     }
 
-    auto res = co_await indexing_service_.removeDocument(*actor_opt, *file_id_opt);
+    Result<bool, BackendError> res = co_await indexing_service_.removeDocument(*actor_opt, *file_id_opt);
     if (res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{res.error()});
     }

@@ -133,9 +133,10 @@ Task<Result<datastore::admin::RegisteredUser, BackendError>> registerUser(
         std::optional<std::string> phone_number =
             t_register_user_payload.phone_number.empty() ? std::optional<std::string>{} : t_register_user_payload.phone_number;
 
-        auto res = co_await tsp_db_client->execSqlCoro(kInsert, t_register_user_payload.first_name, t_register_user_payload.family_name,
-            t_register_user_payload.email, t_register_user_payload.password, role_lower, t_register_user_payload.organisation,
-            t_register_user_payload.status, std::move(domain), std::move(phone_number), t_register_user_payload.storage_limit);
+        drogon::orm::Result res =
+            co_await tsp_db_client->execSqlCoro(kInsert, t_register_user_payload.first_name, t_register_user_payload.family_name,
+                t_register_user_payload.email, t_register_user_payload.password, role_lower, t_register_user_payload.organisation,
+                t_register_user_payload.status, std::move(domain), std::move(phone_number), t_register_user_payload.storage_limit);
 
         CO_RETURN_IF(res.empty(), BackendError(BackendErrorKind::Database, "Failed to insert user"));
 

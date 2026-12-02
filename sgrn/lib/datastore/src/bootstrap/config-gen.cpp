@@ -141,7 +141,7 @@ void extractConfigAssets(const std::string& t_base_dir, const std::function<std:
     namespace fs = std::filesystem;
     SGRN_INFO("DatastoreInit", "Extracting {} configuration files to {}", sgrn::datastore::assets::config::ASSET_COUNT, t_base_dir);
     for (size_t i = 0; i < sgrn::datastore::assets::config::ASSET_COUNT; ++i) {
-        const auto& asset = sgrn::datastore::assets::config::ASSETS[i];
+        const sgrn::EmbeddedAsset& asset = sgrn::datastore::assets::config::ASSETS[i];
         std::string_view vpath(asset.virtual_path);
         if (vpath.starts_with("/"))
             vpath.remove_prefix(1);
@@ -151,7 +151,7 @@ void extractConfigAssets(const std::string& t_base_dir, const std::function<std:
             continue;
 
         fs::path out_path = fs::path(t_base_dir) / vpath;
-        auto dec_result = sgrn::utils::compression::decompressStringZstd(asset.compressedView());
+        const Result<std::string> dec_result = sgrn::utils::compression::decompressStringZstd(asset.compressedView());
         if (!dec_result.hasError()) {
             fs::create_directories(out_path.parent_path());
             // Dashboard-tuned live configs and the nginx staging tree (now
@@ -202,13 +202,13 @@ void generateSystemdServices(const std::string& t_base_dir, const std::function<
     static constexpr std::string_view kSystemdServices[] = {
         "SGRN-datastore.service", "SGRN-garage.service", "SGRN-nginx.service", "sgrn.service"};
 
-    for (auto svc : kSystemdServices) {
+    for (const std::string_view svc : kSystemdServices) {
         std::string vp = std::string("systemd/") + std::string(svc);
         bool found = false;
         for (size_t i = 0; i < sgrn::datastore::assets::config::ASSET_COUNT; ++i) {
             if (sgrn::datastore::assets::config::ASSETS[i].virtual_path == vp) {
-                auto& asset = sgrn::datastore::assets::config::ASSETS[i];
-                auto dec = sgrn::utils::compression::decompressStringZstd(asset.compressedView());
+                const sgrn::EmbeddedAsset& asset = sgrn::datastore::assets::config::ASSETS[i];
+                const Result<std::string> dec = sgrn::utils::compression::decompressStringZstd(asset.compressedView());
                 if (!dec.hasError()) {
                     fs::path out_svc = systemd_out_dir / svc;
                     std::ofstream f(out_svc);

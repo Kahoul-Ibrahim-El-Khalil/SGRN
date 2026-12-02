@@ -143,7 +143,7 @@ bool generateConfigOnly(const std::string& t_base_dir) {
     if (!env_exists)
         generateDefaultEnvFile(env_path, sgrn_user, t_base_dir);
 
-    if (auto env_result = loadEnvFile(env_path); env_result.hasError()) {
+    if (const Result<void, std::string> env_result = loadEnvFile(env_path); env_result.hasError()) {
         SGRN_ERROR("DatastoreInit", "Failed to load .env: {}", env_result.error());
         std::exit(EXIT_FAILURE);
     }
@@ -168,7 +168,7 @@ bool generateConfigOnly(const std::string& t_base_dir) {
         }
     }
 
-    auto tmpl = buildTemplateResolver(t_base_dir);
+    const std::function<std::string(std::string)> tmpl = buildTemplateResolver(t_base_dir);
     generateSelfSignedCert(fs::path(t_base_dir) / "certs");
     extractConfigAssets(t_base_dir, tmpl);
     generateSystemdServices(t_base_dir, tmpl);
@@ -187,7 +187,7 @@ void initDatabaseOnly(const std::string& t_base_dir, bool t_allow_insecure, bool
         std::exit(EXIT_FAILURE);
     }
 
-    if (auto env_result = loadEnvFile(env_path); env_result.hasError()) {
+    if (const Result<void, std::string> env_result = loadEnvFile(env_path); env_result.hasError()) {
         SGRN_ERROR("DatastoreInit", "Failed to load .env: {}", env_result.error());
         std::exit(EXIT_FAILURE);
     }
@@ -209,7 +209,7 @@ void initDatabaseOnly(const std::string& t_base_dir, bool t_allow_insecure, bool
     std::string sgrn_user = envOrDefault("SGRN_USER", envOrDefault("USER", "admin"));
     std::string sgrn_deployment_env = envOrDefault("SGRN_DEPLOYMENT_ENV", "$ENV{SGRN_DEPLOYMENT_ENV}");
 
-    auto tmpl = buildTemplateResolver(t_base_dir);
+    const std::function<std::string(std::string)> tmpl = buildTemplateResolver(t_base_dir);
     std::string sql = decompressSqlAssets(tmpl);
 
     const char* p_su_pass = std::getenv("POSTGRES_SUPERUSER_PASSWORD");
@@ -245,7 +245,8 @@ void initDatabaseOnly(const std::string& t_base_dir, bool t_allow_insecure, bool
             capturePsqlAsPostgres("postgres", fmt::format("SELECT 1 FROM pg_database WHERE datname = '{}'", sqlEscape(pg_db))) == "1";
     } else {
         try {
-            auto exists = client->execSqlSync(fmt::format("SELECT 1 AS e FROM pg_database WHERE datname = '{}'", sqlEscape(pg_db)));
+            const drogon::orm::Result exists =
+                client->execSqlSync(fmt::format("SELECT 1 AS e FROM pg_database WHERE datname = '{}'", sqlEscape(pg_db)));
             db_exists = !exists.empty();
         } catch (const std::exception& e) {
             SGRN_WARN("DatastoreInit", "Could not list databases ({}): treating target as absent.", e.what());
@@ -379,7 +380,7 @@ void configureSystemd() {
         std::exit(EXIT_FAILURE);
     }
 
-    if (auto env_result = loadEnvFile(env_path); env_result.hasError()) {
+    if (const Result<void, std::string> env_result = loadEnvFile(env_path); env_result.hasError()) {
         SGRN_ERROR("DatastoreInit", "Failed to load .env: {}", env_result.error());
         std::exit(EXIT_FAILURE);
     }
@@ -405,7 +406,7 @@ void configureSystemd() {
 
     bool has_units = false;
     if (fs::exists(systemd_src)) {
-        for (const auto& entry : fs::directory_iterator(systemd_src)) {
+        for (const fs::directory_entry& entry : fs::directory_iterator(systemd_src)) {
             if (entry.is_regular_file() && entry.path().extension() == ".service") {
                 has_units = true;
                 break;
@@ -417,7 +418,7 @@ void configureSystemd() {
         std::exit(EXIT_FAILURE);
     }
 
-    auto tmpl = buildTemplateResolver(sgrn_data, sudo_user);
+    const std::function<std::string(std::string)> tmpl = buildTemplateResolver(sgrn_data, sudo_user);
     generateSystemdServices(sgrn_data, tmpl);
     removeObsoleteUnits(sgrn_data);
 
@@ -425,7 +426,7 @@ void configureSystemd() {
     bool copy_failed = false;
 
     if (fs::exists(systemd_src)) {
-        for (const auto& entry : fs::directory_iterator(systemd_src)) {
+        for (const fs::directory_entry& entry : fs::directory_iterator(systemd_src)) {
             if (entry.is_regular_file() && entry.path().extension() == ".service") {
                 if (entry.path().filename() == "nginx.service" && fs::file_size(entry.path()) == 0)
                     continue;

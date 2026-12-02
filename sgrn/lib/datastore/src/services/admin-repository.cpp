@@ -29,7 +29,7 @@ Task<Result<RoleAccess, BackendError>> AdminRepository::roleAccess(int32_t t_rol
     try {
         static constexpr char kQuery[] = "SELECT organisation, is_system AS system FROM core.roles WHERE id = $1";
 
-        const auto rows = co_await db_->execSqlCoro(kQuery, t_role_id);
+        const drogon::orm::Result rows = co_await db_->execSqlCoro(kQuery, t_role_id);
 
         CO_RETURN_ERROR_IF(rows.empty(), BackendError(BackendErrorKind::Auth, "role not found"));
 
@@ -43,7 +43,7 @@ Task<Result<std::vector<RoleRecord>, BackendError>> AdminRepository::listRoles(c
     try {
         static constexpr char kQuery[] = "SELECT id, name, description, permissions, is_system AS system, created_at, updated_at "
                                          "FROM core.roles WHERE organisation = $1 ORDER BY name";
-        const auto rows = co_await db_->execSqlCoro(kQuery, t_organisation);
+        const drogon::orm::Result rows = co_await db_->execSqlCoro(kQuery, t_organisation);
         co_return sgrn::orm::fromResult<RoleRecord, kQuery>(rows);
     } catch (const std::exception& e) {
         co_return databaseError(e);
@@ -55,7 +55,7 @@ Task<Result<int32_t, BackendError>> AdminRepository::createRole(
     try {
         static constexpr char kQuery[] = "INSERT INTO core.roles (organisation, name, description, permissions, is_system) "
                                          "VALUES ($1, $2, $3, $4::jsonb, false) RETURNING id";
-        const auto rows = co_await db_->execSqlCoro(kQuery, t_organisation, t_name, t_description, t_permissions);
+        const drogon::orm::Result rows = co_await db_->execSqlCoro(kQuery, t_organisation, t_name, t_description, t_permissions);
 
         CO_RETURN_ERROR_IF(rows.empty(), BackendError(BackendErrorKind::Database, "role insert returned no row"));
 
@@ -87,7 +87,7 @@ Task<Result<bool, BackendError>> AdminRepository::updateRole(int32_t t_role_id, 
 
         sql += " WHERE organisation = $1 AND id = $2 AND is_system = false";
 
-        const auto result = co_await ::sgrn::datastore::core::execSqlCoroVec(db_, sql, params);
+        const drogon::orm::Result result = co_await ::sgrn::datastore::core::execSqlCoroVec(db_, sql, params);
 
         co_return result.affectedRows() != 0;
 
@@ -98,7 +98,7 @@ Task<Result<bool, BackendError>> AdminRepository::updateRole(int32_t t_role_id, 
 
 Task<Result<bool, BackendError>> AdminRepository::deleteRole(int32_t t_role_id, const std::string& t_organisation) {
     try {
-        const auto result = co_await db_->execSqlCoro(
+        const drogon::orm::Result result = co_await db_->execSqlCoro(
             "DELETE FROM core.roles WHERE organisation = $1 AND id = $2 AND is_system = false", t_organisation, t_role_id);
 
         co_return result.affectedRows() != 0;
@@ -113,7 +113,7 @@ Task<Result<SubjectOrganisation, BackendError>> AdminRepository::userOrganisatio
 
         static constexpr char kQuery[] = "SELECT organisation FROM core.users WHERE id = $1 AND deleted_at IS NULL";
 
-        const auto rows = co_await db_->execSqlCoro(kQuery, t_user_id);
+        const drogon::orm::Result rows = co_await db_->execSqlCoro(kQuery, t_user_id);
 
         CO_RETURN_ERROR_IF(rows.empty(), BackendError(BackendErrorKind::Auth, "user not found"));
 
@@ -128,7 +128,7 @@ Task<Result<SubjectOrganisation, BackendError>> AdminRepository::serviceOrganisa
     try {
         static constexpr char kQuery[] = "SELECT organisation FROM core.automated_services WHERE id = $1 AND deleted_at IS NULL";
 
-        const auto rows = co_await db_->execSqlCoro(kQuery, t_service_id);
+        const drogon::orm::Result rows = co_await db_->execSqlCoro(kQuery, t_service_id);
 
         CO_RETURN_ERROR_IF(rows.empty(), BackendError(BackendErrorKind::Auth, "service not found"));
 
@@ -144,10 +144,10 @@ Task<Result<bool, BackendError>> AdminRepository::isLastPlatformAdmin(int32_t t_
         static constexpr char kUserQuery[] = "SELECT is_platform_admin FROM core.users WHERE id = $1 AND deleted_at IS NULL";
         static constexpr char kCountQuery[] =
             "SELECT COUNT(*) AS count FROM core.users WHERE is_platform_admin = true AND deleted_at IS NULL";
-        const auto user = co_await db_->execSqlCoro(kUserQuery, t_user_id);
+        const drogon::orm::Result user = co_await db_->execSqlCoro(kUserQuery, t_user_id);
         if (user.empty() || !sgrn::orm::fromRow<PlatformAdminRow, kUserQuery>(user[0]).is_platform_admin)
             co_return false;
-        const auto count = co_await db_->execSqlCoro(kCountQuery);
+        const drogon::orm::Result count = co_await db_->execSqlCoro(kCountQuery);
         co_return !count.empty() && sgrn::orm::fromRow<UserCountRow, kCountQuery>(count[0]).count <= 1;
     } catch (const std::exception& e) {
         co_return databaseError(e);

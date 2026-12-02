@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 
 #include <sgrn/Result.hpp>
 
@@ -31,6 +32,29 @@ namespace sgrn::utils::env
 inline std::string get(const char* t_key, const std::string& t_default = {}) {
     const char* val = std::getenv(t_key);
     return val ? std::string(val) : t_default;
+}
+
+inline int64_t getInt(const char* t_key, int64_t t_default = 0) noexcept {
+    const char* val = std::getenv(t_key);
+    if (!val || !*val)
+        return t_default;
+    try {
+        return std::stoll(val);
+    } catch (...) {
+        return t_default;
+    }
+}
+
+inline bool getBool(const char* t_key, bool t_default = false) noexcept {
+    const char* val = std::getenv(t_key);
+    if (!val || !*val)
+        return t_default;
+    std::string_view sv(val);
+    if (sv == "1" || sv == "true" || sv == "TRUE" || sv == "yes")
+        return true;
+    if (sv == "0" || sv == "false" || sv == "FALSE" || sv == "no")
+        return false;
+    return t_default;
 }
 
 /// Parse a `.env` file and call `setenv()` for each `KEY=VALUE` pair.

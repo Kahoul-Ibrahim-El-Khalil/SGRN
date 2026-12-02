@@ -90,6 +90,9 @@ private:
     // Session RAM cache: token → typed claims
     std::unordered_map<std::string, ::sgrn::datastore::auth::SessionClaims> ram_cache_;
 
+    // Last-seen activity timestamp per active token (used when SGRN_SESSION_IDLE_TIMEOUT_SECONDS > 0)
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> last_seen_;
+
     // Negative cache: tokens confirmed invalid, suppressed for 60s to block DB hammering
     std::unordered_map<std::string, NegativeEntry> negative_cache_;
 

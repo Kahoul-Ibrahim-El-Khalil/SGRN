@@ -70,7 +70,7 @@ Row exec(PGconn* t_conn, const std::string& t_sql, const std::vector<std::string
     Row out;
     std::vector<const char*> vals;
     vals.reserve(t_params.size());
-    for (const auto& p : t_params)
+    for (const std::string& p : t_params)
         vals.push_back(p.c_str());
     out.res = ::PQexecParams(
         t_conn, t_sql.c_str(), static_cast<int>(t_params.size()), nullptr, vals.empty() ? nullptr : vals.data(), nullptr, nullptr, 0);
@@ -106,9 +106,10 @@ void testSqliteKeyProviderLifecycle(const fs::path& t_test_dir) {
     const fs::path keys_db = keys_dir / "keys.db";
 
     // 1. Open creates dir with 0700 and file with 0600
-    auto prov_res = sgrn::datastore::crypto::SqliteKeyProvider::open(keys_db.string(), 256 * 1024);
+    sgrn::Result<std::unique_ptr<sgrn::datastore::crypto::SqliteKeyProvider>> prov_res =
+        sgrn::datastore::crypto::SqliteKeyProvider::open(keys_db.string(), 256 * 1024);
     CHECK(prov_res.hasValue());
-    auto provider = std::move(prov_res.value());
+    std::unique_ptr<sgrn::datastore::crypto::SqliteKeyProvider> provider = std::move(prov_res.value());
 
     struct stat dst{};
     CHECK(::stat(keys_dir.c_str(), &dst) == 0);
@@ -120,19 +121,20 @@ void testSqliteKeyProviderLifecycle(const fs::path& t_test_dir) {
 
     // 2. Loose permissions detection
     ::chmod(keys_db.c_str(), 0666);
-    auto perm_err = sgrn::datastore::crypto::verifyKeyDbPermissions(keys_db.string());
+    sgrn::Result<void> perm_err = sgrn::datastore::crypto::verifyKeyDbPermissions(keys_db.string());
     CHECK_MSG(perm_err.hasError(), "verifyKeyDbPermissions must fail on mode 0666");
     ::chmod(keys_db.c_str(), 0600); // restore
 
     // 3. Path isolation: inside garage or postgres data dir must fail
     const fs::path fake_garage = t_test_dir / "garage_data";
     fs::create_directories(fake_garage);
-    auto iso_err = sgrn::datastore::crypto::verifyKeyDbIsolation((fake_garage / "keys.db").string(), fake_garage.string(), "");
+    sgrn::Result<void> iso_err =
+        sgrn::datastore::crypto::verifyKeyDbIsolation((fake_garage / "keys.db").string(), fake_garage.string(), "");
     CHECK_MSG(iso_err.hasError(), "verifyKeyDbIsolation must reject keys.db inside Garage data dir");
 
     // 4. Create pending key
     const std::string obj_key = "uploads/0123456789abcdef/0";
-    auto pend_res = provider->createPending(obj_key, "none");
+    sgrn::Result<sgrn::utils::crypto::KeyRecord> pend_res = provider->createPending(obj_key, "none");
     CHECK(pend_res.hasValue());
     const std::string key_id = pend_res.value().key_id;
     CHECK(!key_id.empty());
@@ -140,39 +142,39 @@ void testSqliteKeyProviderLifecycle(const fs::path& t_test_dir) {
     CHECK(pend_res.value().chunk_size == 256 * 1024);
 
     // 5. Activate key with file_id
-    auto act_res = provider->activate(key_id, "101");
+    sgrn::Result<void> act_res = provider->activate(key_id, "101");
     CHECK(act_res.hasValue());
 
     // 6. Get active key
-    auto get_res = provider->get(key_id);
+    sgrn::Result<sgrn::utils::crypto::KeyRecord> get_res = provider->get(key_id);
     CHECK(get_res.hasValue());
     CHECK(get_res.value().status == sgrn::utils::crypto::KeyStatus::ACTIVE);
     CHECK(get_res.value().file_id == "101");
     CHECK(get_res.value().dek.isValid());
 
     // 7. Reconcile list
-    auto list_res = provider->listForReconcile();
+    sgrn::Result<std::vector<sgrn::utils::crypto::KeyRecord>> list_res = provider->listForReconcile();
     CHECK(list_res.hasValue());
     CHECK(list_res.value().size() == 1);
     CHECK(list_res.value()[0].key_id == key_id);
     CHECK(!list_res.value()[0].dek.isValid()); // DEK bytes NOT returned by reconcile
 
     // 8. Shred key
-    auto shred_res = provider->shred(key_id);
+    sgrn::Result<void> shred_res = provider->shred(key_id);
     CHECK(shred_res.hasValue());
 
-    auto get_after_shred = provider->get(key_id);
+    sgrn::Result<sgrn::utils::crypto::KeyRecord> get_after_shred = provider->get(key_id);
     CHECK_MSG(get_after_shred.hasError(), "getting shredded key must fail");
 
     // Shredding must release the file association so a later upload can reuse
     // a database file ID without violating file_keys.file_id UNIQUE.
-    auto replacement_pending = provider->createPending("uploads/replacement/0");
+    sgrn::Result<sgrn::utils::crypto::KeyRecord> replacement_pending = provider->createPending("uploads/replacement/0");
     CHECK(replacement_pending.hasValue());
     CHECK(provider->activate(replacement_pending.value().key_id, "101").hasValue());
 
     // Rebinding the same file ID must shred the previous active association
     // rather than surfacing SQLite's UNIQUE constraint to the upload API.
-    auto rotated_pending = provider->createPending("uploads/rotated/0");
+    sgrn::Result<sgrn::utils::crypto::KeyRecord> rotated_pending = provider->createPending("uploads/rotated/0");
     CHECK(rotated_pending.hasValue());
     CHECK(provider->activate(rotated_pending.value().key_id, "101").hasValue());
     CHECK(provider->get(replacement_pending.value().key_id).hasError());
@@ -185,9 +187,9 @@ void testSqliteKeyProviderLifecycle(const fs::path& t_test_dir) {
 void testStreamEncryptionAndRange() {
     std::printf("\n[2] AEAD stream encryption, full decrypt, and HTTP Range random-access\n");
 
-    auto dek_res = sgrn::utils::crypto::Dek::generate();
+    sgrn::Result<sgrn::utils::crypto::Dek> dek_res = sgrn::utils::crypto::Dek::generate();
     CHECK(dek_res.hasValue());
-    const auto& dek = dek_res.value();
+    const sgrn::utils::crypto::Dek& dek = dek_res.value();
     const std::string key_id = "test-key-id-roundtrip";
     constexpr uint32_t kChunkSize = 64 * 1024; // 64 KiB chunks
 
@@ -198,12 +200,12 @@ void testStreamEncryptionAndRange() {
         plaintext[i] = static_cast<uint8_t>((i * 13 + 7) & 0xFF);
     }
 
-    auto enc_res = sgrn::utils::crypto::encryptBuffer(plaintext, dek, key_id, kChunkSize);
+    sgrn::Result<std::vector<uint8_t>> enc_res = sgrn::utils::crypto::encryptBuffer(plaintext, dek, key_id, kChunkSize);
     CHECK(enc_res.hasValue());
-    const auto& ciphertext = enc_res.value();
+    const std::vector<uint8_t>& ciphertext = enc_res.value();
 
     // 1. Full decryption
-    auto dec_res = sgrn::utils::crypto::decryptBuffer(ciphertext, dek, key_id);
+    sgrn::Result<std::vector<uint8_t>> dec_res = sgrn::utils::crypto::decryptBuffer(ciphertext, dek, key_id);
     CHECK(dec_res.hasValue());
     CHECK(dec_res.value() == plaintext);
 
@@ -220,8 +222,8 @@ void testStreamEncryptionAndRange() {
         {0, total_len}            // entire range
     };
 
-    for (const auto& r : ranges) {
-        auto range_res = sgrn::utils::crypto::decryptRange(ciphertext, dek, r.offset, r.len, key_id);
+    for (const RangeTest& r : ranges) {
+        sgrn::Result<std::vector<uint8_t>> range_res = sgrn::utils::crypto::decryptRange(ciphertext, dek, r.offset, r.len, key_id);
         CHECK_MSG(range_res.hasValue(), ("decryptRange failed for offset=" + std::to_string(r.offset)).c_str());
         if (range_res.hasValue()) {
             std::vector<uint8_t> expected(plaintext.begin() + r.offset, plaintext.begin() + r.offset + r.len);
@@ -237,36 +239,36 @@ void testStreamEncryptionAndRange() {
 void testTamperResistance() {
     std::printf("\n[3] Tamper resistance (flipped bytes, chunk swaps, truncation)\n");
 
-    auto dek_res = sgrn::utils::crypto::Dek::generate();
+    sgrn::Result<sgrn::utils::crypto::Dek> dek_res = sgrn::utils::crypto::Dek::generate();
     CHECK(dek_res.hasValue());
-    const auto& dek = dek_res.value();
+    const sgrn::utils::crypto::Dek& dek = dek_res.value();
     const std::string key_id = "tamper-key";
 
     std::vector<uint8_t> plain(128 * 1024, 0x42);
-    auto enc_res = sgrn::utils::crypto::encryptBuffer(plain, dek, key_id, 32 * 1024);
+    sgrn::Result<std::vector<uint8_t>> enc_res = sgrn::utils::crypto::encryptBuffer(plain, dek, key_id, 32 * 1024);
     CHECK(enc_res.hasValue());
-    const auto ct = enc_res.value();
+    const std::vector<uint8_t> ct = enc_res.value();
 
     // 1. Bit flip in ciphertext
     {
-        auto bad = ct;
+        std::vector<uint8_t> bad = ct;
         bad[bad.size() - 20] ^= 0x01;
-        auto res = sgrn::utils::crypto::decryptBuffer(bad, dek, key_id);
+        sgrn::Result<std::vector<uint8_t>> res = sgrn::utils::crypto::decryptBuffer(bad, dek, key_id);
         CHECK_MSG(res.hasError(), "bit flip must cause AEAD tag verification failure");
     }
 
     // 2. Truncation
     {
         std::vector<uint8_t> bad(ct.begin(), ct.end() - 50);
-        auto res = sgrn::utils::crypto::decryptBuffer(bad, dek, key_id);
+        sgrn::Result<std::vector<uint8_t>> res = sgrn::utils::crypto::decryptBuffer(bad, dek, key_id);
         CHECK_MSG(res.hasError(), "truncation must fail decryption");
     }
 
     // 3. Wrong key
     {
-        auto other_dek = sgrn::utils::crypto::Dek::generate();
+        sgrn::Result<sgrn::utils::crypto::Dek> other_dek = sgrn::utils::crypto::Dek::generate();
         CHECK(other_dek.hasValue());
-        auto res = sgrn::utils::crypto::decryptBuffer(ct, other_dek.value(), key_id);
+        sgrn::Result<std::vector<uint8_t>> res = sgrn::utils::crypto::decryptBuffer(ct, other_dek.value(), key_id);
         CHECK_MSG(res.hasError(), "wrong DEK must fail decryption");
     }
 
@@ -365,12 +367,13 @@ void testReconcileAndBackup(const fs::path& t_base_dir, PGconn* t_conn) {
 
     const fs::path keys_dir = t_base_dir / "keys";
     const fs::path keys_db = keys_dir / "keys.db";
-    auto prov_res = sgrn::datastore::crypto::SqliteKeyProvider::open(keys_db.string());
+    sgrn::Result<std::unique_ptr<sgrn::datastore::crypto::SqliteKeyProvider>> prov_res =
+        sgrn::datastore::crypto::SqliteKeyProvider::open(keys_db.string());
     CHECK(prov_res.hasValue());
-    auto provider = std::move(prov_res.value());
+    std::unique_ptr<sgrn::datastore::crypto::SqliteKeyProvider> provider = std::move(prov_res.value());
 
     // Create and activate a key
-    auto k_res = provider->createPending("uploads/hash123/0");
+    sgrn::Result<sgrn::utils::crypto::KeyRecord> k_res = provider->createPending("uploads/hash123/0");
     CHECK(k_res.hasValue());
     const std::string kid = k_res.value().key_id;
 
@@ -388,16 +391,16 @@ void testReconcileAndBackup(const fs::path& t_base_dir, PGconn* t_conn) {
     std::string fid;
     if (t_conn) {
         std::string user_id;
-        auto r_u = exec(t_conn, "SELECT id FROM core.users LIMIT 1");
+        Row r_u = exec(t_conn, "SELECT id FROM core.users LIMIT 1");
         if (r_u.ok && ntuples(r_u) > 0) {
             user_id = cell(r_u, 0, "id");
         } else {
-            auto r_ins_u = exec(t_conn, "INSERT INTO core.users (email, password_hash) VALUES ('test_rec@local.com', 'hash') RETURNING id");
+            Row r_ins_u = exec(t_conn, "INSERT INTO core.users (email, password_hash) VALUES ('test_rec@local.com', 'hash') RETURNING id");
             if (r_ins_u.ok && ntuples(r_ins_u) > 0) {
                 user_id = cell(r_ins_u, 0, "id");
             }
         }
-        auto r_s = exec(
+        Row r_s = exec(
             t_conn, "INSERT INTO core.sessions (user_id, token, ip) VALUES ($1, gen_random_uuid(), '127.0.0.1') RETURNING id", {user_id});
         if (r_s.ok && ntuples(r_s) > 0) {
             std::string sess_id = cell(r_s, 0, "id");

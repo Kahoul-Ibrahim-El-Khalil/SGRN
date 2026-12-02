@@ -5,7 +5,7 @@ namespace sgrn::datastore::shell
 
 // ── Connection Helpers ───────────────────────────────────────────────────────
 
-sgrn::Result<void> DatastoreShell::establish(sgrn::datastore::client::DatastoreClientConfig t_cfg, const std::string& t_desc) {
+Result<void> DatastoreShell::establish(sgrn::datastore::client::DatastoreClientConfig t_cfg, const std::string& t_desc) {
     const std::string url = t_cfg.backend_url;
     try {
         auto client = std::make_unique<sgrn::datastore::client::DatastoreClient>(std::move(t_cfg));
@@ -64,7 +64,7 @@ size_t DatastoreShell::editDistance(const std::string& t_a, const std::string& t
     return prev[t_b.size()];
 }
 
-sgrn::Result<int64_t> DatastoreShell::resolveServiceId(const std::string& t_ref) {
+Result<int64_t> DatastoreShell::resolveServiceId(const std::string& t_ref) {
     try {
         size_t pos = 0;
         const long long id = std::stoll(t_ref, &pos);
@@ -73,9 +73,9 @@ sgrn::Result<int64_t> DatastoreShell::resolveServiceId(const std::string& t_ref)
     } catch (...) {
     }
     RETURN_ERROR_IF(!client_, "not connected");
-    auto res = client_->tryListServices();
+    Result<std::vector<sgrn::datastore::client::ServiceEntry>, std::string> res = client_->tryListServices();
     RETURN_IF(res.hasError(), res.error());
-    for (const auto& s : res.value()) {
+    for (const sgrn::datastore::client::ServiceEntry& s : res.value()) {
         if (s.name == t_ref)
             return s.id;
     }
@@ -97,7 +97,7 @@ std::optional<sgrn::datastore::client::StorageScope> DatastoreShell::parseScope(
     static constexpr std::array<ScopeMapping, 7> kScopeMap = {{{"auto", StorageScope::Auto}, {"personal", StorageScope::Personal},
         {"users", StorageScope::Users}, {"automated-services", StorageScope::AutomatedServices},
         {"automatedservices", StorageScope::AutomatedServices}, {"domain", StorageScope::Domain}, {"domains", StorageScope::Domain}}};
-    for (const auto& item : kScopeMap) {
+    for (const ScopeMapping& item : kScopeMap) {
         if (item.name == t_name)
             return item.scope;
     }

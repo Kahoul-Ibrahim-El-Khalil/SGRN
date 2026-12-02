@@ -43,11 +43,11 @@ long long estimateLiveRows(const std::string& t_conn) {
     trantor::EventLoopThread loop_thread;
     loop_thread.run();
     try {
-        auto client = drogon::orm::DbClient::newPgClient(t_conn, 1, loop_thread.getLoop());
-        auto result = client->execSqlSync(kLiveEstimateQuery);
+        const drogon::orm::DbClientPtr client = drogon::orm::DbClient::newPgClient(t_conn, 1, loop_thread.getLoop());
+        const drogon::orm::Result result = client->execSqlSync(kLiveEstimateQuery);
         const long long stats_estimate = result.empty() ? -1 : sgrn::orm::fromRow<LiveEstimateRow, kLiveEstimateQuery>(result[0]).live;
         try {
-            auto core_total = client->execSqlSync(kCoreRowsQuery);
+            const drogon::orm::Result core_total = client->execSqlSync(kCoreRowsQuery);
             const long long core_rows = sgrn::orm::fromRow<CoreRowsRow, kCoreRowsQuery>(core_total[0]).core_rows;
             return std::max(stats_estimate, core_rows);
         } catch (const std::exception&) {
@@ -69,8 +69,8 @@ std::string decompressSqlAssets(const std::function<std::string(std::string)>& t
         SGRN_ERROR("DatastoreInit", "No SQL assets found in binary!");
         std::exit(EXIT_FAILURE);
     }
-    const auto& sql_asset = sgrn::datastore::assets::sql::ASSETS[0];
-    auto dec_result = sgrn::utils::compression::decompressStringZstd(sql_asset.compressedView());
+    const sgrn::EmbeddedAsset& sql_asset = sgrn::datastore::assets::sql::ASSETS[0];
+    const Result<std::string> dec_result = sgrn::utils::compression::decompressStringZstd(sql_asset.compressedView());
     if (dec_result.hasError()) {
         SGRN_ERROR("DatastoreInit", "Failed to decompress SQL assets: {}", dec_result.error());
         std::exit(EXIT_FAILURE);

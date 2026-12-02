@@ -17,6 +17,7 @@
 #include <sgrn/datastore/client/Types.hpp>
 #include <sgrn/datastore/wire/admin.hpp>
 #include <sgrn/datastore/wire/codec.hpp>
+#include <sgrn/datastore/wire/common.hpp>
 #include <sgrn/utils/glaze.hpp>
 #include <sgrn/utils/threading.hpp>
 #include <httplib.h>
@@ -53,6 +54,15 @@ struct AutomatedServiceConfig {
 
     bool retry_on_unauthorized{true};
     uint8_t max_unauthorized_retries{1};
+
+    /// TLS verification for HTTPS backends (enabled by default).
+    bool verify_tls{true};
+    std::string ca_cert_path{};
+
+    /// Wire serialization format for typed SDK <-> API calls.
+    /// Defaults to BEVE (application/x-beve) for compact, strongly-typed transfers;
+    /// switch to Format::Json when inspecting raw payloads on the wire.
+    ::sgrn::wire::Format wire_format{::sgrn::wire::Format::Beve};
 };
 
 namespace detail
@@ -232,16 +242,16 @@ public:
     sgrn::json::Value makeRequest(
         const std::string& t_method, const std::string& t_url, const std::string& t_body, const std::string& t_content_type);
 
-    /// Typed binary request: sends Accept: application/x-beve and deserializes
-    /// the response directly into T using Glaze reflection (fastest path, no
-    /// JSON intermediary). A non-BEVE 2xx response (older server that ignored
-    /// Accept) is decoded as JSON. An HTTP >= 400 response is parsed as JSON
-    /// and reported as "HTTP <status>: <error>" (or "HTTP <status>" without a
-    /// server error message); a failed BEVE decode is returned verbatim
-    /// instead of being retried as JSON, which would mask the real error.
+    /// Typed binary request: sends Accept: application/x-beve (or config_.wire_format)
+    /// and deserializes the response directly into T using Glaze reflection.
     template <typename T>
     sgrn::Result<T, std::string> makeTypedRequest(const std::string& t_method, const std::string& t_url, const std::string& t_body = "",
         const std::string& t_content_type = "application/json");
+
+    /// Strongly-typed two-way request: encodes `t_req` in `config_.wire_format`
+    /// (BEVE by default, Content-Type: application/x-beve) and decodes `TResp`.
+    template <typename TResp, typename TReq>
+    sgrn::Result<TResp, std::string> makeTypedRequest(const std::string& t_method, const std::string& t_url, const TReq& t_req);
 
     struct DownloadResult {
         bool ok{false};
@@ -251,6 +261,8 @@ public:
         std::string message;
     };
     DownloadResult doDownload(const std::string& t_remote_path, StorageScope t_scope = StorageScope::Auto);
+    DownloadResult doDownloadRange(
+        const std::string& t_remote_path, int64_t t_offset, int64_t t_length, StorageScope t_scope = StorageScope::Auto);
     DownloadResult doDownloadDriveZip(const std::string& t_path, StorageScope t_scope);
 
     struct UploadResult {
@@ -286,6 +298,49 @@ public:
     /// Permanently drops everything older than the newest `t_keep` versions.
     sgrn::Result<FileVersionTrimReceipt, std::string> tryTrimFileVersions(
         const std::string& t_path, int32_t t_keep, StorageScope t_scope = StorageScope::Auto);
+
+    // ── Indexing & Search (strongly typed over BEVE) ──────────────────────────
+    sgrn::Result<BootstrapResult, std::string> bootstrapIndexing(const IndexingScopeRequest& t_scope = {});
+    sgrn::Result<IndexedDocumentSummary, std::string> indexFile(int64_t t_file_id, bool t_force = false);
+    sgrn::Result<BatchIndexResult, std::string> indexPending(const IndexPendingRequest& t_req = {});
+    sgrn::Result<IndexingStatusResponse, std::string> getIndexingStatus(std::optional<int64_t> t_file_id = std::nullopt);
+    sgrn::Result<sgrn::datastore::common::Message, std::string> removeIndexedDocument(int64_t t_file_id);
+    sgrn::Result<SearchResponse, std::string> search(const SearchRequest& t_query);
+    sgrn::Result<IndexedDocumentContent, std::string> getIndexedDocument(int64_t t_file_id);
+
+    // ── Extended Admin & Governance (strongly typed over BEVE) ────────────────
+    sgrn::Result<OrganisationListResponse, std::string> tryListOrganisationsAdmin();
+    sgrn::Result<OrganisationCreatedResponse, std::string> createOrganisation(const CreateOrganisationRequest& t_req);
+    sgrn::Result<sgrn::datastore::common::Message, std::string> updateOrganisation(
+        int32_t t_org_id, const UpdateOrganisationRequest& t_req);
+
+    sgrn::Result<RenameDomainResponse, std::string> renameDomain(int32_t t_domain_id, const std::string& t_new_name);
+    sgrn::Result<MoveDomainResponse, std::string> moveDomain(int32_t t_domain_id, std::optional<int32_t> t_parent_id);
+
+    sgrn::Result<sgrn::datastore::common::Message, std::string> setUserStatus(int32_t t_user_id, const std::string& t_status);
+    sgrn::Result<sgrn::datastore::common::Message, std::string> resetUserPassword(int32_t t_user_id, const std::string& t_new_password);
+    sgrn::Result<sgrn::datastore::common::Message, std::string> deleteUser(int32_t t_user_id);
+
+    sgrn::Result<sgrn::datastore::common::Message, std::string> setServiceStatus(int32_t t_service_id, const std::string& t_status);
+    sgrn::Result<sgrn::datastore::common::Message, std::string> updateServiceMetadata(
+        int32_t t_service_id, const UpdateServiceMetadataRequest& t_req);
+    sgrn::Result<sgrn::datastore::common::Message, std::string> deleteService(int32_t t_service_id);
+
+    sgrn::Result<sgrn::datastore::common::Message, std::string> revokeSession(const std::string& t_token);
+
+    sgrn::Result<std::string, std::string> updateUserQuota(int32_t t_user_id, const QuotaUpdateRequest& t_req);
+    sgrn::Result<std::string, std::string> updateServiceQuota(int32_t t_service_id, const QuotaUpdateRequest& t_req);
+    sgrn::Result<std::string, std::string> updateOrgQuota(const QuotaUpdateRequest& t_req, const std::string& t_org_name = "");
+    sgrn::Result<std::string, std::string> updateDomainQuota(int32_t t_domain_id, const QuotaUpdateRequest& t_req);
+
+    sgrn::Result<std::vector<StorageFormatEntry>, std::string> listStorageFormats(
+        const std::string& t_search = "", std::optional<bool> t_allowed = std::nullopt);
+    sgrn::Result<StorageFormatEntry, std::string> upsertStorageFormat(const StorageFormatEntry& t_entry);
+    sgrn::Result<sgrn::datastore::common::Message, std::string> deleteStorageFormat(const std::string& t_extension);
+
+    sgrn::Result<AuditLogsResponse, std::string> getAuditLogs(int32_t t_limit = 50, int32_t t_offset = 0);
+    sgrn::Result<AuditVerificationResponse, std::string> verifyAuditLogs();
+    sgrn::Result<AuditPurgeResponse, std::string> purgeAuditLogs(int32_t t_older_than_days = 90);
 
 private:
     bool signInAutomatedService();
@@ -332,15 +387,15 @@ sgrn::Result<T, std::string> DatastoreClient::makeTypedRequest(
 
     httplib::Headers headers;
     headers.emplace("Authorization", "Bearer " + getSessionToken());
-    // No Accept header: the server negotiates its default binary format and
-    // the response Content-Type selects the decoder. Callers that need a
-    // specific format set their own Accept header.
+    headers.emplace("Accept", std::string(::sgrn::wire::mediaType(config_.wire_format)));
 
     auto doRequest = [&]() -> httplib::Result {
         if (t_method == "GET")
             return http_client_->Get(t_url, headers);
         if (t_method == "POST")
             return http_client_->Post(t_url, headers, t_body, t_content_type);
+        if (t_method == "PUT")
+            return http_client_->Put(t_url, headers, t_body, t_content_type);
         if (t_method == "PATCH")
             return http_client_->Patch(t_url, headers, t_body, t_content_type);
         if (t_method == "DELETE")
@@ -367,7 +422,7 @@ sgrn::Result<T, std::string> DatastoreClient::makeTypedRequest(
     // Surface the server's "error" string so callers see why, not just a code.
     if (res->status >= 400) {
         std::string error_text;
-        auto parsed = sgrn::json::parseValue(res->body);
+        sgrn::Result<sgrn::json::Value, sgrn::json::JsonError> parsed = sgrn::json::parseValue(res->body);
         if (!parsed.hasError()) {
             if (const sgrn::json::Value* err = sgrn::json::find(parsed.value(), "error"); err != nullptr && err->is_string()) {
                 error_text = err->get_string();
@@ -382,11 +437,22 @@ sgrn::Result<T, std::string> DatastoreClient::makeTypedRequest(
     // The server decides the format; Content-Type decides the decoder. This is
     // the only wire-format branch a client needs (see wire/codec.hpp).
     const std::string& ct = res->get_header_value("Content-Type");
-    auto decoded = sgrn::wire::decode<T>(res->body, ct);
+    sgrn::Result<T, sgrn::json::JsonError> decoded = sgrn::wire::decode<T>(res->body, ct);
     RETURN_IF(decoded.hasError(), Error(fmt::format("Response decode failed ({}; {} bytes): {}", ct.empty() ? "no Content-Type" : ct,
                                       res->body.size(), decoded.error().what())));
 
     return std::move(decoded).value();
+}
+
+template <typename TResp, typename TReq>
+sgrn::Result<TResp, std::string> DatastoreClient::makeTypedRequest(
+    const std::string& t_method, const std::string& t_url, const TReq& t_req) {
+    sgrn::Result<std::string, sgrn::json::JsonError> encoded = ::sgrn::wire::encode(t_req, config_.wire_format);
+    if (encoded.hasError()) {
+        return Error(fmt::format("Request encode failed: {}", encoded.error().what()));
+    }
+    const std::string ct(::sgrn::wire::mediaType(config_.wire_format));
+    return makeTypedRequest<TResp>(t_method, t_url, encoded.value(), ct);
 }
 
 } // namespace sgrn::datastore::client
