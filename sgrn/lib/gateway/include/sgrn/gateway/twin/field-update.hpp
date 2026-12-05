@@ -24,9 +24,6 @@ struct FieldUpdateNotification {
 FieldUpdateNotification makeFieldUpdateNotification(PlcState& t_state, const PlcNode& t_node, const DbEntry& t_entry,
     const std::string& t_state_path, uint64_t t_timestamp, bool t_include_json = false);
 
-std::vector<FieldUpdateNotification> gatherTypedDirtyLeaves(
-    PlcState& t_state, const std::string& t_segment_name, bool t_include_json = false);
-
 std::vector<FieldUpdateNotification> gatherTypedDirtyLeavesByDb(PlcState& t_state, uint16_t t_db_number, bool t_include_json = false);
 
 } // namespace sgrn::gateway::twin

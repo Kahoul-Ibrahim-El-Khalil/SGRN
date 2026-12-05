@@ -1,12 +1,20 @@
 #pragma once
+
+#include <sgrn/utils/io-runtime.hpp>
+
 #include <asio.hpp>
-#include <memory>
-#include <thread>
-#include <vector>
+#include <cstddef>
 
 namespace sgrn::gateway::core
 {
 
+/**
+ * @brief Process-wide IO runtime for the gateway daemon.
+ *
+ * The reusable lifecycle lives in sgrn::utils::IoRuntime; this is only the
+ * gateway's singleton handle onto it. Non-daemon contexts (tests, CLI tools)
+ * should own an IoRuntime directly instead of reaching for this singleton.
+ */
 class GlobalContext {
 public:
     static GlobalContext& instance() {
@@ -15,38 +23,23 @@ public:
     }
 
     asio::io_context& io_context() {
-        return io_ctx_;
+        return runtime_.ioContext();
     }
     asio::thread_pool& worker_pool() {
-        return worker_pool_;
+        return runtime_.workerPool();
     }
 
     void run(size_t t_io_threads = 2, size_t /*t_worker_threads*/ = 2) {
-        // Use work guard to keep io_context running
-        work_guard_ = std::make_unique<asio::executor_work_guard<asio::io_context::executor_type>>(asio::make_work_guard(io_ctx_));
-        for (size_t i = 0; i < t_io_threads; ++i) {
-            io_threads_.emplace_back([this]() { io_ctx_.run(); });
-        }
+        runtime_.run(t_io_threads);
     }
 
     void stop() {
-        work_guard_.reset();
-        io_ctx_.stop();
-        for (auto& t : io_threads_)
-            if (t.joinable())
-                t.join();
-        worker_pool_.stop();
-        worker_pool_.join();
+        runtime_.stop();
     }
 
 private:
-    GlobalContext()
-        : worker_pool_(2) {
-    }
-    asio::io_context io_ctx_;
-    std::unique_ptr<asio::executor_work_guard<asio::io_context::executor_type>> work_guard_;
-    std::vector<std::thread> io_threads_;
-    asio::thread_pool worker_pool_;
+    GlobalContext() = default;
+    sgrn::utils::IoRuntime runtime_;
 };
 
 } // namespace sgrn::gateway::core

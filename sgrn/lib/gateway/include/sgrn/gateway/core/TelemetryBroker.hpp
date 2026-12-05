@@ -5,14 +5,11 @@
 #include <sgrn/common/TreePath.hpp>
 #include <sgrn/gateway/core/GlobalContext.hpp>
 #include <sgrn/gateway/core/LeafFieldMeta.hpp>
-#include <asio.hpp>
-#include <atomic>
+#include <sgrn/utils/event-bus.hpp>
 #include <cstdint>
-#include <functional>
 #include <memory>
-#include <shared_mutex>
 #include <string>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace sgrn::gateway::core
@@ -122,8 +119,9 @@ struct TelemetryEvent {
  */
 class TelemetryBroker {
 public:
-    using SubscriberId = uint32_t;
-    using Callback = std::function<void(const TelemetryEvent&)>;
+    using Bus = sgrn::utils::EventBus<TelemetryEvent>;
+    using SubscriberId = Bus::SubscriberId;
+    using Callback = Bus::Callback;
 
     static TelemetryBroker& instance() {
         static TelemetryBroker inst;
@@ -131,38 +129,18 @@ public:
     }
 
     SubscriberId subscribe(Callback t_cb) {
-        std::unique_lock lock(mutex_);
-        auto t_id = ++next_id_;
-        subs_[t_id] = std::move(t_cb);
-        return t_id;
+        return bus_.subscribe(std::move(t_cb));
     }
 
     void unsubscribe(SubscriberId t_id) {
-        std::unique_lock lock(mutex_);
-        subs_.erase(t_id);
+        bus_.unsubscribe(t_id);
     }
 
+    /// Ordered delivery on a single strand: all events are dequeued in the
+    /// exact order they were published, so subscribers need no mutex and the
+    /// S7 polling thread is never blocked by a slow subscriber.
     void publish(TelemetryEvent t_event) {
-        auto shared_event = std::make_shared<TelemetryEvent>(std::move(t_event));
-        // Snapshot callbacks under shared_lock, then post a single task
-        std::vector<Callback> snapshot;
-        {
-            std::shared_lock lock(mutex_);
-            snapshot.reserve(subs_.size());
-            for (const auto& [t_id, t_cb] : subs_)
-                snapshot.push_back(t_cb);
-        }
-
-        // By posting the batch to a single strand_ instead of the raw io_context, we guarantee that:
-        // 1. All events are dequeued and processed in the EXACT order they were published.
-        // 2. We preserve strict determinism even if the underlying io_context runs on a thread pool.
-        // 3. We avoid thread-contention (no mutex needed in subscribers like PersistenceService).
-        // 4. The fast, non-blocking subscribers (like WebSocket queues and Zstd memory buffers)
-        //    execute sequentially without blocking the S7 polling thread that calls publish().
-        asio::post(strand_, [snapshot = std::move(snapshot), shared_event]() {
-            for (const auto& t_cb : snapshot)
-                t_cb(*shared_event);
-        });
+        bus_.publish(std::move(t_event));
     }
 
     /// Thread-local Glaze JSON DOM buffer stream to eliminate malloc/free churn on telemetry ticks
@@ -174,12 +152,10 @@ public:
 
 private:
     TelemetryBroker()
-        : strand_(asio::make_strand(sgrn::gateway::core::GlobalContext::instance().io_context())) {
+        : bus_(sgrn::gateway::core::GlobalContext::instance().io_context()) {
     }
-    std::unordered_map<SubscriberId, Callback> subs_;
-    std::shared_mutex mutex_;
-    std::atomic<SubscriberId> next_id_{0};
-    asio::strand<asio::io_context::executor_type> strand_;
+
+    Bus bus_;
 };
 
 } // namespace sgrn::gateway::core

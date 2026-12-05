@@ -601,8 +601,11 @@ struct FormatConflictResponse {
     std::string hint;
 };
 
-// Keys under these prefixes are owned by other subsystems (extracted OCR/index
-// text lives at indexing/content/<sha512>) and are never purge candidates.
+// Keys under these prefixes are owned by other subsystems and are never purge
+// candidates. Extracted-text blobs are now keyed by their bare SHA-512 and need
+// no prefix: like every other key they are protected because a storage.objects
+// row names them (see verifyPurgeCandidates). The legacy 'indexing/content/'
+// prefix stays reserved until the cleanup job has migrated old blobs.
 inline bool isReservedKey(std::string_view t_key) {
     static constexpr std::array<std::string_view, 1> kReserved{{"indexing/content/"}};
     return std::any_of(

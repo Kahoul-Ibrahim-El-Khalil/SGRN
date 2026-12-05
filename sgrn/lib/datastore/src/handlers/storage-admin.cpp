@@ -212,14 +212,32 @@ Task<PurgeVerdict> verifyPurgeCandidates(
     const drogon::orm::DbClientPtr& t_db, const std::string& t_bucket, const std::vector<std::string>& t_candidates) {
     PurgeVerdict verdict;
     verdict.doomed.reserve(t_candidates.size());
+
+    // One ANY() query for all non-reserved candidates instead of one SELECT
+    // per key. Reserved keys are filtered before the round-trip.
+    std::vector<std::string> checked;
+    checked.reserve(t_candidates.size());
+    for (const std::string& key : t_candidates) {
+        if (!isReservedKey(key))
+            checked.push_back(key);
+    }
+
+    std::unordered_set<std::string> referenced;
+    if (!checked.empty()) {
+        drogon::orm::Result hits = co_await sgrn::datastore::core::execSqlCoroVec(t_db,
+            "SELECT key FROM storage.objects WHERE bucket = $1 AND key = ANY($2::text[])",
+            {t_bucket, sgrn::datastore::core::pgTextArray(checked)});
+        referenced.reserve(hits.size() * 2 + 16);
+        for (const drogon::orm::Row& row : hits)
+            referenced.insert(row["key"].as<std::string>());
+    }
+
     for (const std::string& key : t_candidates) {
         if (isReservedKey(key)) {
             verdict.skipped.push_back({key, "reserved: extracted OCR/index text"});
             continue;
         }
-        drogon::orm::Result hit = co_await sgrn::datastore::core::execSqlCoroVec(
-            t_db, "SELECT 1 FROM storage.objects WHERE bucket = $1 AND key = $2 LIMIT 1", {t_bucket, key});
-        if (!hit.empty()) {
+        if (referenced.find(key) != referenced.end()) {
             verdict.skipped.push_back({key, "referenced by storage.objects"});
             continue;
         }

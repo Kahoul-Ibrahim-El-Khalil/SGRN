@@ -138,7 +138,7 @@ target("sgrn_common")
     set_kind("headeronly")
     add_includedirs("common/include", {public = true})
     add_deps("sgrn_core", "sgrn_utils", "sgrn_scl", "sgrn_s7codec")
-    add_packages("fmt", {public = true})
+    add_packages("fmt", "unordered_dense", {public = true})
 
 target("sgrn_gateway_security")
     set_kind("static")
@@ -154,7 +154,7 @@ target("sgrn_gateway_twin")
               "gateway/src/twin/PlcState.cpp", "gateway/src/twin/DbIOProvider.cpp",
               "gateway/src/twin/PlcMemory.cpp", "gateway/src/twin/PlcMemory-io.cpp",
               "gateway/src/twin/PlcMemory-query.cpp", "gateway/src/twin/encoding.cpp",
-              "gateway/src/twin/serialization.cpp", "gateway/src/twin/path.cpp",
+              "gateway/src/twin/serialization.cpp", "gateway/src/twin/field-lookup.cpp",
               "gateway/src/twin/time-utils.cpp", "gateway/src/twin/PlcCommandProcessor.cpp",
               "gateway/src/twin/field-update.cpp", "gateway/src/twin/SnapshotRegistry.cpp",
               "gateway/src/twin/LeafDictionary.cpp")
@@ -221,7 +221,7 @@ target("sgrn_gateway")
               "gateway/src/adapters/http/put-handler.cpp", "gateway/src/adapters/http/memory-handlers.cpp",
               "gateway/src/adapters/http/post-handler.cpp", "gateway/src/adapters/http/read-handlers.cpp",
               "gateway/src/adapters/http/tags-handlers.cpp", "gateway/src/adapters/http/assets.cpp",
-              "gateway/src/adapters/s7/callbacks.cpp", "gateway/src/core/snapshot.cpp",
+              "gateway/src/adapters/s7/callbacks.cpp",
               "gateway/src/adapters/websocket/WebSocketAdapter.cpp",
               "gateway/src/adapters/websocket/delta-push.cpp",
               "gateway/src/adapters/websocket/client-messages.cpp",

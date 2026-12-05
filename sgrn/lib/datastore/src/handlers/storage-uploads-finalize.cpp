@@ -63,6 +63,44 @@ static Task<void> rollbackEncryptedUpload(sgrn::datastore::plugins::aws::S3Clien
     co_await db->execSqlCoro("DELETE FROM storage.objects WHERE id = $1", object_id);
 }
 
+namespace
+{
+
+constexpr char kSegmentQuery[] = "SELECT uc.object_id, o.key "
+                                 "FROM storage.upload_chunks uc "
+                                 "JOIN storage.objects o ON o.id = uc.object_id "
+                                 "WHERE uc.upload_id = $1 AND uc.object_id IS NOT NULL";
+
+/// Parses the "pending/<upload_id>/<seg_idx>" object rows into seg_idx -> object_id.
+std::map<int32_t, int64_t> parseExistingSegments(const drogon::orm::Result& t_seg_rows) {
+    std::map<int32_t, int64_t> existing_segs;
+    for (const ExistingSegmentRow& row : sgrn::orm::fromResult<ExistingSegmentRow, kSegmentQuery>(t_seg_rows)) {
+        const std::string& key = row.key;
+        const int64_t oid = row.object_id;
+        const size_t slash = key.rfind('/');
+        if (slash != std::string::npos) {
+            try {
+                existing_segs.emplace(std::stoi(key.substr(slash + 1)), oid);
+            } catch (...) {
+            }
+        }
+    }
+    return existing_segs;
+}
+
+/// Joins the session's target directory and filename into the virtual path.
+std::string buildVirtualFilePath(const std::string& t_target_path, const std::string& t_filename) {
+    if (t_target_path.empty() || t_target_path == "/")
+        return "/" + t_filename;
+    std::string path = t_target_path;
+    if (path.back() != '/')
+        path += '/';
+    path += t_filename;
+    return path;
+}
+
+} // namespace
+
 Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequestPtr tsp_req) {
     DEBUG_HTTP_REQUEST(tsp_req, "handleCompleteUploadSession");
     const std::string upload_id = uploadIdFromRequest(tsp_req, UploadIdSource::JsonBody);
@@ -135,24 +173,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
         const std::string bucket = live_cfg.default_bucket;
 
         // -- 3. Collect already-flushed segments from DB
-        static constexpr char kSegmentQuery[] = "SELECT uc.object_id, o.key "
-                                                "FROM storage.upload_chunks uc "
-                                                "JOIN storage.objects o ON o.id = uc.object_id "
-                                                "WHERE uc.upload_id = $1 AND uc.object_id IS NOT NULL";
         drogon::orm::Result seg_rows = co_await db->execSqlCoro(kSegmentQuery, upload_id);
-
-        std::map<int32_t, int64_t> existing_segs;
-        for (const ExistingSegmentRow& row : sgrn::orm::fromResult<ExistingSegmentRow, kSegmentQuery>(seg_rows)) {
-            const std::string& key = row.key;
-            const int64_t oid = row.object_id;
-            const size_t slash = key.rfind('/');
-            if (slash != std::string::npos) {
-                try {
-                    existing_segs.emplace(std::stoi(key.substr(slash + 1)), oid);
-                } catch (...) {
-                }
-            }
-        }
+        std::map<int32_t, int64_t> existing_segs = parseExistingSegments(seg_rows);
 
         // -- 4. Flush remaining compressed bytes (zstd endStream)
         if (state->server_compressed && state->cstream) {
@@ -300,10 +322,18 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
                 co_return createTypedResponse(BackendErrorResponse{"Failed to upload ciphertext to storage", k500InternalServerError});
             }
 
-            for (const auto& [old_seg_idx, old_obj_id] : existing_segs) {
-                std::string prov_key = "pending/" + upload_id + "/" + std::to_string(old_seg_idx);
-                co_await s3->deleteFile(bucket, prov_key);
-                co_await db->execSqlCoro("DELETE FROM storage.objects WHERE id = $1", old_obj_id);
+            if (!existing_segs.empty()) {
+                std::vector<std::string> prov_keys;
+                std::vector<int64_t> old_ids;
+                prov_keys.reserve(existing_segs.size());
+                old_ids.reserve(existing_segs.size());
+                for (const auto& [old_seg_idx, old_obj_id] : existing_segs) {
+                    prov_keys.push_back("pending/" + upload_id + "/" + std::to_string(old_seg_idx));
+                    old_ids.push_back(old_obj_id);
+                }
+                (void)co_await s3->deleteFiles(bucket, std::move(prov_keys));
+                co_await sgrn::datastore::core::execSqlCoroVec(
+                    db, "DELETE FROM storage.objects WHERE id = ANY($1::bigint[])", {sgrn::datastore::core::pgBigintArray(old_ids)});
             }
 
             std::string ct_sha;
@@ -323,45 +353,70 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
                 comp_lvl);
             final_segments.emplace_back(0, sgrn::orm::fromRowByName<ObjectIdRow>(obj_res[0]).id);
         } else {
+            // Resolve every dedup candidate in one round-trip: final keys are
+            // deterministic ("uploads/<hash>/<part>"), so the old per-part
+            // SELECT is unnecessary.
+            std::vector<std::string> final_keys;
+            final_keys.reserve(existing_segs.size());
+            for (size_t i = 0; i < existing_segs.size(); ++i)
+                final_keys.push_back("uploads/" + file_hash + "/" + std::to_string(i));
+
+            std::unordered_map<std::string, int64_t> dedup_by_key;
+            if (!final_keys.empty()) {
+                drogon::orm::Result dedup_rows = co_await sgrn::datastore::core::execSqlCoroVec(db,
+                    "SELECT id, key FROM storage.objects WHERE bucket = $1 AND key = ANY($2::text[])",
+                    {bucket, sgrn::datastore::core::pgTextArray(final_keys)});
+                dedup_by_key.reserve(dedup_rows.size() * 2 + 16);
+                for (const drogon::orm::Row& row : dedup_rows)
+                    dedup_by_key.emplace(row["key"].as<std::string>(), row["id"].as<int64_t>());
+            }
+
+            // Defer S3 deletes / row deletes / hash stamping until the whole
+            // part loop has succeeded; each is then a single batched call.
+            std::vector<std::string> prov_keys_to_delete;
+            std::vector<int64_t> old_ids_to_delete;
+            std::vector<int64_t> final_ids_to_stamp;
+            prov_keys_to_delete.reserve(existing_segs.size());
+            old_ids_to_delete.reserve(existing_segs.size());
+            final_ids_to_stamp.reserve(existing_segs.size());
+
             int32_t part_idx = 0;
             for (const auto& [old_seg_idx, old_obj_id] : existing_segs) {
-                std::string prov_key = "pending/" + upload_id + "/" + std::to_string(old_seg_idx);
-                std::string final_key = "uploads/" + file_hash + "/" + std::to_string(part_idx);
-
-                drogon::orm::Result dedup_rows =
-                    co_await db->execSqlCoro("SELECT id FROM storage.objects WHERE bucket = $1 AND key = $2", bucket, final_key);
+                const std::string prov_key = "pending/" + upload_id + "/" + std::to_string(old_seg_idx);
+                const std::string& final_key = final_keys[static_cast<size_t>(part_idx)];
 
                 int64_t final_obj_id = 0;
-                if (!dedup_rows.empty()) {
-                    final_obj_id = sgrn::orm::fromRowByName<ObjectIdRow>(dedup_rows[0]).id;
-                    co_await s3->deleteFile(bucket, prov_key);
-                    co_await db->execSqlCoro("DELETE FROM storage.objects WHERE id = $1", old_obj_id);
+                auto dedup_it = dedup_by_key.find(final_key);
+                if (dedup_it != dedup_by_key.end()) {
+                    final_obj_id = dedup_it->second;
+                    prov_keys_to_delete.push_back(prov_key);
+                    old_ids_to_delete.push_back(old_obj_id);
                 } else {
                     Result<void, BackendError> copy_res = co_await s3->copyFile(bucket, prov_key, bucket, final_key);
                     CO_RETURN_IF(copy_res.hasError(),
                         createTypedResponse(BackendErrorResponse{
                             fmt::format("Failed to rename segment {}: {}", part_idx, copy_res.error().message), k500InternalServerError}));
-                    co_await s3->deleteFile(bucket, prov_key);
-                    co_await db->execSqlCoro(
-                        "UPDATE storage.objects SET key = $1, sha512 = $2 WHERE id = $3", final_key, file_hash, old_obj_id);
+                    prov_keys_to_delete.push_back(prov_key);
+                    co_await db->execSqlCoro("UPDATE storage.objects SET key = $1 WHERE id = $2", final_key, old_obj_id);
                     final_obj_id = old_obj_id;
                 }
-                co_await db->execSqlCoro("UPDATE storage.objects SET sha512 = $1 WHERE id = $2", file_hash, final_obj_id);
+                final_ids_to_stamp.push_back(final_obj_id);
                 final_segments.emplace_back(part_idx, final_obj_id);
                 ++part_idx;
             }
+
+            if (!prov_keys_to_delete.empty())
+                (void)co_await s3->deleteFiles(bucket, std::move(prov_keys_to_delete));
+            if (!old_ids_to_delete.empty())
+                co_await sgrn::datastore::core::execSqlCoroVec(db, "DELETE FROM storage.objects WHERE id = ANY($1::bigint[])",
+                    {sgrn::datastore::core::pgBigintArray(old_ids_to_delete)});
+            if (!final_ids_to_stamp.empty())
+                co_await sgrn::datastore::core::execSqlCoroVec(db, "UPDATE storage.objects SET sha512 = $1 WHERE id = ANY($2::bigint[])",
+                    {file_hash, sgrn::datastore::core::pgBigintArray(final_ids_to_stamp)});
         }
 
         // -- 7. Write DB records (only after all S3 operations confirmed)
-        std::string virtual_file_path;
-        if (target_path.empty() || target_path == "/") {
-            virtual_file_path = "/" + filename;
-        } else {
-            virtual_file_path = target_path;
-            if (virtual_file_path.back() != '/')
-                virtual_file_path += '/';
-            virtual_file_path += filename;
-        }
+        const std::string virtual_file_path = buildVirtualFilePath(target_path, filename);
 
         Result<std::optional<int64_t>, BackendError> dir_res = co_await services::storage::helpers::resolveDirectoryPath(
             db, owner_user, owner_service, owner_session, virtual_file_path, domain_str);

@@ -930,7 +930,8 @@ begin
   if tg_op <> 'DELETE' then
     -- actor byte + entry caps
     if v_user_id is not null then
-      select total_virtual_size, storage_limit, total_entry_count, entry_count_limit
+      select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0),
+             storage_limit, total_entry_count, entry_count_limit
       into v_usage, v_limit, v_entry_count, v_entry_limit
       from core.users where id = v_user_id;
 
@@ -940,7 +941,8 @@ begin
                 detail  = format('Actor limit: %s, Current: %s', v_limit, coalesce(v_usage, 0));
       end if;
     elsif v_service_id is not null then
-      select total_virtual_size, storage_limit, total_entry_count, entry_count_limit
+      select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0),
+             storage_limit, total_entry_count, entry_count_limit
       into v_usage, v_limit, v_entry_count, v_entry_limit
       from core.automated_services where id = v_service_id;
 
@@ -953,7 +955,8 @@ begin
 
     -- organisation byte cap (covers actor-owned and domain-namespace rows)
     if v_org is not null then
-      select total_virtual_size, storage_limit
+      select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0),
+             storage_limit
       into v_org_usage, v_org_limit
       from core.organisations where name = v_org;
 
@@ -970,7 +973,8 @@ begin
       select storage_limit into v_limit from core.domains where id = v_domain_id;
 
       if v_limit is not null then
-        select virtual_size into v_usage from storage.domain_usage(v_domain_id);
+        select u.virtual_size + coalesce((select i.virtual_size from indexing.domain_index_usage(v_domain_id) i), 0)
+          into v_usage from storage.domain_usage(v_domain_id) u;
 
         if coalesce(v_usage, 0) > v_limit then
           raise exception 'Domain storage quota exceeded'

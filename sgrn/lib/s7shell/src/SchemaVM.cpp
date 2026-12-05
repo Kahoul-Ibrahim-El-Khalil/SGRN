@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cstring>
 #include <unordered_set>
+#include <vector>
 
 #include <fmt/color.h>
 #include <fmt/format.h>
@@ -41,11 +42,29 @@ ScriptS7Connection* p_g_active_connection = nullptr;
 
 // ── Generic getters: decode from ScriptDataBlock buffer ──────────────────────
 
+namespace
+{
+// Reusable per-thread codec scratch. A getter/setter touches one field at a
+// time (a scalar or a STRING[n]); keeping the staging buffer thread-local
+// removes a heap allocation from every field access in the soft-PLC scan
+// loop. AngelScript invokes the generic callbacks serially on one engine, so
+// the buffer is never live across two concurrent codec calls.
+thread_local std::vector<uint8_t> t_field_scratch;
+
+uint8_t* fieldScratch(size_t t_size) {
+    if (t_field_scratch.size() < t_size)
+        t_field_scratch.resize(t_size);
+    if (t_size > 0)
+        std::memset(t_field_scratch.data(), 0, t_size);
+    return t_field_scratch.data();
+}
+} // namespace
+
 static s7codec::DecodedValue decodeFromLiveMemory(ScriptDataBlock* tp_db, FieldMeta* tp_meta) {
     size_t span = s7codec::typeSpanBytes(tp_meta->s7type, tp_meta->count).value_or(0);
-    std::vector<uint8_t> tmp(span, 0);
-    tp_db->readFieldFromMemory(tp_meta->abs_offset, tmp.data(), span);
-    return s7codec::decodeScalar(tp_meta->s7type, s7codec::ReadBuffer{tmp.data(), span},
+    uint8_t* tmp = fieldScratch(span);
+    tp_db->readFieldFromMemory(tp_meta->abs_offset, tmp, span);
+    return s7codec::decodeScalar(tp_meta->s7type, s7codec::ReadBuffer{tmp, span},
         s7codec::DecodeOptions{//
             .endian = tp_meta->endian,
             .bit_offset = s7codec::BitOffset{static_cast<uint8_t>(tp_meta->bit_index)},
@@ -170,14 +189,14 @@ static void GenericFieldSetter_int(asIScriptGeneric* tp_gen) {
         val = static_cast<int32_t>(tp_gen->GetArgDWord(0));
 
     uint32_t span = static_cast<uint32_t>(s7codec::typeSpanBytes(p_meta->s7type, p_meta->count).value_or(8));
-    std::vector<uint8_t> tmp(span, 0);
+    uint8_t* tmp = fieldScratch(span);
     auto dv = s7codec::DecodedValue::makeSigned(static_cast<int64_t>(val));
-    s7codec::encodeScalar(dv, p_meta->s7type, s7codec::WriteBuffer{tmp.data(), tmp.size()},
+    s7codec::encodeScalar(dv, p_meta->s7type, s7codec::WriteBuffer{tmp, span},
         s7codec::EncodeOptions{//
             .endian = p_meta->endian,
             .bit_offset = s7codec::BitOffset{static_cast<uint8_t>(p_meta->bit_index)},
             .string_capacity = s7codec::StringCapacity{static_cast<uint32_t>(p_meta->count)}});
-    p_db->writeFieldToMemory(p_meta->abs_offset, tmp.data(), tmp.size());
+    p_db->writeFieldToMemory(p_meta->abs_offset, tmp, span);
 }
 
 static void GenericFieldSetter_int64(asIScriptGeneric* tp_gen) {
@@ -185,14 +204,14 @@ static void GenericFieldSetter_int64(asIScriptGeneric* tp_gen) {
     auto* p_meta = static_cast<FieldMeta*>(tp_gen->GetAuxiliary());
     int64_t val = static_cast<int64_t>(tp_gen->GetArgQWord(0));
     uint32_t span = static_cast<uint32_t>(s7codec::typeSpanBytes(p_meta->s7type, p_meta->count).value_or(8));
-    std::vector<uint8_t> tmp(span, 0);
+    uint8_t* tmp = fieldScratch(span);
     auto dv = s7codec::DecodedValue::makeSigned(val);
-    s7codec::encodeScalar(dv, p_meta->s7type, s7codec::WriteBuffer{tmp.data(), tmp.size()},
+    s7codec::encodeScalar(dv, p_meta->s7type, s7codec::WriteBuffer{tmp, span},
         s7codec::EncodeOptions{//
             .endian = p_meta->endian,
             .bit_offset = s7codec::BitOffset{static_cast<uint8_t>(p_meta->bit_index)},
             .string_capacity = s7codec::StringCapacity{static_cast<uint32_t>(p_meta->count)}});
-    p_db->writeFieldToMemory(p_meta->abs_offset, tmp.data(), tmp.size());
+    p_db->writeFieldToMemory(p_meta->abs_offset, tmp, span);
 }
 
 static void GenericFieldSetter_bool(asIScriptGeneric* tp_gen) {
@@ -218,7 +237,7 @@ static void GenericFieldSetter_string(asIScriptGeneric* tp_gen) {
     const std::string& val = *static_cast<const std::string*>(tp_gen->GetArgAddress(0));
     uint32_t span = static_cast<uint32_t>(
         s7codec::typeSpanBytes(p_meta->s7type, p_meta->string_capacity > 0 ? p_meta->string_capacity : p_meta->count).value_or(0));
-    std::vector<uint8_t> tmp(static_cast<size_t>(span), 0);
+    uint8_t* tmp = fieldScratch(static_cast<size_t>(span));
 
     s7codec::DecodedValue dv;
     if (p_meta->s7type == s7codec::Type::Char || p_meta->s7type == s7codec::Type::WChar) {
@@ -232,7 +251,7 @@ static void GenericFieldSetter_string(asIScriptGeneric* tp_gen) {
     // encode needs the CHARACTER capacity N, not 1. Use string_capacity which
     // was stored as N from the schema parser.
     uint32_t max_chars = p_meta->string_capacity > 0 ? p_meta->string_capacity : p_meta->count;
-    auto status = s7codec::encodeScalar(dv, p_meta->s7type, s7codec::WriteBuffer{tmp.data(), tmp.size()},
+    auto status = s7codec::encodeScalar(dv, p_meta->s7type, s7codec::WriteBuffer{tmp, static_cast<size_t>(span)},
         s7codec::EncodeOptions{//
             .endian = p_meta->endian,
             .bit_offset = s7codec::BitOffset{static_cast<uint8_t>(p_meta->bit_index)},
@@ -240,7 +259,7 @@ static void GenericFieldSetter_string(asIScriptGeneric* tp_gen) {
     if (!status.has_value()) {
         fmt::print(stderr, "[SchemaVM] string encode failed for '{}': {}\n", p_meta->path, s7codec::toString(status.error()));
     }
-    p_db->writeFieldToMemory(p_meta->abs_offset, tmp.data(), tmp.size());
+    p_db->writeFieldToMemory(p_meta->abs_offset, tmp, static_cast<size_t>(span));
 }
 
 // ── S7 type → AS type mapping ────────────────────────────────────────────────
@@ -311,20 +330,20 @@ static const char* s7TypeToAS(s7codec::Type t_t) {
 
 // ── Generic UDT / FieldProxy Getters and Setters ─────────────────────────────
 
-static std::string getUdtFieldName(asIScriptGeneric* tp_gen) {
-    return *static_cast<std::string*>(tp_gen->GetAuxiliary());
+static const std::string& getUdtFieldName(asIScriptGeneric* tp_gen) {
+    return *static_cast<const std::string*>(tp_gen->GetAuxiliary());
 }
 
 static void GenericUDTFieldGetter_proxy(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     auto* p_sub_proxy = p_proxy->index(field_name);
     tp_gen->SetReturnAddress(p_sub_proxy);
 }
 
 static void GenericUDTFieldGetter_float(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     auto* p_sub_proxy = p_proxy->index(field_name);
     tp_gen->SetReturnFloat(p_sub_proxy->toFloat());
     p_sub_proxy->release();
@@ -332,7 +351,7 @@ static void GenericUDTFieldGetter_float(asIScriptGeneric* tp_gen) {
 
 static void GenericUDTFieldSetter_float(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     float val = tp_gen->GetArgFloat(0);
     auto* p_sub_proxy = p_proxy->index(field_name);
     p_sub_proxy->assignFloat(val);
@@ -341,7 +360,7 @@ static void GenericUDTFieldSetter_float(asIScriptGeneric* tp_gen) {
 
 static void GenericUDTFieldGetter_double(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     auto* p_sub_proxy = p_proxy->index(field_name);
     tp_gen->SetReturnDouble(p_sub_proxy->toDouble());
     p_sub_proxy->release();
@@ -349,7 +368,7 @@ static void GenericUDTFieldGetter_double(asIScriptGeneric* tp_gen) {
 
 static void GenericUDTFieldSetter_double(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     double val = tp_gen->GetArgDouble(0);
     auto* p_sub_proxy = p_proxy->index(field_name);
     p_sub_proxy->assignDouble(val);
@@ -358,7 +377,7 @@ static void GenericUDTFieldSetter_double(asIScriptGeneric* tp_gen) {
 
 static void GenericUDTFieldGetter_bool(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     auto* p_sub_proxy = p_proxy->index(field_name);
     tp_gen->SetReturnByte(p_sub_proxy->toBool() ? 1 : 0);
     p_sub_proxy->release();
@@ -366,7 +385,7 @@ static void GenericUDTFieldGetter_bool(asIScriptGeneric* tp_gen) {
 
 static void GenericUDTFieldSetter_bool(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     bool val = tp_gen->GetArgByte(0) != 0;
     auto* p_sub_proxy = p_proxy->index(field_name);
     p_sub_proxy->assignBool(val);
@@ -375,7 +394,7 @@ static void GenericUDTFieldSetter_bool(asIScriptGeneric* tp_gen) {
 
 static void GenericUDTFieldGetter_string(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     auto* p_sub_proxy = p_proxy->index(field_name);
     auto* p_str = new std::string(p_sub_proxy->toString());
     tp_gen->SetReturnAddress(p_str);
@@ -384,7 +403,7 @@ static void GenericUDTFieldGetter_string(asIScriptGeneric* tp_gen) {
 
 static void GenericUDTFieldSetter_string(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     const std::string& val = *static_cast<const std::string*>(tp_gen->GetArgAddress(0));
     auto* p_sub_proxy = p_proxy->index(field_name);
     p_sub_proxy->assignString(val);
@@ -393,7 +412,7 @@ static void GenericUDTFieldSetter_string(asIScriptGeneric* tp_gen) {
 
 static void GenericUDTFieldGetter_dtl(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     auto* p_sub_proxy = p_proxy->index(field_name);
     auto* p_dtl_obj = new ScriptDtl();
     // toString() → val() returns JSON-quoted (e.g. "\"2024-03-18 ...\"" ).
@@ -409,7 +428,7 @@ static void GenericUDTFieldGetter_dtl(asIScriptGeneric* tp_gen) {
 
 static void GenericUDTFieldSetter_dtl(asIScriptGeneric* tp_gen) {
     auto* p_proxy = static_cast<ScriptFieldProxy*>(tp_gen->GetObject());
-    std::string field_name = getUdtFieldName(tp_gen);
+    const std::string& field_name = getUdtFieldName(tp_gen);
     auto* p_dtl_obj = static_cast<ScriptDtl*>(tp_gen->GetArgObject(0));
     auto* p_sub_proxy = p_proxy->index(field_name);
     p_sub_proxy->assignDtl(p_dtl_obj);
@@ -421,7 +440,7 @@ static void GenericUDTFieldSetter_dtl(asIScriptGeneric* tp_gen) {
 template <typename T>
 static void GenericUDTFieldGetter_int(asIScriptGeneric* gen) {
     auto* proxy = static_cast<ScriptFieldProxy*>(gen->GetObject());
-    std::string name = getUdtFieldName(gen);
+    const std::string& name = getUdtFieldName(gen);
     auto* sub = proxy->index(name);
     if constexpr (std::is_same_v<T, int8_t>)
         gen->SetReturnByte(sub->toUInt8());
@@ -445,7 +464,7 @@ static void GenericUDTFieldGetter_int(asIScriptGeneric* gen) {
 template <typename T>
 static void GenericUDTFieldSetter_int(asIScriptGeneric* gen) {
     auto* proxy = static_cast<ScriptFieldProxy*>(gen->GetObject());
-    std::string name = getUdtFieldName(gen);
+    const std::string& name = getUdtFieldName(gen);
     auto* sub = proxy->index(name);
     if constexpr (std::is_same_v<T, int8_t>)
         sub->assignInt8(static_cast<int8_t>(gen->GetArgDWord(0)));

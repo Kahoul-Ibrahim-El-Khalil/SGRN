@@ -1,5 +1,6 @@
 #include <sgrn/datastore/services/indexing.hpp>
 
+#include <drogon/orm/Exception.h>
 #include <sgrn/datastore/core/db.hpp>
 #include <sgrn/datastore/core/orm-glaze.hpp>
 #include <sgrn/datastore/crypto/key-store.hpp>
@@ -20,8 +21,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace sgrn::datastore::services::indexing
@@ -29,6 +32,31 @@ namespace sgrn::datastore::services::indexing
 
 namespace
 {
+
+// An extracted-text blob is stored in Garage under its bare content hash and
+// nothing else: the base64url SHA-512 of the text (86 chars, 88 with the two
+// '=' padding chars), no prefix and no extension. Keys of this shape cannot
+// collide with file objects (uploads/..., pending/...), and both orphan GCs
+// treat them like any other key: protected while a storage.objects row names
+// them. The guard refuses to ever write a key that is not exactly that.
+bool isBlobHashKey(std::string_view t_key) {
+    std::size_t body = t_key.size();
+    while (body > 0 && t_key[body - 1] == '=') {
+        --body;
+    }
+    const std::size_t padding = t_key.size() - body;
+    if (body != 86 || (padding != 0 && padding != 2)) {
+        return false;
+    }
+    for (std::size_t i = 0; i < body; ++i) {
+        const char c = t_key[i];
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
+}
 
 struct IdRow {
     int64_t id{0};
@@ -618,26 +646,44 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
             co_return BackendError(BackendErrorKind::Runtime, "Failed to hash extracted content");
         }
         const std::string text_sha512 = text_hash_res.value().key;
-        const std::string content_key = "indexing/content/" + text_sha512;
-        const std::string content_bucket = services::storage::currentStorageConfig().default_bucket;
-        Result<void, BackendError> content_put =
-            co_await p_s3->uploadFromMemory(content_bucket, content_key, extracted.text, "text/plain; charset=utf-8");
-        if (content_put.hasError()) {
-            co_await mark_failed("Failed to store extracted content: " + content_put.error().message);
-            co_return content_put.error();
+        if (!isBlobHashKey(text_sha512)) {
+            const std::string msg = "Extracted content hash is not a base64url SHA-512 key";
+            co_await mark_failed(msg);
+            co_return BackendError(BackendErrorKind::Runtime, msg);
         }
-        drogon::orm::Result object_row = co_await db->execSqlCoro(
-            "INSERT INTO storage.objects (bucket, key, sha512, size, original_size, upload_mode) "
-            "VALUES ($1, $2, $3, $4, $4, 'single') ON CONFLICT (bucket, key) DO UPDATE SET sha512 = excluded.sha512 "
-            "RETURNING id",
-            content_bucket, content_key, text_sha512, static_cast<int64_t>(extracted.text.size()));
-        const int64_t content_object_id = object_row[0]["id"].as<int64_t>();
+        // The Garage key IS the hash (see isBlobHashKey).
+        const std::string& content_key = text_sha512;
+        const std::string content_bucket = services::storage::currentStorageConfig().default_bucket;
 
         // 6. Persist content + mark document extracted
-        co_await db->execSqlCoro("INSERT INTO indexing.content_blobs (content_sha512, object_id, content_text, content_tsv) VALUES ($1, "
-                                 "$2, $3, to_tsvector('simple', unaccent($3))) "
-                                 "ON CONFLICT (content_sha512) DO NOTHING",
-            text_sha512, content_object_id, extracted.text);
+        //
+        // Dedup hit: the blob already exists (possibly still under a legacy
+        // 'indexing/content/' key that the cleanup job has not migrated yet).
+        // Reuse it as is - no upload, no second storage.objects row - and
+        // restart its garbage-collection grace period so the blob cannot be
+        // collected between this check and the content link below.
+        drogon::orm::Result reused_blob = co_await db->execSqlCoro(
+            "UPDATE indexing.content_blobs SET created_at = now() WHERE content_sha512 = $1 RETURNING object_id", text_sha512);
+        if (reused_blob.empty()) {
+            Result<void, BackendError> content_put =
+                co_await p_s3->uploadFromMemory(content_bucket, content_key, extracted.text, "text/plain; charset=utf-8");
+            if (content_put.hasError()) {
+                co_await mark_failed("Failed to store extracted content: " + content_put.error().message);
+                co_return content_put.error();
+            }
+            drogon::orm::Result object_row = co_await db->execSqlCoro(
+                "INSERT INTO storage.objects (bucket, key, sha512, size, original_size, upload_mode) "
+                "VALUES ($1, $2, $3, $4, $4, 'single') ON CONFLICT (bucket, key) DO UPDATE SET sha512 = excluded.sha512 "
+                "RETURNING id",
+                content_bucket, content_key, text_sha512, static_cast<int64_t>(extracted.text.size()));
+            const int64_t content_object_id = object_row[0]["id"].as<int64_t>();
+
+            co_await db->execSqlCoro(
+                "INSERT INTO indexing.content_blobs (content_sha512, object_id, content_text, content_tsv) VALUES ($1, "
+                "$2, $3, to_tsvector('simple', unaccent($3))) "
+                "ON CONFLICT (content_sha512) DO NOTHING",
+                text_sha512, content_object_id, extracted.text);
+        }
         co_await db->execSqlCoro("INSERT INTO indexing.content (document_id, content_sha512, text_blob_sha512, content_text, format_hint, "
                                  "extracted_at, extractor_ver) "
                                  "VALUES ($1, $2, $3, '', $4, now(), $5) "
@@ -662,8 +708,30 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
                                                        "          extractor_version, extracted_at::text AS extracted_at, extraction_error, "
                                                        "          $4::bigint AS text_length";
 
-        drogon::orm::Result updated = co_await db->execSqlCoro(
-            kUpdatedSummaryQuery, doc_id, content_sha512, extracted.extractor_version, static_cast<int64_t>(extracted.text.size()));
+        // Marking the document extracted prices its index (text + tsvector + GIN
+        // weight) and gates it against the owner's storage_limit together with
+        // the file bytes (trg_document_index_cost / trg_document_index_usage).
+        // The gate raises SQLSTATE 55P03. C++20 forbids co_await inside a
+        // handler, so the handler only records it and the cleanup happens below.
+        std::optional<drogon::orm::Result> updated;
+        std::optional<std::string> quota_error;
+        try {
+            updated = co_await db->execSqlCoro(
+                kUpdatedSummaryQuery, doc_id, content_sha512, extracted.extractor_version, static_cast<int64_t>(extracted.text.size()));
+        } catch (const drogon::orm::SqlError& ex) {
+            if (std::string_view(ex.sqlState()) != "55P03") {
+                throw;
+            }
+            quota_error = ex.what();
+        }
+        if (quota_error.has_value()) {
+            // Drop the content link so the blob becomes unreferenced and the
+            // cleanup job reclaims it (Garage object included).
+            co_await db->execSqlCoro("DELETE FROM indexing.content WHERE document_id = $1", doc_id);
+            const std::string msg = "Index storage quota exceeded: " + *quota_error;
+            co_await mark_failed(msg);
+            co_return BackendError(BackendErrorKind::Database, msg);
+        }
         co_await db->execSqlCoro("UPDATE indexing.jobs SET status = 'completed', locked_at = NULL, last_error = NULL, completed_at = now() "
                                  "WHERE job_type = 'index_file' AND file_id = $1",
             t_file_id);
@@ -671,7 +739,7 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
             "SELECT pg_notify('sgrn_indexing_jobs', json_build_object('file_id',$1::bigint,'status','completed')::text)", t_file_id);
         IndexingEventHub::instance().publishRefresh();
 
-        co_return sgrn::orm::fromRow<IndexedDocumentSummary, kExistingSummaryQuery>(updated[0]);
+        co_return sgrn::orm::fromRow<IndexedDocumentSummary, kExistingSummaryQuery>((*updated)[0]);
     } catch (const std::exception& ex) {
         co_return BackendError(BackendErrorKind::Database, ex.what());
     }

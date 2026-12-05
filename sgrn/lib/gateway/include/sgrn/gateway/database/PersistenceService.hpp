@@ -173,6 +173,9 @@ public:
 private:
     // -- Internal event handler --------------------------------------------
     void onTelemetryEvent(const sgrn::gateway::core::TelemetryEvent& t_event);
+    void onFullSnapshotEvent(const sgrn::gateway::core::TelemetryEvent& t_event);
+    void onBinaryEvent(const sgrn::gateway::core::TelemetryEvent& t_event, int64_t t_now);
+    void onDeltaEvent(const sgrn::gateway::core::TelemetryEvent& t_event, int64_t t_now);
 
     // -- Namespace filter ---------------------------------------------------
     bool passesFilter(twin::LeafId t_id) const;
@@ -241,7 +244,7 @@ private:
     const scl::PlcSchemaStore* schema_store_{nullptr};
 
     twin::LeafDictionary dict_;
-    std::vector<bool> allowed_by_id_;
+    std::vector<uint8_t> allowed_by_id_;
 
     sgrn::gateway::core::TelemetryBroker::SubscriberId broker_sub_id_{0};
     std::atomic<bool> active_{false};

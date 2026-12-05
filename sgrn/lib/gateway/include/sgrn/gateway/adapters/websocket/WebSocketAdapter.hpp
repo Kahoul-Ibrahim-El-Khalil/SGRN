@@ -185,6 +185,16 @@ private:
     bool sendBinaryFrame(crow::websocket::connection* tp_conn, uint16_t t_db, size_t t_offset, size_t t_size, double t_timestamp_seconds);
     void handleClientMessage(crow::websocket::connection& t_conn, const std::string& t_message);
     void handleBinaryMessage(crow::websocket::connection& t_conn, const std::string& t_message);
+
+    // One handler per inbound `command` value, dispatched by handleClientMessage.
+    void handleWriteCommand(crow::websocket::connection& t_conn, const sgrn::json::dom::Document& t_doc);
+    void handleAreaWriteCommand(crow::websocket::connection& t_conn, const sgrn::json::dom::Document& t_doc);
+    void handleSubscribeCommand(crow::websocket::connection& t_conn, const sgrn::json::dom::Document& t_doc);
+    void handleBinarySubscribeCommand(crow::websocket::connection& t_conn, const sgrn::json::dom::Document& t_doc);
+    void handleUnsubscribeCommand(crow::websocket::connection& t_conn, const sgrn::json::dom::Document& t_doc);
+    void handleBinaryUnsubscribeCommand(crow::websocket::connection& t_conn, const sgrn::json::dom::Document& t_doc);
+    void handleClearSubscriptionsCommand(crow::websocket::connection& t_conn);
+    void handleDictionaryModeCommand(crow::websocket::connection& t_conn, const sgrn::json::dom::Document& t_doc);
     /// Resolve a client's string subscriptions to contiguous leaf-id ranges
     /// using the shared dictionary. Called once at subscribe/unsubscribe time.
     void resolveLeafRanges(ClientContext& t_ctx);

@@ -26,12 +26,40 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace sgrn::s7shell::shell
 {
 
 using namespace sgrn::scl;
 using namespace ::sgrn::gateway::twin;
+
+namespace
+{
+// Per-thread staging buffers for scalar codec work. readScalar()/writeScalar()
+// run for every script-visible field access, so reusing the storage removes a
+// malloc/free pair from each one. The before-image buffer is deliberately
+// separate from the encode buffer: writeFieldToMemory() compares both at once,
+// and callers pass the encode buffer as tp_data.
+thread_local std::vector<uint8_t> t_codec_scratch;
+thread_local std::vector<uint8_t> t_before_scratch;
+
+uint8_t* codecScratch(size_t t_size) {
+    if (t_codec_scratch.size() < t_size)
+        t_codec_scratch.resize(t_size);
+    if (t_size > 0)
+        std::memset(t_codec_scratch.data(), 0, t_size);
+    return t_codec_scratch.data();
+}
+
+uint8_t* beforeScratch(size_t t_size) {
+    if (t_before_scratch.size() < t_size)
+        t_before_scratch.resize(t_size);
+    if (t_size > 0)
+        std::memset(t_before_scratch.data(), 0, t_size);
+    return t_before_scratch.data();
+}
+} // namespace
 
 static void markDirtyDiff(const ::sgrn::plcsim::runtime::PlcRuntimeSPtr& tsp_runtime, uint16_t t_db_num, size_t t_base_offset,
     const uint8_t* tp_before, const uint8_t* tp_after, size_t t_len) {
@@ -355,12 +383,12 @@ void ScriptDataBlock::writeScalar(const std::string& t_path, const s7codec::Deco
     }
 
     int sz = (loc->field->type == DataType::Bool && loc->field->count <= 1) ? 1 : ::sgrn::gateway::twin::fieldSpanSize(*loc->field);
-    std::vector<uint8_t> buf(sz, 0);
+    uint8_t* buf = codecScratch(static_cast<size_t>(sz));
 
     // Read existing bytes first to preserve other bits (especially for bit-packed BOOL arrays)
-    readFieldFromMemory(loc->abs_offset, buf.data(), sz);
+    readFieldFromMemory(loc->abs_offset, buf, sz);
 
-    auto status = s7codec::encodeScalar(t_val, loc->field->type, s7codec::WriteBuffer{buf.data(), static_cast<size_t>(sz)},
+    auto status = s7codec::encodeScalar(t_val, loc->field->type, s7codec::WriteBuffer{buf, static_cast<size_t>(sz)},
         s7codec::EncodeOptions{//
             .endian = loc->field->endianness,
             .bit_offset = s7codec::BitOffset{loc->field->bit_index},
@@ -371,7 +399,7 @@ void ScriptDataBlock::writeScalar(const std::string& t_path, const s7codec::Deco
     }
 
     // We can directly call writeFieldToMemory which handles the write and marks it dirty
-    writeFieldToMemory(loc->abs_offset, buf.data(), sz);
+    writeFieldToMemory(loc->abs_offset, buf, sz);
 }
 
 void ScriptDataBlock::writeDouble(const std::string& t_path, double t_val) {
@@ -952,9 +980,9 @@ s7codec::DecodedValue ScriptDataBlock::readScalar(const std::string& t_path) {
     }
 
     int sz = (loc->field->type == DataType::Bool && loc->field->count <= 1) ? 1 : ::sgrn::gateway::twin::fieldSpanSize(*loc->field);
-    std::vector<uint8_t> tmp(sz, 0);
-    readFieldFromMemory(loc->abs_offset, tmp.data(), sz);
-    return s7codec::decodeScalar(loc->field->type, s7codec::ReadBuffer{tmp.data(), static_cast<size_t>(sz)},
+    uint8_t* tmp = codecScratch(static_cast<size_t>(sz));
+    readFieldFromMemory(loc->abs_offset, tmp, sz);
+    return s7codec::decodeScalar(loc->field->type, s7codec::ReadBuffer{tmp, static_cast<size_t>(sz)},
         s7codec::DecodeOptions{//
             .endian = loc->field->endianness,
             .bit_offset = s7codec::BitOffset{loc->field->bit_index},
@@ -1141,8 +1169,8 @@ void ScriptDataBlock::print() const {
 }
 
 void ScriptDataBlock::writeFieldToMemory(size_t t_offset, const uint8_t* tp_data, size_t t_len) {
-    std::vector<uint8_t> tp_before(t_len, 0);
-    const auto before_res = conn_->memory_.readDbMemory(db_num_, t_offset, t_len, tp_before.data());
+    uint8_t* tp_before = beforeScratch(t_len);
+    const auto before_res = conn_->memory_.readDbMemory(db_num_, t_offset, t_len, tp_before);
     const bool have_before = !before_res.hasError();
     if (auto r = conn_->memory_.writeDbMemory(db_num_, t_offset, t_len, tp_data); !r) {
         fmt::print(stderr, "DataBlock::writeFieldToMemory: failed to write to DB{} offset={}: {}\n", db_num_, t_offset, r.error());
@@ -1150,7 +1178,7 @@ void ScriptDataBlock::writeFieldToMemory(size_t t_offset, const uint8_t* tp_data
     }
     snapshot_valid_ = true;
     if (have_before)
-        markDirtyDiff(conn_->runtime_, db_num_, t_offset, tp_before.data(), tp_data, t_len);
+        markDirtyDiff(conn_->runtime_, db_num_, t_offset, tp_before, tp_data, t_len);
     else if (conn_->runtime_)
         conn_->runtime_->markDirty(db_num_, static_cast<uint32_t>(t_offset), static_cast<uint32_t>(t_len));
 }

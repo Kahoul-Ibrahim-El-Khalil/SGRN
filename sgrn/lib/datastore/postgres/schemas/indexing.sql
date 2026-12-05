@@ -61,6 +61,9 @@ create table if not exists indexing.documents (
     extension                   text,
     size_bytes                  bigint not null default 0,
     original_size               bigint not null default 0,
+    -- Index cost meters (see section 4): billing view / physical-attributed view.
+    index_virtual_bytes         bigint not null default 0,
+    index_real_bytes            bigint not null default 0,
 
     -- Extraction lifecycle state
     extraction_status           text not null default 'pending'
@@ -111,15 +114,22 @@ create table if not exists indexing.content_blobs (
     object_id bigint not null unique references storage.objects(id) on delete restrict,
     content_text text not null default '', -- legacy fallback; new content lives in Garage
     content_tsv tsvector,
+    text_bytes bigint not null default 0,  -- logical extracted-text bytes
+    tsv_bytes bigint not null default 0,   -- tsvector bytes
     created_at timestamptz not null default now()
 );
 
-create or replace function indexing.idx_content_blob_fts_update()
+create or replace function indexing.idx_content_blob_fts_update ()
 returns trigger language plpgsql as $$
 begin
     if new.content_tsv is null then
         new.content_tsv := to_tsvector('simple', unaccent(coalesce(new.content_text, '')));
     end if;
+    new.text_bytes := coalesce(
+        nullif(octet_length(new.content_text), 0),
+        (select o.original_size from storage.objects o where o.id = new.object_id),
+        0);
+    new.tsv_bytes := coalesce(pg_column_size(new.content_tsv), 0);
     return new;
 end;
 $$;
@@ -182,6 +192,272 @@ create index if not exists idx_content_fts_gin
 
 create index if not exists idx_content_trgm_gin
     on indexing.content using gin (content_text gin_trgm_ops);
+
+-- ----------------------------------------------------------------------------
+-- 4. Index cost meters (text + index weight) and extracted-text blob cleanup
+--
+-- Three size layers already exist for files (see storage.get_file_sizes):
+--   virtual  = sum(objects.original_size) per referencing file (dedup-blind,
+--              what the customer is billed on),
+--   real     = sum(objects.size) (compressed bytes),
+-- and each indexing.documents row copies size_bytes / original_size.
+-- The index of a document is metered with the same philosophy:
+--   index_virtual_bytes  billing view, dedup-blind: every document pays the
+--                        full text + tsvector + modeled GIN weight even when
+--                        the extracted-text blob is shared between documents;
+--   index_real_bytes     physical bytes attributed to the document: the Garage
+--                        text object + the Postgres text copy + tsvector +
+--                        modeled GIN weight (company-cost view, may exceed
+--                        virtual because the text is stored twice).
+-- The truly physical, once-per-blob truth lives in indexing.content_blobs
+-- (object_id -> storage.objects.size, text_bytes, tsv_bytes), so
+--   dedup savings = sum(document index_virtual_bytes) - sum(distinct blob bytes).
+-- The meters are kept SEPARATE from total_virtual_size / total_real_size so
+-- existing storage dashboards and pricing keep their meaning; the single
+-- customer-facing storage_limit is enforced against file bytes + index bytes.
+-- ----------------------------------------------------------------------------
+create table if not exists indexing.cost_model (
+    id           boolean primary key default true check (id),
+    -- modeled GIN bytes per byte of extracted text; refreshed from the real
+    -- index footprint by indexing.refresh_cost_model() once enough data exists.
+    gin_ratio    numeric not null default 1.0 check (gin_ratio >= 0),
+    refreshed_at timestamptz
+);
+insert into indexing.cost_model (id) values (true) on conflict (id) do nothing;
+
+create or replace function indexing.refresh_cost_model () returns numeric language plpgsql as $$
+declare
+  v_text  bigint;
+  v_ratio numeric;
+begin
+  select coalesce(sum(text_bytes), 0) into v_text from indexing.content_blobs;
+  -- tiny tables are dominated by btree/page overhead: keep the previous ratio
+  if v_text < 1048576 then
+    select gin_ratio into v_ratio from indexing.cost_model;
+    return v_ratio;
+  end if;
+  v_ratio := round(pg_indexes_size('indexing.content_blobs'::regclass)::numeric / v_text, 4);
+  update indexing.cost_model set gin_ratio = v_ratio, refreshed_at = now();
+  return v_ratio;
+end;
+$$;
+
+-- Weight of one extracted-text blob as seen by ONE document (see header).
+create or replace function indexing.blob_index_cost (
+  p_blob_sha512 text,
+  out virtual_bytes bigint,
+  out real_bytes bigint
+) language plpgsql stable as $$
+declare
+  v_text  bigint;
+  v_tsv   bigint;
+  v_obj   bigint;
+  v_ratio numeric;
+  v_gin   bigint;
+begin
+  select b.text_bytes, b.tsv_bytes, coalesce(o.size, b.text_bytes)
+    into v_text, v_tsv, v_obj
+  from indexing.content_blobs b
+  left join storage.objects o on o.id = b.object_id
+  where b.content_sha512 = p_blob_sha512;
+
+  if not found then
+    virtual_bytes := 0;
+    real_bytes := 0;
+    return;
+  end if;
+
+  select gin_ratio into v_ratio from indexing.cost_model;
+  v_gin := round(v_text * coalesce(v_ratio, 1.0))::bigint;
+  virtual_bytes := v_text + v_tsv + v_gin;
+  real_bytes := v_obj + v_text + v_tsv + v_gin;
+end;
+$$;
+
+-- BEFORE: price the document when (re)extracted; zero it when it stops being
+-- an extracted document (failed / pending / superseded).
+create or replace function indexing.fill_document_index_cost () returns trigger language plpgsql as $$
+declare
+  v_blob text;
+begin
+  new.index_virtual_bytes := 0;
+  new.index_real_bytes := 0;
+  if new.extraction_status = 'extracted' then
+    select c.text_blob_sha512 into v_blob from indexing.content c where c.document_id = new.id;
+    if v_blob is not null then
+      select virtual_bytes, real_bytes into new.index_virtual_bytes, new.index_real_bytes
+        from indexing.blob_index_cost(v_blob);
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_document_index_cost on indexing.documents;
+create trigger trg_document_index_cost
+before update of extraction_status on indexing.documents
+for each row execute function indexing.fill_document_index_cost ();
+
+create index if not exists idx_doc_owner_user_extracted
+    on indexing.documents (owner_user_id) where extraction_status = 'extracted';
+create index if not exists idx_doc_owner_service_extracted
+    on indexing.documents (owner_service_id) where extraction_status = 'extracted';
+create index if not exists idx_doc_org_extracted
+    on indexing.documents (organisation) where extraction_status = 'extracted';
+create index if not exists idx_doc_domain_extracted
+    on indexing.documents (domain_id) where extraction_status = 'extracted';
+
+-- Roll the per-document weights up to the owner rows (idempotent, from scratch).
+create or replace function indexing.recompute_index_usage (
+  p_user_id int,
+  p_service_id int,
+  p_org text
+) returns void language plpgsql as $$
+begin
+  if p_user_id is not null then
+    update core.users u
+    set total_index_virtual_size = coalesce((
+          select sum(d.index_virtual_bytes) from indexing.documents d
+          where d.owner_user_id = p_user_id and d.extraction_status = 'extracted'), 0),
+        total_index_real_size = coalesce((
+          select sum(d.index_real_bytes) from indexing.documents d
+          where d.owner_user_id = p_user_id and d.extraction_status = 'extracted'), 0)
+    where u.id = p_user_id;
+  end if;
+  if p_service_id is not null then
+    update core.automated_services a
+    set total_index_virtual_size = coalesce((
+          select sum(d.index_virtual_bytes) from indexing.documents d
+          where d.owner_service_id = p_service_id and d.extraction_status = 'extracted'), 0),
+        total_index_real_size = coalesce((
+          select sum(d.index_real_bytes) from indexing.documents d
+          where d.owner_service_id = p_service_id and d.extraction_status = 'extracted'), 0)
+    where a.id = p_service_id;
+  end if;
+  if p_org is not null then
+    update core.organisations o
+    set total_index_virtual_size = coalesce((
+          select sum(d.index_virtual_bytes) from indexing.documents d
+          where d.organisation = p_org and d.extraction_status = 'extracted'), 0),
+        total_index_real_size = coalesce((
+          select sum(d.index_real_bytes) from indexing.documents d
+          where d.organisation = p_org and d.extraction_status = 'extracted'), 0)
+    where o.name = p_org;
+  end if;
+end;
+$$;
+
+-- Live index usage of a domain namespace (mirrors storage.domain_usage).
+create or replace function indexing.domain_index_usage (p_domain_id int)
+returns table (virtual_size bigint, real_size bigint)
+language sql stable as $$
+  select coalesce(sum(d.index_virtual_bytes), 0)::bigint,
+         coalesce(sum(d.index_real_bytes), 0)::bigint
+  from indexing.documents d
+  where d.domain_id = p_domain_id and d.extraction_status = 'extracted'
+$$;
+
+-- AFTER: refresh meters of every owner touched, then gate. The gate compares
+-- file bytes + index bytes with the same storage_limit that file uploads use
+-- (see storage.apply_object_owner_usage); it only fires when the document's
+-- index weight grew, so re-saving or moving a document never trips it.
+create or replace function indexing.apply_document_index_usage () returns trigger language plpgsql as $$
+declare
+  v_usage bigint;
+  v_limit bigint;
+begin
+  if tg_op <> 'INSERT' then
+    perform indexing.recompute_index_usage(old.owner_user_id, old.owner_service_id, old.organisation);
+  end if;
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  if tg_op = 'INSERT'
+     or (old.owner_user_id, old.owner_service_id, old.organisation)
+        is distinct from (new.owner_user_id, new.owner_service_id, new.organisation) then
+    perform indexing.recompute_index_usage(new.owner_user_id, new.owner_service_id, new.organisation);
+  end if;
+
+  if new.extraction_status <> 'extracted' or new.index_virtual_bytes <= 0 then
+    return new;
+  end if;
+  if tg_op = 'UPDATE' and old.extraction_status = 'extracted'
+     and new.index_virtual_bytes <= old.index_virtual_bytes then
+    return new;
+  end if;
+
+  if new.owner_user_id is not null then
+    select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0), storage_limit
+      into v_usage, v_limit from core.users where id = new.owner_user_id;
+    if v_limit is not null and coalesce(v_usage, 0) > v_limit then
+      raise exception 'Actor storage quota exceeded'
+        using errcode = '55P03',
+              detail  = format('Actor limit: %s, Current: %s (index bytes included)', v_limit, coalesce(v_usage, 0));
+    end if;
+  elsif new.owner_service_id is not null then
+    select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0), storage_limit
+      into v_usage, v_limit from core.automated_services where id = new.owner_service_id;
+    if v_limit is not null and coalesce(v_usage, 0) > v_limit then
+      raise exception 'Actor storage quota exceeded'
+        using errcode = '55P03',
+              detail  = format('Actor limit: %s, Current: %s (index bytes included)', v_limit, coalesce(v_usage, 0));
+    end if;
+  end if;
+
+  if new.organisation is not null then
+    select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0), storage_limit
+      into v_usage, v_limit from core.organisations where name = new.organisation;
+    if v_limit is not null and coalesce(v_usage, 0) > v_limit then
+      raise exception 'Organisation storage quota exceeded'
+        using errcode = '55P03',
+              detail  = format('Organisation: %s, Org limit: %s, Org current: %s (index bytes included)',
+                               new.organisation, v_limit, coalesce(v_usage, 0));
+    end if;
+  end if;
+
+  if new.domain_id is not null then
+    select storage_limit into v_limit from core.domains where id = new.domain_id;
+    if v_limit is not null then
+      select u.virtual_size + coalesce((select i.virtual_size from indexing.domain_index_usage(new.domain_id) i), 0)
+        into v_usage from storage.domain_usage(new.domain_id) u;
+      if coalesce(v_usage, 0) > v_limit then
+        raise exception 'Domain storage quota exceeded'
+          using errcode = '55P03',
+                detail  = format('Domain limit: %s, Current: %s (index bytes included)', v_limit, coalesce(v_usage, 0));
+      end if;
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_document_index_usage on indexing.documents;
+create trigger trg_document_index_usage
+after insert
+   or update of extraction_status, index_virtual_bytes, index_real_bytes,
+                owner_user_id, owner_service_id, organisation, domain_id
+   or delete
+on indexing.documents
+for each row execute function indexing.apply_document_index_usage ();
+
+-- Cleanup: when a text blob is garbage-collected, its storage.objects row must
+-- go with it. delete_object_if_unreferenced() deliberately keeps objects that
+-- are still referenced by content_blobs, so it only succeeds once this row is
+-- gone - which is exactly when this AFTER DELETE trigger calls it. Without it
+-- the object row (and therefore the Garage object, which the orphan GC treats
+-- as referenced) leaked forever.
+create or replace function indexing.cleanup_blob_object () returns trigger language plpgsql as $$
+begin
+  perform storage.delete_object_if_unreferenced(old.object_id);
+  return old;
+end;
+$$;
+
+drop trigger if exists trg_cleanup_blob_object on indexing.content_blobs;
+create trigger trg_cleanup_blob_object
+after delete on indexing.content_blobs
+for each row execute function indexing.cleanup_blob_object ();
 
 -- The API connects as the datastore role. Fresh installs must receive the
 -- same privileges as upgrade migrations, otherwise indexing fails at runtime

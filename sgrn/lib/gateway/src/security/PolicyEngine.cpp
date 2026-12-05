@@ -56,20 +56,19 @@ bool RuleTable::authorize(const RequestContext& t_ctx) const {
     if (bucket.empty())
         return !configured_protocols_.count(t_ctx.protocol);
 
-    sgrn::utils::network::NetworkResult<uint32_t> client_ipv4 = parseIpv4Strict(t_ctx.client_ip);
+    // Parsed lazily: many deployments have no CIDR-restricted rules, and the
+    // parse is pure overhead for them.
+    std::optional<sgrn::utils::network::NetworkResult<uint32_t>> client_ipv4;
 
     for (const auto& rule : bucket) {
         // IP/CIDR
         if (!rule.allow_cidrs.empty()) {
-            if (client_ipv4.hasError()) {
+            if (!client_ipv4)
+                client_ipv4.emplace(parseIpv4Strict(t_ctx.client_ip));
+            if (client_ipv4->hasError())
                 continue;
-            }
-            bool ok = false;
-            for (auto& t_c : rule.allow_cidrs)
-                if (t_c.match(client_ipv4.value())) {
-                    ok = true;
-                    break;
-                }
+            const bool ok = std::any_of(
+                rule.allow_cidrs.begin(), rule.allow_cidrs.end(), [&](const auto& t_c) { return t_c.match(client_ipv4->value()); });
             if (!ok)
                 continue;
         }
@@ -78,58 +77,28 @@ bool RuleTable::authorize(const RequestContext& t_ctx) const {
         if (!rule.any_db) {
             if (!t_ctx.db_number.has_value())
                 continue;
-            bool ok = false;
-            for (auto db : rule.allow_db_numbers)
-                if (db == *t_ctx.db_number) {
-                    ok = true;
-                    break;
-                }
-            if (!ok)
+            if (std::find(rule.allow_db_numbers.begin(), rule.allow_db_numbers.end(), *t_ctx.db_number) == rule.allow_db_numbers.end())
                 continue;
         }
 
         // Origin (HTTP/WS)
-        if (!rule.allow_origins.empty()) {
-            bool ok = false;
-            for (auto& o : rule.allow_origins)
-                if (o == t_ctx.http_origin) {
-                    ok = true;
-                    break;
-                }
-            if (!ok)
-                continue;
-        }
+        if (!rule.allow_origins.empty() &&
+            std::find(rule.allow_origins.begin(), rule.allow_origins.end(), t_ctx.http_origin) == rule.allow_origins.end())
+            continue;
 
         // Required headers — AND semantics
         if (!rule.require_headers.empty()) {
-            bool ok = true;
-            for (auto& hdr : rule.require_headers) {
-                bool found = false;
-                for (auto& ph : t_ctx.present_headers)
-                    if (ph == hdr) {
-                        found = true;
-                        break;
-                    }
-                if (!found) {
-                    ok = false;
-                    break;
-                }
-            }
+            const bool ok = std::all_of(rule.require_headers.begin(), rule.require_headers.end(), [&](const std::string& t_hdr) {
+                return std::find(t_ctx.present_headers.begin(), t_ctx.present_headers.end(), t_hdr) != t_ctx.present_headers.end();
+            });
             if (!ok)
                 continue;
         }
 
         // OPC-UA session name
-        if (!rule.allow_session_names.empty()) {
-            bool ok = false;
-            for (auto& s : rule.allow_session_names)
-                if (s == t_ctx.opc_session_name) {
-                    ok = true;
-                    break;
-                }
-            if (!ok)
-                continue;
-        }
+        if (!rule.allow_session_names.empty() && std::find(rule.allow_session_names.begin(), rule.allow_session_names.end(),
+                                                     t_ctx.opc_session_name) == rule.allow_session_names.end())
+            continue;
 
         // Field rules (Part 2)
         if (!rule.field_rules.empty()) {
@@ -137,17 +106,10 @@ bool RuleTable::authorize(const RequestContext& t_ctx) const {
                 // Request is whole-DB, but rule specifies field-level restrictions -> deny
                 continue;
             }
-            bool field_ok = false;
-            for (const auto& fr : rule.field_rules) {
-                if (sgrn::utils::strings::fieldPathMatches(fr.field_pattern, t_ctx.field_path)) {
-                    if (t_ctx.is_write && fr.allow_write)
-                        field_ok = true;
-                    else if (!t_ctx.is_write && fr.allow_read)
-                        field_ok = true;
-                    if (field_ok)
-                        break;
-                }
-            }
+            const bool field_ok = std::any_of(rule.field_rules.begin(), rule.field_rules.end(), [&](const Rule::FieldRule& t_fr) {
+                return sgrn::utils::strings::fieldPathMatches(t_fr.field_pattern, t_ctx.field_path) &&
+                       (t_ctx.is_write ? t_fr.allow_write : t_fr.allow_read);
+            });
             if (!field_ok)
                 continue; // no matching field rule found or operation not allowed
         }

@@ -6,6 +6,7 @@
 
 #include <sgrn/common/TreePath.hpp>
 #include <sgrn/gateway/twin/PlcCommand.hpp>
+#include <sgrn/gateway/twin/PlcNode.hpp>
 #include <sgrn/structures/ArenaTree.hpp>
 #include <sgrn/structures/Registry.hpp>
 #include <sgrn/types/UniversalType.hpp>
@@ -19,6 +20,7 @@
 #include <s7codec/codec.hpp>
 #include <s7codec/types.hpp>
 #include <shared_mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -33,185 +35,6 @@ using TreePathEqual = ::sgrn::common::TreePathEqual;
 using DbEntry = ::sgrn::ArenaTree::Segment;
 using LockMode = ::sgrn::ArenaTree::LockMode;
 using ScopedLock = ::sgrn::ArenaTree::SegmentLock;
-
-// ---------------------------------------------------------------------------
-// PlcNodeState — lock-free per-leaf state (split from descriptor)
-// ---------------------------------------------------------------------------
-struct PlcNodeState {
-    std::atomic<uint64_t> version_{0};
-    mutable std::atomic<bool> field_dirty_{false};
-
-    PlcNodeState() = default;
-    PlcNodeState(const PlcNodeState& o)
-        : version_(o.version_.load(std::memory_order_relaxed))
-        , field_dirty_(o.field_dirty_.load(std::memory_order_relaxed)) {
-    }
-    PlcNodeState& operator=(const PlcNodeState& o) {
-        version_.store(o.version_.load(std::memory_order_relaxed), std::memory_order_relaxed);
-        field_dirty_.store(o.field_dirty_.load(std::memory_order_relaxed), std::memory_order_relaxed);
-        return *this;
-    }
-};
-
-// ---------------------------------------------------------------------------
-// PlcNode — replaces sgrn::Symbol
-// ---------------------------------------------------------------------------
-
-/**
- * @brief Represents a symbolic PLC variable in the digital twin state.
- *
- * Replaces sgrn::Symbol. Nodes live in PlcState::nodes_ and refer to
- * their physical memory via cached_slot (a pointer into PlcArena::DbEntry).
- * Descriptor fields are copyable; state (version/dirty) lives in PlcNodeState
- * owned by PlcState and pointed to via state_ for lock-free O(depth) bumps.
- */
-struct PlcNode {
-    std::string name_;
-    sgrn::UniversalType universal_type_{sgrn::UniversalType::Unknown};
-    size_t size_{0};
-    uint16_t id_{0};
-    // Optimized Context (replaces Json::Value)
-    uint32_t offset_{0};
-    uint32_t count_{1};
-    uint32_t string_capacity_{0};
-    std::optional<double> min_val_{std::nullopt};
-    std::optional<double> max_val_{std::nullopt};
-
-    uint16_t db_number_{0};
-    uint8_t bit_index_{0};
-    s7codec::Type type_{s7codec::Type::Byte};
-    s7codec::Endian endian_{s7codec::Endian::Little};
-    bool is_dynamic_{false};
-    /// Numeric→symbolic mapping for enum-typed fields (from scl::DbField::enum_map).
-    /// Used by the JSON read paths so enums round-trip as symbolic strings.
-    std::map<int, std::string> enum_map_;
-    std::vector<PlcNode> children_;
-    std::string full_path_; // Store for collision verification in find()
-    // PlcNode struct — add after string_capacity_
-    // Cache — points into PlcArena (stable for arena lifetime)
-    mutable const DbEntry* cached_slot_{nullptr}; // REVAMP-3: DbEntry* replaces LeafDescriptor*
-
-    PlcNode* parent_{nullptr};
-
-    // Split state: owned by PlcState::state_storage_, pointed to here for
-    // O(depth) bumpVersionChain without hash lookup. Children in the
-    // descriptor tree (children_) do not have state_ (only flat nodes_ do).
-    PlcNodeState* state_{nullptr};
-
-    PlcNode() = default;
-
-    PlcNode(const PlcNode& t_other)
-        : name_(t_other.name_)
-        , universal_type_(t_other.universal_type_)
-        , size_(t_other.size_)
-        , id_(t_other.id_)
-        , offset_(t_other.offset_)
-        , count_(t_other.count_)
-        , string_capacity_(t_other.string_capacity_)
-        , db_number_(t_other.db_number_)
-        , bit_index_(t_other.bit_index_)
-        , type_(t_other.type_)
-        , endian_(t_other.endian_)
-        , is_dynamic_(t_other.is_dynamic_)
-        , enum_map_(t_other.enum_map_)
-        , children_(t_other.children_)
-        , full_path_(t_other.full_path_)
-        , cached_slot_(t_other.cached_slot_)
-        , parent_(t_other.parent_)
-        , state_(t_other.state_) {
-    }
-
-    PlcNode(PlcNode&& t_other) noexcept
-        : name_(std::move(t_other.name_))
-        , universal_type_(t_other.universal_type_)
-        , size_(t_other.size_)
-        , id_(t_other.id_)
-        , offset_(t_other.offset_)
-        , count_(t_other.count_)
-        , string_capacity_(t_other.string_capacity_)
-        , db_number_(t_other.db_number_)
-        , bit_index_(t_other.bit_index_)
-        , type_(t_other.type_)
-        , endian_(t_other.endian_)
-        , is_dynamic_(t_other.is_dynamic_)
-        , enum_map_(t_other.enum_map_)
-        , children_(std::move(t_other.children_))
-        , full_path_(std::move(t_other.full_path_))
-        , cached_slot_(t_other.cached_slot_)
-        , parent_(t_other.parent_)
-        , state_(t_other.state_) {
-    }
-
-    PlcNode& operator=(PlcNode&& t_other) noexcept {
-        if (this != &t_other) {
-            name_ = std::move(t_other.name_);
-            universal_type_ = t_other.universal_type_;
-            size_ = t_other.size_;
-            id_ = t_other.id_;
-            offset_ = t_other.offset_;
-            count_ = t_other.count_;
-            string_capacity_ = t_other.string_capacity_;
-            db_number_ = t_other.db_number_;
-            bit_index_ = t_other.bit_index_;
-            type_ = t_other.type_;
-            endian_ = t_other.endian_;
-            is_dynamic_ = t_other.is_dynamic_;
-            enum_map_ = t_other.enum_map_;
-            children_ = std::move(t_other.children_);
-            full_path_ = std::move(t_other.full_path_);
-            cached_slot_ = t_other.cached_slot_;
-            parent_ = t_other.parent_;
-            state_ = t_other.state_;
-        }
-        return *this;
-    }
-
-    PlcNode& operator=(const PlcNode& t_other) {
-        if (this != &t_other) {
-            name_ = t_other.name_;
-            universal_type_ = t_other.universal_type_;
-            size_ = t_other.size_;
-            id_ = t_other.id_;
-            offset_ = t_other.offset_;
-            count_ = t_other.count_;
-            string_capacity_ = t_other.string_capacity_;
-            db_number_ = t_other.db_number_;
-            bit_index_ = t_other.bit_index_;
-            type_ = t_other.type_;
-            endian_ = t_other.endian_;
-            is_dynamic_ = t_other.is_dynamic_;
-            enum_map_ = t_other.enum_map_;
-            children_ = t_other.children_;
-            full_path_ = t_other.full_path_;
-            cached_slot_ = t_other.cached_slot_;
-            parent_ = t_other.parent_;
-            state_ = t_other.state_;
-        }
-        return *this;
-    }
-    bool is_dirty() const { // REVAMP-4: Derived from parent DB
-        return cached_slot_ && cached_slot_->is_dirty_.load(std::memory_order_acquire);
-    }
-    void bumpVersionChain() {
-        for (PlcNode* p = this; p; p = p->parent_) {
-            if (p->state_)
-                p->state_->version_.fetch_add(1, std::memory_order_release);
-        }
-    }
-    /**
-     * @brief Recursive serialization using Glaze JSON DOM Writer.
-     *
-     * SEMANTIC NESTING & SUBTREE EXTRACTION
-     * This method provides "First-Class Nesting" by recursively projecting
-     * flat arena bytes into a structured JSON tree.
-     *   - Depth over Breadth: Handles deeply nested UDTs/Structs natively.
-     *   - Granular Access: Allows extracting any sub-path (e.g. Mixer.Pump.Motor)
-     *     without serializing the entire memory block.
-     */
-    template <typename Writer>
-    void serialize(Writer& t_writer, const ::sgrn::ArenaTree& t_arena, int t_depth = 0,
-        size_t t_extra_offset = 0) const; // REVAMP-5
-};
 
 /**
  * @brief Unified Digital Twin state for the S7 gateway.
@@ -362,18 +185,18 @@ public:
     /// correctly find overlapping ranges from aliased fields. Allocation-free.
     template <typename Fn>
     void forEachIntersectingLeaf(uint16_t t_db_number, size_t t_offset, size_t t_size, Fn&& t_fn) const {
-        std::shared_ptr<const DbFieldIndex> idx;
-        {
-            std::shared_lock<std::shared_mutex> lk(field_index_mutex_);
-            auto it = field_index_by_db_.find(t_db_number);
-            if (it == field_index_by_db_.end())
-                return;
-            idx = it->second; // cheap refcount bump; lock released right after
-        }
-        if (!idx || idx->ranges.empty())
+        // Hold the index lock for the whole walk rather than copying the
+        // shared_ptr (two atomic refcount ops on every write). t_fn must not
+        // call back into the field index; none of the in-tree callbacks do.
+        std::shared_lock<std::shared_mutex> lk(field_index_mutex_);
+        auto idx_it = field_index_by_db_.find(t_db_number);
+        if (idx_it == field_index_by_db_.end() || !idx_it->second)
+            return;
+        const DbFieldIndex& idx = *idx_it->second;
+        if (idx.ranges.empty())
             return;
 
-        const auto& ranges = idx->ranges;
+        const auto& ranges = idx.ranges;
         const size_t write_end = t_offset + t_size;
 
         // First entry with start >= write_end; everything before it has start < write_end.
@@ -390,7 +213,7 @@ public:
                 // DB is longer than max_leaf_span, so once even the longest
                 // possible leaf starting at/before `it->start` couldn't reach
                 // t_offset, nothing earlier can either.
-                if (static_cast<size_t>(it->start) + idx->max_leaf_span <= t_offset)
+                if (static_cast<size_t>(it->start) + idx.max_leaf_span <= t_offset)
                     break;
                 continue;
             }
@@ -402,17 +225,14 @@ public:
     /// O(L). Replaces a global nodes_ scan filtered by string prefix.
     template <typename Fn>
     void forEachLeaf(uint16_t t_db_number, Fn&& t_fn) const {
-        std::shared_ptr<const DbFieldIndex> idx;
-        {
-            std::shared_lock<std::shared_mutex> lk(field_index_mutex_);
-            auto it = field_index_by_db_.find(t_db_number);
-            if (it == field_index_by_db_.end())
-                return;
-            idx = it->second;
-        }
-        if (!idx)
+        // Same trade-off as forEachIntersectingLeaf(): hold the index lock
+        // instead of paying a shared_ptr refcount pair per call. t_fn must
+        // not call back into the field index.
+        std::shared_lock<std::shared_mutex> lk(field_index_mutex_);
+        auto idx_it = field_index_by_db_.find(t_db_number);
+        if (idx_it == field_index_by_db_.end() || !idx_it->second)
             return;
-        for (auto& r : idx->ranges)
+        for (auto& r : idx_it->second->ranges)
             t_fn(*r.p_node);
     }
 
@@ -426,7 +246,11 @@ public:
 
     // ── Versioning (Tier 1) ───────────────────────────────────────────────────
 
+    /// Bump the named node and every ancestor (path-based cache invalidation).
     void incrementNodeVersion(const TreePath& t_path);
+    /// Bump a single node by exact name. Used for DB roots, which have no
+    /// parent chain: one hash lookup and no TreePath allocation.
+    void incrementNodeVersion(const std::string& t_name);
     std::vector<TreePath> dirtyPathsSince(const TreePath& t_scope, uint64_t t_last_seen_version) const;
 
     std::string getJsonString(const std::string& t_path) const;
@@ -436,6 +260,11 @@ public:
      * Falls back to getJsonString() for non-scalar nodes.
      */
     std::string getScalarString(const std::string& t_path) const;
+
+    /// Scalar JSON for an already-resolved node. Skips the path parse and the
+    /// second nodes_ lookup that getScalarString(path) performs; t_array_index
+    /// < 0 means the whole node.
+    std::string getScalarString(const PlcNode& t_node, int t_array_index = -1) const;
 
     // ── Command Queue (MPSC) ──────────────────────────────────────────────────
 
@@ -463,7 +292,7 @@ public:
      * @brief Flat, leaf-id-keyed snapshot (dictionary mode)
      */
     std::string getFullSnapshotFlat(
-        const std::unordered_map<std::string, uint32_t>& t_path_to_id, const std::vector<bool>& t_allowed_by_id = {}) const;
+        const std::unordered_map<std::string, uint32_t>& t_path_to_id, std::span<const uint8_t> t_allowed_by_id = {}) const;
 
     /**
      * @brief Delta snapshot — serializes only dirty DB ranges, clears dirty marks.

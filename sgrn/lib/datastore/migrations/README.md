@@ -77,3 +77,14 @@ Canonical authorities use dots for domain hierarchy and slashes for storage
 paths. Organisation-bound users have a null domain; all other users must be
 assigned to a lower-case domain. See the datastore README for the shell's
 `@organisation-...` authority forms.
+
+`014_index_cost_meters_and_blob_cleanup.sql` adds the index-cost meters
+(`indexing.documents.index_*_bytes`, `core.*.total_index_*_size`) and makes the
+storage byte gate count file bytes plus index bytes against the one
+`storage_limit`. Owners that are now over their limit once index bytes are
+counted are not rejected by the migration; their next upload/extraction is.
+It also adds the `indexing.content_blobs` delete trigger that fixes the
+object-row leak. Extracted-text blobs are now keyed by their bare SHA-512
+(base64url); the datastore's hourly cleanup job migrates legacy
+`indexing/content/<sha512>` objects and reclaims objects leaked by the old
+garbage collector on its own - no manual Garage step.

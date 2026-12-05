@@ -533,7 +533,7 @@ sgrn::Result<RecoveryResult, std::string> recoverStateFromArchives(
 
             // Same cache-invalidation tail as the JSONL path below.
             for (const auto& name_ : t_state.getTopLevelNames()) {
-                t_state.incrementNodeVersion(TreePath::fromDotted(name_));
+                t_state.incrementNodeVersion(name_);
             }
             return result;
         }
@@ -570,7 +570,7 @@ sgrn::Result<RecoveryResult, std::string> recoverStateFromArchives(
         // Bump every DB-root version so TreeCacheEngine rebuilds the tree
         // instead of serving a pre-recovery cached JSON blob.
         for (const auto& name_ : t_state.getTopLevelNames()) {
-            t_state.incrementNodeVersion(TreePath::fromDotted(name_));
+            t_state.incrementNodeVersion(name_);
         }
         return result;
     }

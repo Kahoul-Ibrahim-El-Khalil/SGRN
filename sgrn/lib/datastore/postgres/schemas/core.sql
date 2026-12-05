@@ -25,6 +25,8 @@ create table if not exists core.organisations (
   status text not null default 'active' check (status in ('active', 'suspended', 'archived')),
   total_virtual_size bigint not null default 0,
   total_real_size bigint not null default 0,
+  total_index_virtual_size bigint not null default 0, -- extracted text + index weight (see indexing.sql)
+  total_index_real_size bigint not null default 0,
   storage_limit bigint default null, -- null = unlimited
   total_entry_count bigint not null default 0,
   entry_count_limit bigint default null,
@@ -88,6 +90,8 @@ create table if not exists core.automated_services (
   metadata jsonb not null default '{}',
   total_virtual_size bigint not null default 0,
   total_real_size bigint not null default 0,
+  total_index_virtual_size bigint not null default 0, -- extracted text + index weight (see indexing.sql)
+  total_index_real_size bigint not null default 0,
   storage_limit bigint default null,
   total_entry_count bigint not null default 0,
   entry_count_limit bigint default 10000,
@@ -123,6 +127,8 @@ create table if not exists core.users (
   can_delete_personal boolean not null default true,
   total_virtual_size bigint not null default 0,
   total_real_size bigint not null default 0,
+  total_index_virtual_size bigint not null default 0, -- extracted text + index weight (see indexing.sql)
+  total_index_real_size bigint not null default 0,
   storage_limit bigint default null,
   total_entry_count bigint not null default 0,
   entry_count_limit bigint default 10000,

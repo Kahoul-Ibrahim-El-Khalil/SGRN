@@ -120,7 +120,7 @@ Result<void, PlcMemoryError> PlcMemory::write(size_t t_offset, size_t t_size, co
     if (changed) {
         p_entry->markDirty();
 
-        p_plc_state_->incrementNodeVersion(TreePath::fromDotted(p_entry->name));
+        p_plc_state_->incrementNodeVersion(p_entry->name);
 
         p_entry->last_write_ms.store(sgrn::utils::time::nowMilliseconds(), std::memory_order_release);
 
@@ -267,7 +267,7 @@ Result<void, PlcMemoryError> PlcMemory::write(std::span<const MemorySpan> t_span
 
         touched[i]->markDirty();
 
-        p_plc_state_->incrementNodeVersion(TreePath::fromDotted(touched[i]->name));
+        p_plc_state_->incrementNodeVersion(touched[i]->name);
 
         touched[i]->last_write_ms.store(sgrn::utils::time::nowMilliseconds(), std::memory_order_release);
     }
@@ -340,7 +340,7 @@ Result<void, PlcMemoryError> PlcMemory::writeDbMemory(uint16_t t_db_number, size
     if (changed) {
         p_entry->markDirty();
 
-        p_plc_state_->incrementNodeVersion(TreePath::fromDotted(p_entry->name));
+        p_plc_state_->incrementNodeVersion(p_entry->name);
 
         p_entry->last_write_ms.store(sgrn::utils::time::nowMilliseconds(), std::memory_order_release);
 
@@ -485,7 +485,7 @@ Result<void, PlcMemoryError> PlcMemory::writeDbMemory(std::span<const DbMemorySp
             continue;
         any_changed = true;
         touched[i]->markDirty();
-        p_plc_state_->incrementNodeVersion(TreePath::fromDotted(touched[i]->name));
+        p_plc_state_->incrementNodeVersion(touched[i]->name);
         touched[i]->last_write_ms.store(sgrn::utils::time::nowMilliseconds(), std::memory_order_release);
     }
 
@@ -539,7 +539,7 @@ Result<void, PlcMemoryError> PlcMemory::writeBit(uint16_t t_db_number, size_t t_
             }
         });
 
-        p_plc_state_->incrementNodeVersion(TreePath::fromDotted(p_entry->name));
+        p_plc_state_->incrementNodeVersion(p_entry->name);
     }
 
     p_entry->markDirty();

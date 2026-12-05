@@ -118,39 +118,43 @@ std::string PlcState::getScalarString(const std::string& t_path) const {
     // PlcMemory::getFieldValue.
     if (array_index < 0 && (p_node->count_ > 1 || !p_node->children_.empty() || !p_node->cached_slot_))
         return getJsonString(base_path);
-    if (!p_node->cached_slot_)
+    return getScalarString(*p_node, array_index);
+}
+
+std::string PlcState::getScalarString(const PlcNode& t_node, int t_array_index) const {
+    if (!t_node.cached_slot_)
         return "null";
 
-    size_t byte_offset = p_node->offset_;
-    int bit_index_ = p_node->bit_index_;
-    uint32_t count_ = p_node->count_;
+    size_t byte_offset = t_node.offset_;
+    int bit_index = t_node.bit_index_;
+    uint32_t count = t_node.count_;
 
-    bool is_s7_string = (p_node->type_ == s7codec::Type::String || p_node->type_ == s7codec::Type::WString ||
-                         p_node->type_ == s7codec::Type::XString || p_node->type_ == s7codec::Type::XWString);
+    const bool is_s7_string = (t_node.type_ == s7codec::Type::String || t_node.type_ == s7codec::Type::WString ||
+                               t_node.type_ == s7codec::Type::XString || t_node.type_ == s7codec::Type::XWString);
 
-    if (array_index >= 0) {
-        if (p_node->type_ == s7codec::Type::Bool && p_node->count_ > 1) {
-            byte_offset += static_cast<size_t>(array_index / 8);
-            bit_index_ = array_index % 8;
+    if (t_array_index >= 0) {
+        if (t_node.type_ == s7codec::Type::Bool && t_node.count_ > 1) {
+            byte_offset += static_cast<size_t>(t_array_index / 8);
+            bit_index = t_array_index % 8;
         } else {
-            auto elem_size = s7codec::primitiveSize(p_node->type_);
+            auto elem_size = s7codec::primitiveSize(t_node.type_);
             if (elem_size) {
-                byte_offset += static_cast<size_t>(array_index) * static_cast<size_t>(*elem_size);
+                byte_offset += static_cast<size_t>(t_array_index) * static_cast<size_t>(*elem_size);
             }
         }
-        count_ = 0; // single element, not the whole array
+        count = 0; // single element, not the whole array
     }
 
     // For S7 strings, use string_capacity_ as max_len for decodeScalar
-    int decode_count =
-        is_s7_string ? static_cast<int>(p_node->string_capacity_ > 0 ? p_node->string_capacity_ : count_) : static_cast<int>(count_);
+    const int decode_count =
+        is_s7_string ? static_cast<int>(t_node.string_capacity_ > 0 ? t_node.string_capacity_ : count) : static_cast<int>(count);
 
-    const uint8_t* p_ptr = tree().data() + p_node->cached_slot_->offset + byte_offset;
-    size_t remaining = p_node->cached_slot_->size - byte_offset;
-    auto dv = s7codec::decodeScalar(p_node->type_, s7codec::ReadBuffer{p_ptr, remaining},
+    const uint8_t* p_ptr = tree().data() + t_node.cached_slot_->offset + byte_offset;
+    size_t remaining = t_node.cached_slot_->size - byte_offset;
+    auto dv = s7codec::decodeScalar(t_node.type_, s7codec::ReadBuffer{p_ptr, remaining},
         s7codec::DecodeOptions{//
-            .endian = p_node->endian_,
-            .bit_offset = s7codec::BitOffset{static_cast<uint8_t>(bit_index_)},
+            .endian = t_node.endian_,
+            .bit_offset = s7codec::BitOffset{static_cast<uint8_t>(bit_index)},
             .string_capacity = s7codec::StringCapacity{static_cast<uint32_t>(decode_count)}});
     if (!dv.valid())
         return "null";
@@ -161,13 +165,13 @@ std::string PlcState::getScalarString(const std::string& t_path) const {
     // Parse), the REST element-readback — can render it verbatim. The old
     // bare-token output was neither valid JSON nor consistent with
     // PlcNode::serialize, which already emitted quoted labels.
-    if (!p_node->enum_map_.empty()) {
+    if (!t_node.enum_map_.empty()) {
         const int64_t numeric = (dv.kind() == s7codec::ValueKind::UnsignedInt) ? static_cast<int64_t>(dv.u())
                                 : (dv.kind() == s7codec::ValueKind::SignedInt) ? dv.i()
                                                                                : INT64_MIN;
         if (numeric != INT64_MIN) {
-            auto it = p_node->enum_map_.find(static_cast<int>(numeric));
-            if (it != p_node->enum_map_.end()) {
+            auto it = t_node.enum_map_.find(static_cast<int>(numeric));
+            if (it != t_node.enum_map_.end()) {
                 sgrn::json::dom::StringBuffer sb;
                 sgrn::json::dom::Writer<sgrn::json::dom::StringBuffer> w(sb);
                 w.string(it->second.c_str(), static_cast<sgrn::json::dom::SizeType>(it->second.length()));
@@ -175,7 +179,7 @@ std::string PlcState::getScalarString(const std::string& t_path) const {
             }
         }
     }
-    return s7codec::formatDecodedValue(dv, p_node->type_);
+    return s7codec::formatDecodedValue(dv, t_node.type_);
 }
 
 void PlcState::pushCommand(PlcCommand t_cmd) {
@@ -249,7 +253,7 @@ std::string PlcState::getFullSnapshot() const {
 }
 
 std::string PlcState::getFullSnapshotFlat(
-    const std::unordered_map<std::string, uint32_t>& t_path_to_id, const std::vector<bool>& t_allowed_by_id) const {
+    const std::unordered_map<std::string, uint32_t>& t_path_to_id, std::span<const uint8_t> t_allowed_by_id) const {
     sgrn::json::dom::StringBuffer buffer;
     sgrn::json::dom::Writer<sgrn::json::dom::StringBuffer> writer(buffer);
 
@@ -300,15 +304,8 @@ std::string PlcState::getDeltaSnapshot(const std::vector<uint16_t>& t_filter) co
         // Zero-copy: serialize directly from arena while holding shared lock,
         // no seg_copy allocation/memcpy. Dirty is cleared while still holding
         // the lock so no write is lost between snapshot and clear.
-        std::string seg_name;
-        for (const auto& [name, seg] : tree().segments()) {
-            if (seg.get() == p_entry) {
-                seg_name = name;
-                break;
-            }
-        }
-        if (seg_name.empty())
-            continue;
+        // DbEntry carries its own segment name — no reverse scan over segments().
+        const std::string& seg_name = p_entry->name;
 
         const auto* t_node = find(seg_name);
         if (!t_node)
@@ -350,36 +347,19 @@ std::string PlcState::getDeltaSnapshotFlat(
         if (!p_entry)
             continue;
 
-        std::string seg_name;
-        for (const auto& [name, seg] : tree().segments()) {
-            if (seg.get() == p_entry) {
-                seg_name = name;
-                break;
-            }
-        }
-        if (seg_name.empty())
-            continue;
-
-        // Zero-copy: hold shared lock while walking dictionary leaves for this DB.
-        // No seg_copy, no temp_tree — serialize directly from arena.
+        // Zero-copy: hold shared lock while walking this DB's leaves. The
+        // per-DB field index is already ordered by offset, so this is O(L_db)
+        // instead of the old O(all dictionary paths) scan per dirty DB.
         std::shared_lock<std::shared_mutex> lk(p_entry->mutex_);
         if (!p_entry->is_dirty_.load(std::memory_order_acquire))
             continue;
 
-        const std::string prefix = seg_name + ".";
-        for (const auto& [path, id] : t_path_to_id) {
-            if (path.compare(0, prefix.size(), prefix) != 0)
-                continue;
+        forEachLeaf(static_cast<uint16_t>(p_entry->id), [&](PlcNode& node) {
+            auto dit = t_path_to_id.find(node.full_path_);
+            if (dit == t_path_to_id.end())
+                return;
 
-            auto it = nodes_.find(path);
-            if (it == nodes_.end() || !it->second)
-                continue;
-
-            // Only emit scalar/array leaves — skip intermediate STRUCT nodes.
-            if (!it->second->children_.empty())
-                continue;
-
-            const std::string id_str = std::to_string(id);
+            const std::string id_str = std::to_string(dit->second);
 
             // Array-of-struct leaves (e.g. "Db.towers.moisture_loading") carry
             // one value per element: the dictionary path addresses the field,
@@ -387,30 +367,23 @@ std::string PlcState::getDeltaSnapshotFlat(
             // across the parent's stride instead of element 0 alone, so no
             // element is invisible on the wire. (Primitive arrays serialize
             // natively via the node itself and never reach this branch.)
-            bool emitted_array = false;
-            const size_t dot = path.find_last_of('.');
-            if (dot != std::string::npos) {
-                auto pit = nodes_.find(path.substr(0, dot));
-                if (pit != nodes_.end() && pit->second && pit->second.get() != it->second.get() && pit->second->count_ > 1 &&
-                    !pit->second->is_dynamic_ && pit->second->size_ > 0) {
-                    const uint32_t n = pit->second->count_;
-                    const size_t stride = static_cast<size_t>(pit->second->size_);
-                    if (n <= 4096 && stride > 0 && stride <= (static_cast<size_t>(1) << 20)) {
-                        writer.key(id_str.c_str(), static_cast<sgrn::json::dom::SizeType>(id_str.size()));
-                        writer.startArray();
-                        for (uint32_t i = 0; i < n; ++i)
-                            it->second->serialize(writer, tree(), 0, i * stride);
-                        writer.endArray();
-                        emitted_array = true;
-                    }
+            const PlcNode* p_parent = node.parent_;
+            if (p_parent && p_parent->count_ > 1 && !p_parent->is_dynamic_ && p_parent->size_ > 0) {
+                const uint32_t n = p_parent->count_;
+                const size_t stride = static_cast<size_t>(p_parent->size_);
+                if (n <= 4096 && stride > 0 && stride <= (static_cast<size_t>(1) << 20)) {
+                    writer.key(id_str.c_str(), static_cast<sgrn::json::dom::SizeType>(id_str.size()));
+                    writer.startArray();
+                    for (uint32_t i = 0; i < n; ++i)
+                        node.serialize(writer, tree(), 0, i * stride);
+                    writer.endArray();
+                    return;
                 }
             }
-            if (emitted_array)
-                continue;
 
             writer.key(id_str.c_str(), static_cast<sgrn::json::dom::SizeType>(id_str.size()));
-            it->second->serialize(writer, tree(), 0, 0);
-        }
+            node.serialize(writer, tree(), 0, 0);
+        });
         p_entry->getAndClearDirty();
     }
 
@@ -428,6 +401,12 @@ void PlcState::clear() {
         std::unique_lock<std::shared_mutex> lk(field_index_mutex_);
         field_index_by_db_.clear();
     }
+}
+
+void PlcState::incrementNodeVersion(const std::string& t_name) {
+    auto it = nodes_.find(t_name);
+    if (it != nodes_.end() && it->second && it->second->state_)
+        it->second->state_->version_.fetch_add(1, std::memory_order_release);
 }
 
 void PlcState::incrementNodeVersion(const TreePath& t_path) {

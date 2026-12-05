@@ -2,6 +2,7 @@
 #include <sgrn/gateway/twin/field-update.hpp>
 #include <sgrn/utils/time.hpp>
 
+#include <array>
 #include <cstring>
 #include <open62541/types_generated.h>
 #include <s7codec/codec.hpp>
@@ -58,45 +59,49 @@ std::shared_ptr<std::vector<uint8_t>> snapshotNodeBytes(const PlcNode& t_node, c
     return bytes;
 }
 
+// Indexed by s7codec::Type — keep in the enum's declaration order
+// (s7codec/types.hpp). Types without an explicit mapping fall back to
+// UA_TYPES_INT32, matching the previous switch's default branch.
+constexpr size_t kS7TypeCount = static_cast<size_t>(s7codec::Type::Struct) + 1;
+constexpr std::array<int, kS7TypeCount> kUaTypeByS7Type = {
+    UA_TYPES_BOOLEAN, // Bool
+    UA_TYPES_BYTE,    // Byte
+    UA_TYPES_UINT16,  // Word
+    UA_TYPES_UINT32,  // DWord
+    UA_TYPES_SBYTE,   // SInt
+    UA_TYPES_INT32,   // USInt  (unmapped -> default)
+    UA_TYPES_INT16,   // Int
+    UA_TYPES_UINT16,  // UInt
+    UA_TYPES_INT32,   // DInt
+    UA_TYPES_UINT32,  // UDInt
+    UA_TYPES_INT64,   // LInt
+    UA_TYPES_UINT64,  // ULInt
+    UA_TYPES_UINT64,  // LWord
+    UA_TYPES_FLOAT,   // Real
+    UA_TYPES_DOUBLE,  // LReal
+    UA_TYPES_DOUBLE,  // Time
+    UA_TYPES_INT32,   // LTime      (unmapped -> default)
+    UA_TYPES_INT32,   // Date       (unmapped -> default)
+    UA_TYPES_STRING,  // TimeOfDay
+    UA_TYPES_INT32,   // LTimeOfDay (unmapped -> default)
+    UA_TYPES_INT32,   // DateTime   (unmapped -> default)
+    UA_TYPES_INT32,   // LDT        (unmapped -> default)
+    UA_TYPES_INT32,   // LDTL       (unmapped -> default)
+    UA_TYPES_INT32,   // DTL        (unmapped -> default)
+    UA_TYPES_SBYTE,   // Char
+    UA_TYPES_INT32,   // WChar      (unmapped -> default)
+    UA_TYPES_STRING,  // String
+    UA_TYPES_STRING,  // WString
+    UA_TYPES_STRING,  // XString
+    UA_TYPES_STRING,  // XWString
+    UA_TYPES_INT32,   // Counter    (unmapped -> default)
+    UA_TYPES_INT32,   // Timer      (unmapped -> default)
+    UA_TYPES_INT32,   // Struct     (unmapped -> default)
+};
+
 int inferUaTypeIndex(const PlcNode& t_node) {
-    switch (t_node.type_) {
-        case s7codec::Type::Bool:
-            return UA_TYPES_BOOLEAN;
-        case s7codec::Type::Byte:
-            return UA_TYPES_BYTE;
-        case s7codec::Type::Char:
-        case s7codec::Type::SInt:
-            return UA_TYPES_SBYTE;
-        case s7codec::Type::Word:
-        case s7codec::Type::UInt:
-            return UA_TYPES_UINT16;
-        case s7codec::Type::Int:
-            return UA_TYPES_INT16;
-        case s7codec::Type::DInt:
-            return UA_TYPES_INT32;
-        case s7codec::Type::DWord:
-        case s7codec::Type::UDInt:
-            return UA_TYPES_UINT32;
-        case s7codec::Type::LInt:
-            return UA_TYPES_INT64;
-        case s7codec::Type::LWord:
-        case s7codec::Type::ULInt:
-            return UA_TYPES_UINT64;
-        case s7codec::Type::Real:
-            return UA_TYPES_FLOAT;
-        case s7codec::Type::LReal:
-        case s7codec::Type::Time:
-            return UA_TYPES_DOUBLE;
-        case s7codec::Type::TimeOfDay:
-            return UA_TYPES_STRING;
-        case s7codec::Type::String:
-        case s7codec::Type::WString:
-        case s7codec::Type::XString:
-        case s7codec::Type::XWString:
-            return UA_TYPES_STRING;
-        default:
-            return UA_TYPES_INT32;
-    }
+    const size_t index = static_cast<size_t>(t_node.type_);
+    return index < kUaTypeByS7Type.size() ? kUaTypeByS7Type[index] : UA_TYPES_INT32;
 }
 
 } // namespace
@@ -122,40 +127,6 @@ FieldUpdateNotification makeFieldUpdateNotification(PlcState& t_state, const Plc
     }
 
     return note;
-}
-
-std::vector<FieldUpdateNotification> gatherTypedDirtyLeaves(PlcState& t_state, const std::string& t_segment_name, bool t_include_json) {
-    std::vector<FieldUpdateNotification> out;
-    const PlcNode* p_root = t_state.find(t_segment_name);
-    if (!p_root || !p_root->cached_slot_)
-        return out;
-
-    const DbEntry* p_entry = p_root->cached_slot_;
-    if (!p_entry->is_dirty_.load(std::memory_order_acquire))
-        return out;
-
-    const std::string prefix = t_segment_name + ".";
-    const uint64_t t_timestamp = sgrn::utils::time::nowMilliseconds();
-
-    std::shared_lock<std::shared_mutex> lk(p_entry->mutex_);
-    std::vector<uint8_t> arena_snapshot(p_entry->size);
-    std::memcpy(arena_snapshot.data(), t_state.arenaData() + p_entry->offset, p_entry->size);
-    lk.unlock();
-
-    for (auto& [path, t_node_ptr] : t_state.nodes()) {
-        if (!t_node_ptr || !t_node_ptr->state_)
-            continue;
-        auto& t_node = *t_node_ptr;
-        if (path.size() <= prefix.size() || path.compare(0, prefix.size(), prefix) != 0)
-            continue;
-        if (!t_node.children_.empty() || !t_node.cached_slot_)
-            continue;
-        // Field-level: only emit nodes whose byte range was actually touched.
-        if (!t_node.state_->field_dirty_.exchange(false, std::memory_order_acq_rel))
-            continue;
-        out.push_back(makeFieldUpdateNotification(t_state, t_node, *p_entry, path, t_timestamp, t_include_json));
-    }
-    return out;
 }
 
 std::vector<FieldUpdateNotification> gatherTypedDirtyLeavesByDb(PlcState& t_state, uint16_t t_db_number, bool t_include_json) {

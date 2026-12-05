@@ -32,8 +32,9 @@ std::shared_ptr<const std::string> TreeCacheEngine::get(const twin::TreePath& t_
     bool is_array = (node.count_ > 1 && !is_s7_string);
 
     if (node.children_.empty() && !is_array) {
-        // Scalar leaf
-        new_json = t_state.getScalarString(path_str);
+        // Scalar leaf — we already have the node, so skip the second lookup
+        // that getScalarString(path) would perform.
+        new_json = t_state.getScalarString(node);
     } else {
         // Struct or array field - use getJsonString for proper serialization
         new_json = t_state.getJsonString(path_str);

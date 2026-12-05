@@ -33,7 +33,7 @@
 
 #include <sgrn/common/S7SerializationUtils.hpp>
 #include <sgrn/gateway/twin/encoding.hpp>
-#include <sgrn/gateway/twin/path.hpp>
+#include <sgrn/gateway/twin/field-lookup.hpp>
 #include <sgrn/scl/utils.hpp>
 
 #include <algorithm>

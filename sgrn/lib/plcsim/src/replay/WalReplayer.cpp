@@ -21,8 +21,8 @@
 
 #include <sgrn/gateway/database/PersistenceService.hpp> // shared database:: WAL decode helpers
 #include <sgrn/gateway/twin/DbMemorySpan.hpp>
-#include <sgrn/gateway/twin/encoding.hpp> // twin::encodeFieldAt (JSONL path)
-#include <sgrn/gateway/twin/path.hpp>     // twin::fieldSpanSize (JSONL path)
+#include <sgrn/gateway/twin/encoding.hpp>     // twin::encodeFieldAt (JSONL path)
+#include <sgrn/gateway/twin/field-lookup.hpp> // twin::fieldSpanSize (JSONL path)
 #include <sgrn/utils/compression.hpp>
 #include <sgrn/utils/json-dom.hpp>
 #include <sgrn/utils/time.hpp>

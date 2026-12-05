@@ -92,6 +92,24 @@ std::vector<DeltaRun> diffRuns(const std::vector<uint8_t>& t_old, const std::vec
     return runs;
 }
 
+/// DBs to snapshot for one event: the single-DB leaf path (`db`) plus the
+/// multi-DB DeltaSnapshot batch (`dirty_dbs`, populated by
+/// GatewayApplication::wireTelemetry from the same dirty batch the JSON
+/// snapshot was built from). A DeltaSnapshot leaves `db` at 0, so without
+/// dirty_dbs the per-DB branch never runs for it.
+std::vector<uint16_t> collectDirtyDbs(const TelemetryEvent& t_event) {
+    std::vector<uint16_t> dbs;
+    if (t_event.db > 0)
+        dbs.push_back(t_event.db);
+    for (uint16_t db : t_event.dirty_dbs) {
+        if (db == 0)
+            continue;
+        if (std::find(dbs.begin(), dbs.end(), db) == dbs.end())
+            dbs.push_back(db);
+    }
+    return dbs;
+}
+
 } // namespace
 
 PersistenceService::PersistenceService(asio::thread_pool* tp_heavy_pool)
@@ -214,59 +232,13 @@ void PersistenceService::onTelemetryEvent(const TelemetryEvent& t_event) {
 
     // ── FullSnapshot: write an anchor line regardless of mode ────────────────
     if (t_event.type == EventType::FullSnapshot && t_event.json_value) {
-        const std::string& json = *t_event.json_value;
-        if (!json.empty() && json != "{}") {
-            ingestFullTree(json);
-        }
+        onFullSnapshotEvent(t_event);
         return;
     }
 
     // ── Binary Mode: Full DB Raw Memory Snapshot Writing ───────────────────
-    // Frames are full-DB images: readers decode fields at schema offsets and
-    // replay writes buffers at offset 0. TelemetryEvent typed payloads are
-    // per-leaf slices with no offset, so the full image is pulled through
-    // read_db_fn_ (PlcMemory) instead of using the event bytes directly.
-    const bool is_binary = (cfg_.format == "binary" || cfg_.format == "bin.zst");
-    if (is_binary) {
-        if (!current_archive_) {
-            (void)openNewArchive(t_now);
-        }
-        // DBs to snapshot for this event: the single-DB leaf path (`db`)
-        // plus the multi-DB DeltaSnapshot batch (`dirty_dbs`, populated by
-        // GatewayApplication::wireTelemetry from the same dirty batch the
-        // JSON snapshot was built from). A DeltaSnapshot leaves `db` at 0,
-        // so without dirty_dbs the per-DB branch below never runs for it.
-        std::vector<uint16_t> dbs;
-        if (t_event.db > 0)
-            dbs.push_back(t_event.db);
-        for (uint16_t db : t_event.dirty_dbs) {
-            if (db == 0)
-                continue;
-            if (std::find(dbs.begin(), dbs.end(), db) == dbs.end())
-                dbs.push_back(db);
-        }
-        if (!dbs.empty()) {
-            const uint64_t ts = t_event.timestamp > 0 ? t_event.timestamp : static_cast<uint64_t>(t_now);
-            if (read_db_fn_) {
-                for (uint16_t db : dbs) {
-                    if (!current_archive_) {
-                        (void)openNewArchive(t_now);
-                    }
-                    if (current_archive_) {
-                        writeBinaryDbImage(db, ts, t_now);
-                    }
-                }
-            } else if (current_archive_ && dbs.size() == 1 && t_event.typed_leaf.bytes && !t_event.typed_leaf.bytes->empty()) {
-                // Degraded fallback (no full-DB reader wired): anchors the
-                // per-leaf slice as-is, CRC'd over the stored bytes. Every
-                // data frame self-identifies as delta or anchor; this one is
-                // verifiable but only exact for offset-0 leaves (slices carry
-                // no offset), and it bypasses dedup/keyframe tracking.
-                writeBinaryAnchor(dbs.front(), *t_event.typed_leaf.bytes, static_cast<int64_t>(ts));
-                ++current_line_counter_;
-                maybeFlushBatch(t_now);
-            }
-        }
+    if (cfg_.format == "binary" || cfg_.format == "bin.zst") {
+        onBinaryEvent(t_event, t_now);
         return;
     }
 
@@ -278,6 +250,51 @@ void PersistenceService::onTelemetryEvent(const TelemetryEvent& t_event) {
     if (!t_event.json_value || t_event.json_value->empty())
         return;
 
+    onDeltaEvent(t_event, t_now);
+}
+
+void PersistenceService::onFullSnapshotEvent(const TelemetryEvent& t_event) {
+    const std::string& json = *t_event.json_value;
+    if (!json.empty() && json != "{}") {
+        ingestFullTree(json);
+    }
+}
+
+void PersistenceService::onBinaryEvent(const TelemetryEvent& t_event, int64_t t_now) {
+    // Frames are full-DB images: readers decode fields at schema offsets and
+    // replay writes buffers at offset 0. TelemetryEvent typed payloads are
+    // per-leaf slices with no offset, so the full image is pulled through
+    // read_db_fn_ (PlcMemory) instead of using the event bytes directly.
+    if (!current_archive_) {
+        (void)openNewArchive(t_now);
+    }
+
+    const std::vector<uint16_t> dbs = collectDirtyDbs(t_event);
+    if (!dbs.empty()) {
+        const uint64_t ts = t_event.timestamp > 0 ? t_event.timestamp : static_cast<uint64_t>(t_now);
+        if (read_db_fn_) {
+            for (uint16_t db : dbs) {
+                if (!current_archive_) {
+                    (void)openNewArchive(t_now);
+                }
+                if (current_archive_) {
+                    writeBinaryDbImage(db, ts, t_now);
+                }
+            }
+        } else if (current_archive_ && dbs.size() == 1 && t_event.typed_leaf.bytes && !t_event.typed_leaf.bytes->empty()) {
+            // Degraded fallback (no full-DB reader wired): anchors the
+            // per-leaf slice as-is, CRC'd over the stored bytes. Every
+            // data frame self-identifies as delta or anchor; this one is
+            // verifiable but only exact for offset-0 leaves (slices carry
+            // no offset), and it bypasses dedup/keyframe tracking.
+            writeBinaryAnchor(dbs.front(), *t_event.typed_leaf.bytes, static_cast<int64_t>(ts));
+            ++current_line_counter_;
+            maybeFlushBatch(t_now);
+        }
+    }
+}
+
+void PersistenceService::onDeltaEvent(const TelemetryEvent& t_event, int64_t t_now) {
     // ── PERFORMANCE NOTE: JSON Parsing and Filtering ─────────────────────────
     // The TelemetryBroker broadcasts the SAME shared_ptr<string> to all subscribers.
     // This JSON was already serialized once by PlcState::getDeltaSnapshot().
@@ -424,14 +441,14 @@ bool PersistenceService::passesFilter(twin::LeafId t_id) const {
         return true;
     if (t_id >= allowed_by_id_.size())
         return false;
-    return allowed_by_id_[t_id];
+    return allowed_by_id_[t_id] != 0;
 }
 
 void PersistenceService::rebuildAllowedByIndex() {
     allowed_by_id_.clear();
     if (dict_.path_by_id.empty())
         return;
-    allowed_by_id_.resize(dict_.path_by_id.size(), false);
+    allowed_by_id_.resize(dict_.path_by_id.size(), uint8_t{0});
 
     bool match_all = cfg_.namespaces.empty();
     for (const auto& ns : cfg_.namespaces) {
@@ -465,7 +482,7 @@ void PersistenceService::rebuildAllowedByIndex() {
                 }
             }
         }
-        allowed_by_id_[id] = passes;
+        allowed_by_id_[id] = passes ? uint8_t{1} : uint8_t{0};
     }
 }
 
