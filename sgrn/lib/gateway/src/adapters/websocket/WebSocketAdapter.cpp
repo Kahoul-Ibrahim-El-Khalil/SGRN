@@ -49,6 +49,23 @@ void WebSocketAdapter::setAreaWriteFn(AreaWriteFn t_fn) {
     area_write_fn_ = std::move(t_fn);
 }
 
+sgrn::Result<void> WebSocketAdapter::setTls(const std::string& t_cert_path, const std::string& t_key_path) {
+    RETURN_ERROR_IF(running_.load(std::memory_order_acquire), "WebSocketAdapter: cannot configure TLS while running");
+    if (auto r = northbound::NorthboundServer::validateTlsFiles(t_cert_path, t_key_path); r.hasError()) {
+        return r;
+    }
+    tls_cert_path_ = t_cert_path;
+    tls_key_path_ = t_key_path;
+    return {};
+}
+
+void WebSocketAdapter::clearTls() {
+    if (!running_.load(std::memory_order_acquire)) {
+        tls_cert_path_.clear();
+        tls_key_path_.clear();
+    }
+}
+
 sgrn::Result<void> WebSocketAdapter::start(const std::string& t_ip, uint16_t t_port, SecurityManagerSptr tsp_security_manager,
     const PlcSchemaStore* tp_registry, std::function<std::string()> t_full_snapshot_provider, BinaryReadFn t_binary_read_fn,
     BinaryWriteFn t_binary_write_fn) {
@@ -57,6 +74,12 @@ sgrn::Result<void> WebSocketAdapter::start(const std::string& t_ip, uint16_t t_p
         std::move(t_binary_write_fn));
 
     server_ = std::make_unique<northbound::NorthboundServer>();
+    if (isTlsEnabled()) {
+        if (auto r = server_->setTls(tls_cert_path_, tls_key_path_); r.hasError()) {
+            server_.reset();
+            return fmt::format("WebSocketAdapter: {}", r.error());
+        }
+    }
     registerRoutes(server_->app());
     if (auto r = server_->start(t_ip, t_port); r.hasError()) {
         server_.reset();

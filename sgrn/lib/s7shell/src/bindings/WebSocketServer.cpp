@@ -146,7 +146,8 @@ public:
         if (tag_observer_id_ == 0) {
             tag_observer_id_ = rt->addTagDirtyObserver([this](const std::string&) { onTagDirty(); });
         }
-        fmt::print(fg(fmt::color::green), "[WebSocketServer] Listening on {}:{}\n", t_ip, t_port);
+        fmt::print(
+            fg(fmt::color::green), "[WebSocketServer] Listening on {}:{}{}\n", t_ip, t_port, adapter_->isTlsEnabled() ? " (TLS/wss)" : "");
         fmt::print("  WS clients receive full twin snapshot on connect,\n");
         fmt::print("  then per-field delta frames on every dirty event.\n");
         fmt::print("  Subscribe: {{\"command\":\"subscribe\",\"db\":1}}\n");
@@ -215,6 +216,23 @@ public:
         } else {
             fmt::print(fg(fmt::color::cyan), "[WebSocketServer] Security policy loaded from {}\n", t_path);
         }
+    }
+
+    void setTls(const std::string& t_cert_path, const std::string& t_key_path) {
+        auto res = adapter_->setTls(t_cert_path, t_key_path);
+        if (res.hasError()) {
+            fmt::print(stderr, fg(fmt::color::red), "[WebSocketServer] setTls failed: {}\n", res.error());
+            if (auto* p_ctx = asGetActiveContext())
+                p_ctx->SetException(("WebSocketServer.setTls: " + res.error()).c_str());
+        }
+    }
+
+    void clearTls() {
+        adapter_->clearTls();
+    }
+
+    bool isTlsEnabled() const {
+        return adapter_->isTlsEnabled();
     }
 
 private:
@@ -302,6 +320,13 @@ Result<void, std::string> registerWebSocketServerTypes(asIScriptEngine* tp_engin
 
     SGRN_AS_REG(tp_engine->RegisterObjectMethod(
         "WebSocketServer", "void loadPolicy(const string &in)", asMETHOD(WebSocketServerWrapper, loadPolicy), asCALL_THISCALL));
+
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "WebSocketServer", "void setTls(const string &in, const string &in)", asMETHOD(WebSocketServerWrapper, setTls), asCALL_THISCALL));
+    SGRN_AS_REG(
+        tp_engine->RegisterObjectMethod("WebSocketServer", "void clearTls()", asMETHOD(WebSocketServerWrapper, clearTls), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "WebSocketServer", "bool isTlsEnabled() const", asMETHOD(WebSocketServerWrapper, isTlsEnabled), asCALL_THISCALL));
 
     return {};
 }

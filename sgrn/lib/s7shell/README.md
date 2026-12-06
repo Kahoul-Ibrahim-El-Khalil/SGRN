@@ -268,6 +268,205 @@ while (true) { sleep(10000); }
 
 ---
 
+### Use Case 11 — Low-Level Hex Inspection & Overflow-Safe Raw Writes (`S7Area` & `DataBlock`)
+
+Inspect raw DB slices and discrete I/O areas (`%I`, `%Q`, `%M`) without a schema, and write numeric literals (`0x...`, `0b...`, `0o...`, `0d...`) or byte arrays with automatic bounds and width overflow protection. Works against both live PLCs and offline `PlcRuntime` instances.
+
+```as
+// raw_inspect.as
+PlcRuntime@ rt = PlcRuntime();
+rt.registerDb(1, 32, "RawDB");
+rt.defineTag("status_word", "WORD", "%IW0");
+
+// Raw DataBlock byte-range write + fetch + hex dump
+DataBlock@ db1 = rt.db(1);
+db1.put(0, 0xABC12);              // big-endian minimal 3 bytes: 0A BC 12 at offset 0..2
+db1.put(8, {0xDE, 0xAD, 0xBE});   // explicit byte array at offset 8..10
+print(db1.get(0, 12).dump().toString());
+print(db1.dump(8, 4).toString()); // pure slice view (no extra read)
+
+// Fluent S7Area access on discrete inputs (%I / Area_PE / Area_I)
+S7Area@ inputs = rt.area("I");
+inputs.put(0, 0b10110);           // binary literal -> 0x16 at %IB0
+inputs.address("IW0").put(0d19232); // decimal literal -> 0x4B 0x20 (big-endian WORD)
+print(inputs.get(0, 4).dump().toString());
+
+// Overflow safety: writing > 0xFF into a 1-byte target fails cleanly without truncating
+inputs.address("IB0").put(0x1FF);
+if (!inputs.lastOpOk()) {
+    print("Blocked overflow: " + inputs.lastOpError());
+}
+```
+
+---
+
+### Use Case 12 — Multi-Protocol Edge Node (S7 + OPC UA + HTTP REST + WebSocket)
+
+Expose one shared `PlcRuntime` simultaneously as an S7 Soft PLC (`102`), an OPC UA server (`4840`, when built with OPC support), an HTTP REST API (`8080/data/`, `/tags/`, `/registry`), and a WebSocket flat-delta stream (`8080/ws`) while archiving changes to WAL.
+
+```as
+// edge_node.as
+PlcRuntime@ rt = PlcRuntime("plant.scl");
+
+S7Server@ s7 = S7Server(rt, "0.0.0.0", 102);
+s7.start();
+
+OpcUaServer@ ua = OpcUaServer(rt, 4840);
+ua.start();
+
+Gateway@ gw = Gateway(rt);
+gw.loadPolicy("security.as");
+gw.start("0.0.0.0", 8080);
+
+Persistence@ pers = Persistence(rt, "./wal/");
+pers.start();
+
+print("Edge node active: S7:102, OPC-UA:" + ua.getPort() + ", HTTP/WS:8080");
+while (s7.isRunning() && gw.isRunning()) {
+    sleep(1000);
+}
+```
+
+---
+
+### Use Case 13 — PG Block Backup & Asynchronous I/O (`S7Blocks` & `S7Async`)
+
+Back up a PLC Data Block to a hex file on disk and perform non-blocking area reads while a control loop continues running.
+
+```as
+// blocks_and_async.as
+S7Client@ plc = S7Client("192.168.1.10", 0, 1);
+if (!plc.isConnected()) {
+    print("Offline: " + plc.lastError());
+    return;
+}
+
+// Back up DB1 to disk via PG block upload
+S7Blocks@ blk = plc.blocks();
+if (blk.dbGetToFile(1, "./backups/db1.hex")) {
+    print("Saved DB1 backup.");
+}
+
+// Start an asynchronous read of DB2 bytes 0..63
+S7Async@ async = plc.asyncIo();
+async.beginReadDB(2, 0, 64);
+while (!async.isDone()) {
+    sleep(5);
+}
+if (async.lastOpError() == 0) {
+    print("Async DB2 hex: " + async.resultHex());
+}
+```
+
+---
+
+### Use Case 14 — TSAP Connection Tuning & PLC Control (`S7Connection` & `S7PlcControl`)
+
+Configure Snap7 transport parameters and TSAP addressing (common on LOGO! / S7-200 / CP cards), then sync the PLC clock.
+
+```as
+// tsap_and_control.as
+S7Client@ plc = S7Client("192.168.1.20", 0, 1);
+S7Connection@ conn = plc.connection();
+conn.setParamInt(Param_PDURequest, 480);
+conn.setParamInt(Param_RecvTimeout, 3000);
+
+if (conn.connectWithTsap("192.168.1.20", 0x0100, 0x0200)) {
+    print(conn.paramSummary());
+    S7PlcControl@ ctrl = plc.control();
+    ctrl.syncClockToSystem();
+    print("PLC clock synced: " + ctrl.clock());
+}
+```
+
+---
+
+### Use Case 15 — Custom Physics Simulation & Replay (`SimEngine` + `WalReplayer`)
+
+Generate deterministic synthetic telemetry with Gaussian noise (`nextNormal()`) and replay the resulting `.bin.zst` archive back into a live `PlcRuntime` + `Gateway`.
+
+```as
+// sim_and_replay.as
+SimEngine@ g_sim;
+
+void onStep(PlcRuntime@ r, double t_s, uint64 step) {
+    double speed = 1450.0 + 15.0 * sin(t_s) + 2.5 * g_sim.nextNormal();
+    r.setReal("DbTelemetry.Motor1.SpeedRPM", speed);
+}
+
+void main() {
+    PlcRuntime@ rt = PlcRuntime("plant.scl");
+    Persistence@ pers = Persistence(rt, "./sim_wal/");
+    pers.configure("./sim_wal/", "binary", "full_tree_with_anchor");
+    pers.start();
+
+    SimParams@ p = SimParams();
+    p.seed = 4219;
+    p.duration_s = 60;
+    p.timestep_ms = 100;
+
+    @g_sim = SimEngine(rt, p);
+    g_sim.onTick(@onStep);
+    g_sim.run();
+    pers.stop();
+
+    // Replay into a fresh runtime served over HTTP/WS
+    PlcRuntime@ twin = PlcRuntime("plant.scl");
+    Gateway@ gw = Gateway(twin);
+    gw.start("127.0.0.1", 8080);
+
+    WalReplayer@ rep = WalReplayer("./sim_wal/unsynced/run_latest.bin.zst", twin);
+    rep.speed(2.0); // 2x realtime
+    rep.run();
+}
+```
+
+### Use Case 16 — Standalone Edge IoT Agent (HTTPS + Datastore Sync + Async Timers + TLS Gateway)
+Run an autonomous edge daemon cleanly separated from the `gateway` binary: serve TLS-encrypted HTTP/WS locally, schedule periodic sampling and cloud uploads with async timers, forward alerts to external webhooks, and drain local WAL archives into SGRN Datastore:
+```as
+PlcRuntime@ g_rt;
+S7Client@ g_plc;
+HttpClient@ g_webhook;
+DatastoreClient@ g_ds;
+
+void pollAndSync() {
+    g_plc.PrimaryCoolant.get();
+    if (g_rt.PrimaryCoolant.getFloat("temp_pv") > 95.0f) {
+        g_webhook.post("/alerts", "{\"temp\":" + g_rt.PrimaryCoolant.get("temp_pv") + "}");
+    }
+    g_ds.syncDir("./edge_wal", "/plant-a/wal");
+}
+
+void main() {
+    @g_rt = PlcRuntime("plant.scl");
+    @g_plc = S7Client("192.168.0.10", 0, 1, 102, g_rt);
+
+    Persistence@ pers = Persistence(g_rt, "./edge_wal");
+    pers.start();
+
+    Gateway@ gw = Gateway(g_rt);
+    gw.setTls("./certs/edge.crt", "./certs/edge.key");
+    gw.start("0.0.0.0", 8443); // https://...:8443 and wss://...:8443/ws
+
+    @g_webhook = HttpClient("https://hooks.example.com");
+    g_webhook.setBearer(getEnv("WEBHOOK_TOKEN"));
+    g_webhook.setTimeout(3000);
+
+    @g_ds = DatastoreClient("https://datastore.example.com", getEnv("DS_PUB"), getEnv("DS_PRIV"));
+    g_ds.connect();
+
+    Timer@ ticker = setInterval(pollAndSync, 2000);
+    sleep(60000);
+
+    stopAllTimers();
+    pers.flush();
+    pers.stop();
+    gw.stop();
+}
+```
+
+---
+
 ## Integration Runtime CLI
 
 `s7shell` serves as a **lightweight industrial integration runtime** (similar to Bun or Node.js, but tailored for PLC & Gateway automation glue code).
@@ -286,13 +485,17 @@ s7shell emit-as ./generated/
 
 ### CLI Reference
 
-| Command / Flag            | Example                        | Description                                               |
-| ------------------------- | ------------------------------ | --------------------------------------------------------- |
-| `s7shell [script.as]`     | `s7shell main.as`              | Execute an AngelScript integration script directly        |
-| `s7shell run [script.as]` | `s7shell run main.as`          | Explicit execution subcommand (Bun-like)                  |
-| `s7shell emit-as [dir]`   | `s7shell emit-as ./generated/` | Emit `s7shell_api.as` header for Neovim / VS Code linters |
-| `-s, --schema <path>`     | `s7shell -s plant.scl main.as` | Pre-load an SCL schema before script execution            |
-| `-m, --man`               | `s7shell --man`                | Print user manual and API summary                         |
+| Command / Flag | Example | Description |
+| --- | --- | --- |
+| `s7shell` | `s7shell` | Launch interactive REPL session |
+| `s7shell [script.as...]` | `s7shell main.as` | Execute AngelScript file(s) in order |
+| `s7shell run [script.as...]` | `s7shell run main.as` | Explicit execution subcommand (Bun-like) |
+| `-f, --file <script.as>` | `s7shell -f a.as -f b.as` | AngelScript file(s) to execute in order |
+| `-s, --schema <path>` | `s7shell -s plant.scl main.as` | Pre-load an SCL/JSON/XML schema file or directory before execution |
+| `-o, --output-dir <dir>` | `s7shell -s plant.scl -o ./out` | Write compiled `registry.json` when `-s` is given |
+| `s7shell emit-as [dir]` | `s7shell emit-as ./generated/` | Emit `s7shell_api.as` header for IDEs/linters (aliases: `emit-angelscript`, `dump-as-api`, `as`; supports `-o, --output`, `-h, --help`) |
+| `-h, --help` | `s7shell --help` | Print CLI usage and the full embedded markdown reference |
+| `-m, --man` | `s7shell --man` | Print terminal-formatted (ANSI) user manual and API summary |
 
 ---
 
@@ -370,12 +573,60 @@ _Tip: Entering a bare object expression in the REPL prints it automatically. Pri
 Native representation for all standard types:
 `BOOL`, `SINT`, `USINT`, `BYTE`, `INT`, `UINT`, `WORD`, `DINT`, `UDINT`, `DWORD`, `LINT`, `ULINT`, `LWORD`, `REAL`, `LREAL`, `TIME` (ms), `LTIME` (ns), `DATE` (days), `TOD` (ms), `LTOD` (ns).
 
-### Global Utilities
+### Global Utilities, Time, Math & Filesystem
+
+#### Core & Shell Utilities
 
 ```as
-sleep(500)            // block script thread for N milliseconds (wall-clock, real wait)
-int64 t = now_ms()    // wall-clock time in milliseconds since epoch
-string env = getEnv("PLC_IP")   // read an environment variable
+print("hello")                  // also overloaded for float, double, int, uint, bool, int64, uint64
+string pretty = prettyJson(s)   // indent valid JSON; returns input unchanged if not JSON
+sleep(500)                      // block script thread for N milliseconds (wall-clock, real wait)
+int r = rand()                  // pseudo-random integer
+string env = getEnv("PLC_IP")   // read an environment variable (empty string if unset)
+clear()                         // clear terminal screen (REPL)
+timing(true)                    // toggle per-line execution timing in REPL
+help()                          // print terminal API manual (same as --man)
+```
+
+#### Time, Date & PLC Clock
+
+```as
+DTL@ ts = dtl()                              // current PlcSimClock timestamp
+DTL@ ts2 = dtl("2026-01-01 12:00:00.000000000")
+DTL myDtl;                                   // default factory initializes to current clock
+string iso = ts.toString()                   // quoted timestamp string
+string iso2 = get_dtl_now()                  // quoted current PlcSimClock DTL string
+
+int64 ms = now_ms()                          // PlcSimClock ms since Unix epoch
+int t = now_time()                           // S7 TIME (ms since midnight)
+uint tod = now_tod()                         // S7 TOD (ms since midnight)
+string s1 = formatTime(t)                    // "T#Xh_Xm_Xs_Xms"
+string s2 = formatDate(days)                 // "DATE#YYYY-MM-DD" (days since 1990-01-01)
+string s3 = formatTOD(tod)                   // "TOD#HH:MM:SS.mmm"
+int t_ms = dtlToTimeMs(ts)
+uint tod_ms = dtlToTodMs(ts)
+
+setPlcTime(2026, 6, 1, 12, 0, 0)             // freeze/set PlcSimClock local time
+advancePlcTime(1000)                         // advance PlcSimClock by delta_ms
+resetPlcTime()                               // return PlcSimClock to wall-clock time
+```
+
+#### Math Functions
+
+All trigonometric, exponential, and rounding functions provide both `double` and `float` overloads (`abs` also provides `int abs(int)`):
+
+`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)`, `sqrt`, `pow(base, exp)`, `exp`, `log`, `log10`, `floor`, `ceil`, `abs`.
+
+#### Filesystem Utilities
+
+```as
+bool writeFile(path, content)    bool appendFile(path, content)
+string readFileStr(path)         void readFile(path)           // readFile prints contents
+bool exists(path)                bool isfile(path)             bool isdir(path)
+bool mkdir(path)                 bool remove(path)             bool remove_all(path)
+string absStr(path)              void abs(path)
+string pwdStr()                  void pwd()                    bool cd(path)
+string lsStr(path = "")          void ls(path = "")
 ```
 
 ### Virtual PLC Runtime (`PlcRuntime`)
@@ -384,17 +635,39 @@ string env = getEnv("PLC_IP")   // read an environment variable
 PlcRuntime@ rt = PlcRuntime()                       // empty, load schema later
 PlcRuntime@ rt = PlcRuntime("plant.scl")            // load SCL schema on creation
 rt.loadSclSchema(path) / rt.loadJsonSchema(path) / rt.loadRegistry(path)
-rt.registerDb(num, size, name)  /  rt.registerUdt(name, size)
-rt.set(db, "field.path", "value_json")  // write field by symbolic path
-rt.get(db, "field.path")                // read field → JSON string
-rt.getJson(db)                          // dump full DB as JSON
-rt.setBit(db, byte_offset, bit, bool)   // raw bit write
-rt.hasDirty(db)                         // check if any dirty regions
-rt.DBS()                                // Introspect loaded Data Blocks (rich table)
-rt.UDTS()                               // Introspect loaded UDT definitions (rich table)
+rt.registerDb(num, size, name = "")                 // manual DB authoring
+rt.registerUdt(name, size)
+rt.addUdtField(udtName, fieldName, typeStr, offset, count = 1)
+
+DataBlock@ db = rt.db(1)                            // loopback DataBlock@ handle on this runtime
+S7Area@ area = rt.area("I")                         // fluent discrete/DB area view (or rt.address("IB0", 12))
+rt.set(db, "field.path", "value_json")              // write field by symbolic JSON value
+rt.get(db, "field.path")                            // read field → JSON string
+rt.getJson(db)                                      // dump full DB as JSON
+rt.setBit(db, byte_offset, bit_index, bool)         // raw bit write
+
+// Dotted-path convenience API ("DbName.Field.Sub"):
+rt.setReal("DbTelemetry.Motor1.SpeedRPM", 1450.0)
+rt.setBool("DbTelemetry.Motor1.Running", true)
+rt.setInt("DbTelemetry.Motor1.CycleCount", 42)
+string v = rt.getReal("DbTelemetry.Motor1.SpeedRPM")
+
+// Sync & dirty-region tracking:
+rt.hasDirty(db)                                     // check if DB has dirty regions
+rt.sync() / rt.syncDb(db)                           // re-fire dirty observers (dual-mode broadcast)
+rt.dirtySnapshot()                                  // nested delta JSON for dirty DBs ("{}" when clean)
+
+// Discrete tags (%I / %Q / %M):
+rt.defineTag("start_btn", "BOOL", "%I0.0")          // manual discrete tag row (scalar or UDT)
+rt.hasDirtyTags()
+rt.tagList() / rt.tagList("Inputs") / rt.tagTables() / rt.tagInfo("start_btn")
+
+// Introspection:
+rt.DBS()                                            // print formatted Data Block layout table
+rt.UDTS()                                           // print formatted UDT layout table
 ```
 
-> **Note**: `rt.loadSclSchema(path)` auto-injects `DataBlock@` globals; the constructor form `PlcRuntime("plant.scl")` does not (call `loadSclSchema` explicitly afterward if you want globals).
+> **Schema Pre-Scanning vs REPL**: When running a script (`s7shell script.as`), a single-line `PlcRuntime@ rt = PlcRuntime("plant.scl")` or `<var>.loadSclSchema("plant.scl")` is pre-scanned before compilation so typed `Db_<Name>@` globals (`<Name>`, `db<N>`, `<var>_<Name>`) are automatically injected. In the interactive REPL, `PlcRuntime("plant.scl")` only loads the schema into `rt` — call `rt.loadSclSchema(path)` (or start with `s7shell -s plant.scl`) to trigger global handle injection.
 
 ### Persistence & WAL Recording (`Persistence`)
 
@@ -608,12 +881,18 @@ pers.stop();    // finalise .bin.zst archive
 | `noise_level` | `double` | Fractional Gaussian noise amplitude (default `0.0`).                                       |
 | `fault`       | `string` | Named fault scenario (e.g. `"bearing_degradation"`, `"pump_cavitation"`). Empty ⟹ nominal. |
 
-#### `SimEngine` methods
+#### `SimEngine` & `SimTickFn`
 
-| Method                  | Description                                                        |
-| ----------------------- | ------------------------------------------------------------------ |
-| `SimEngine(rt, params)` | Construct bound to a `PlcRuntime` and a `SimParams`.               |
-| `run()`                 | Execute simulation loop until `duration_s` is exhausted. Blocking. |
+```as
+funcdef void SimTickFn(PlcRuntime@ rt, double t_s, uint64 step_idx);
+```
+
+| Method | Description |
+| --- | --- |
+| `SimEngine(rt, params)` | Construct bound to a `PlcRuntime` and a `SimParams`. |
+| `onTick(SimTickFn@ fn)` | Register per-step AngelScript physics callback. |
+| `run()` | Execute simulation loop until `duration_s` is exhausted. Blocking. |
+| `nextNormal() -> double` | Sample standard normal noise from the seeded PRNG. |
 
 ### Typed ML workflow without a PLC
 
@@ -670,40 +949,76 @@ replayer.run();   // frames are applied back into rt
 
 #### `WalReplayer` methods
 
-| Method              | Description                                            |
-| ------------------- | ------------------------------------------------------ |
-| `WalReplayer(path)` | Open a `.bin.zst` or `.jsonl.zst` archive.             |
+| Method | Description |
+| --- | --- |
+| `WalReplayer(path)` | Open a `.bin.zst` or `.jsonl.zst` archive. |
+| `WalReplayer(path, rt)` | Open an archive and replay frames into an existing `PlcRuntime@`. |
 | `speed(multiplier)` | Set playback rate (1.0 = realtime, 0.0 = no throttle). |
-| `run()`             | Start playback. Blocking until archive is exhausted.   |
+| `speed() -> double` | Return the current playback rate multiplier. |
+| `run() -> bool` | Start playback. Blocking until archive is exhausted. |
 
 ### Virtual PLC Server (`S7Server`)
 
-Provides a Soft PLC behavior serving the shared `PlcRuntime` to incoming connections.
+Provides a Soft PLC behavior serving the shared `PlcRuntime` to incoming S7 connections.
 
 ```as
-S7Server@ srv = S7Server(rt, "0.0.0.0")        // bind runtime to S7 server
-srv.start() / srv.stop()                       // lifecycle
+S7Server@ srv = S7Server(rt, "0.0.0.0", 102)   // port defaults to 102
+bool ok = srv.start()
+srv.stop()
 srv.isRunning() / srv.clientsCount() / srv.getCpuStatus()
+```
+
+### Virtual OPC UA Server (`OpcUaServer`)
+
+When built with OPC UA support (`SGRN_HAS_OPC`), exposes `PlcRuntime` DBs and discrete tags (`Tags` folder) over OPC UA:
+
+```as
+OpcUaServer@ ua = OpcUaServer(rt, 4840)        // port defaults to 4840
+bool ok = ua.start()
+ua.stop()
+ua.isRunning() / ua.clientsCount() / ua.getPort()
 ```
 
 ### PLC Connection (`S7Client`)
 
 ```as
-S7Client@ client = S7Client(ip, rack, slot)
-S7Client@ client = S7Client(ip, rack, slot, port, rt)  // attach to shared runtime
+S7Client@ client = S7Client(ip, rack, slot, port = 102)
+S7Client@ client = S7Client(ip, rack, slot, port, "plant.scl")  // load SCL schema on creation
+S7Client@ client = S7Client(ip, rack, slot, port, rt)           // attach to shared PlcRuntime
+
+PlcRuntime@ rt = client.runtime()
+S7SchemaStore@ sch = client.schema()                            // sch.print()
+client.loadSclSchema(path) / client.loadJsonSchema(path) / client.loadRegistry(path)
+client.registerDb(num, size, name = "") / client.registerUdt(name, size) / client.addUdtField(...)
+client.hasSchema() / client.hasRegistry()
+
 client.isConnected() / client.ping() / client.disconnect() / client.reconnect()
 client.reconnectOk() / client.reconnectWithRetry(maxAttempts = 3, delayMs = 500)
 client.lastError() / client.lastErrorCode() / client.lastOpOk() / client.clearLastError()
-client.execTime()                         // ms the last PDU/job took (-1 if unavailable)
-client.read(address) / client.write(address, hex)   // raw, unschematized access
+client.execTime()                                               // ms last PDU/job took (-1 if unavailable)
+client.setConnectionType(ConnType_PG) / client.setPort(102)
+client.connectionType() / client.port()
+
+client.read(address) / client.write(address, val)               // unschematized access (write returns void)
+client.listSymbols(filter) / client.searchSymbols(query)
+
 DataBlock@ db = client.db(42) / client.db("DBName")
+S7Area@ area  = client.area("I") / client.area(Area_PE) / client.address("IB0", 12)
 TagTable@ tags = client.tags()
-S7Connection@ conn = client.connection()   // low-level connection tuning
+client.tagGet(name) / client.tagGetReal(name) / client.tagGetInt(name) / client.tagGetBool(name)
+client.tagPut(name, val)                                        // string, double, int, or bool
+
+S7Diagnostics@ diag = client.diagnostics()
+S7PlcControl@ ctrl  = client.control()
+S7Memory@ mem       = client.memory()
+S7Blocks@ blk       = client.blocks()
+S7Async@ async      = client.asyncIo()
+S7Connection@ conn  = client.connection()
 ```
 
 ### Typed Property Accessors (Soft PLC & Field PLC)
 
-After an explicit call to `<var>.loadSclSchema(path)`, all DBs become available as **typed properties** on the `PlcRuntime` or `S7Client` object (matching schema):
+After loading a schema, all DBs become available as **typed properties** on `PlcRuntime` or `S7Client`:
 
 ```as
 rt.PrimaryCoolant.get("temp_pv")
@@ -717,16 +1032,38 @@ s7> client.PrimaryCoolant
 }
 ```
 
-### DataBlock API
+### DataBlock & TagTable API
 
 ```as
-db.get() / db.put()                       // fetch/flush the whole DB
-db.get(path) / db.put(path, val)          // single field, immediate read/write
-db.lastRequestTime() / db.lastResponseTime()  // wall-clock DTL trip stamps
-db["field.path"]  → FieldProxy@           // opIndex shorthand
-db.path("field.path")  → S7PathBatch@     // fluent access
+// DataBlock
+db.get() / db.get(bytes) / db.get(offset, size) // fetch whole DB, [0..bytes), or [offset..offset+size)
+db.put()                                        // flush dirty segments to PLC
+db.put(offset, 0xABC12)                         // raw big-endian integer write (0x/0b/0o/0d, bounds-checked)
+db.put(offset, {0xAB, 0xCD})                    // raw array<uint8> write (bounds-checked)
+db.dump() / db.dump(offset, size = 0)           // pure HexTable@ hex+ASCII view of shadow / fetched slice
+db.get(path) / db.put(path, val)                // single field: network fetch / shadow + trip (string/double/int/bool/DTL@)
+db.getReal(path) / db.getInt(path) / db.getBool(path)
+db.getRetry(path, maxRetries = 3) / db.putRetry(path, val, maxRetries = 3)
+db.lastOpOk() / db.lastOpError()
+db.lastRequestTime() / db.lastResponseTime()    // wall-clock DTL@ trip stamps
+db["field.path"]  → FieldProxy@                 // opIndex shorthand
+db.path("field.path")  → S7PathBatch@           // fluent access
 db.toJson() / db.diff() / db.number() / db.name() / db.print()
+db.registerSize(bytes) / db.addField(name, type, offset, count = 1)
+HexTable@ hex = db.hex()                        // or cast<HexTable>(db); hex.print() / hex.toString()
+
+// TagTable
+TagTable@ tags = client.tags();
+tags.get() / tags.put()                         // refresh all / flush dirty
+tags.get(name) / tags.getReal(name) / tags.getInt(name) / tags.getBool(name)
+tags.put(name, val)                             // string, double, int, or bool
+tags.getRetry(name, maxRetries = 3) / tags.putRetry(name, val, maxRetries = 3)
+tags.lastOpOk() / tags.lastOpError()
+tags.lastRequestTime() / tags.lastResponseTime()
+tags.path(name)  → S7PathBatch@
 ```
+
+> **Discrete Tags (`#TAG_TABLE`)**: Discrete tags (`%I` inputs, `%Q` outputs, `%M/%MW/%MD` merkers) declared via `#TAG_TABLE` in SCL or `rt.defineTag(name, type, addr)` share a single runtime-owned backing across `TagTable`, `S7Client.tagGet/tagPut`, `S7Server`, HTTP `/tags/<name>`, OPC UA `Tags`, and `GatewaySync` (`write_area` uplink). Areas auto-size up to 64 KiB; `T`/`C` areas, string types, and tag arrays are not backed yet.
 
 ### FieldProxy API (field-level get/put + structured assignment)
 
@@ -770,24 +1107,88 @@ boundary; Modbus register mapping assumes big-endian arena bytes.
 ### S7PathBatch (Fluent Batched Access)
 
 ```as
-S7PathBatch@ b = db.path("field.path");
+S7PathBatch@ b = db.path("field.path");   // also tags.path(name)
 b.put()                       // flush staged writes to the PLC
 b.get()                       // refresh from the PLC
 b.read()                      // current value → string
+b.toJson()                    // JSON representation
 ```
 
-### Diagnostics & Memory
+### Diagnostics, PLC Control, Connection, Memory, Blocks & Async I/O
 
 ```as
+// Diagnostics (S7Diagnostics)
 S7Diagnostics@ d = client.diagnostics();
-d.cpuInfo() / d.status() / d.diagnosticBuffer(10) / d.listBlocks()
-d.szl(id, index) / d.szlList()            // SZL entry / catalogue of SZL IDs
+d.connectionInfo() / d.lastError() / d.lastErrorText() / d.pduInfo()
+d.status() / d.isRunning() / d.cpuInfo() / d.orderCode() / d.cpInfo() / d.info()
+d.diagnosticBuffer(count = 10) / d.szl(id, index) / d.szlList()
+d.listBlocks() / d.listBlocksOfType(blockType) / d.blockInfo(blockType, num)
+d.protection()
 
+// PLC Control (S7PlcControl)
+S7PlcControl@ ctrl = client.control();
+ctrl.hotStart() / ctrl.coldStart() / ctrl.stop()
+ctrl.clock() / ctrl.setClock(y, m, d, h, min, s) / ctrl.syncClockToSystem()
+ctrl.setPassword(pw) / ctrl.clearPassword()
+ctrl.copyRamToRom(timeout_ms) / ctrl.compress(timeout_ms)
+
+// Low-level Connection Tuning (S7Connection)
+S7Connection@ conn = client.connection();
+conn.connectWithTsap(ip, localTsap, remoteTsap)
+conn.useTsap(localTsap, remoteTsap) / conn.useRackSlot()
+conn.usesTsap() / conn.localTsap() / conn.remoteTsap()
+conn.getParamInt(param) / conn.setParamInt(param, val)
+conn.getParamUInt16(param) / conn.setParamUInt16(param, val)
+conn.paramSummary()
+
+// Fluent Area & Address Inspection (S7Area — works online & offline)
+S7Area@ inArea = client.area("I");              // or Area_I / Area_PE / "Q" / "M" / "DB1"
+inArea.address("IB0", 12).get().dump()          // fetch IB0..IB11 and return HexTable@ hex view
+client.area(Area_PE).get(0, 12).dump()          // fetch PE bytes 0..11 and return HexTable@
+client.address("MW10", 8).get().dump()          // direct address shorthand -> get() -> dump()
+inArea.get(0, 16).dump(4, 8)                    // fetch 0..15, slice hex view for bytes 4..11
+inArea.put(0xABC12)                             // numeric literal (0x/0b/0o/0d, overflow-checked)
+inArea.put(0, 0d19232)                          // write big-endian bytes at byte offset 0
+inArea.put({0xAB, 0xC1, 0x02})                  // write array<uint8> at current address/offset
+inArea.put(10, {0xFF, 0x00})                    // write array<uint8> at byte offset 10
+string raw = inArea.hex()                       // flat hex string of last get()
+inArea.lastOpOk() / inArea.lastOpError()
+
+// Low-level Memory (S7Memory)
 S7Memory@ m = client.memory();
-m.readArea(Area_DB,db,start,size,wordLen) / m.writeArea(...)
-m.readAddress(address, size) / m.writeAddress(address, hex)
-m.readDB(...) / m.readMB(...) / m.readEB(...) / m.readAB(...)
+m.readArea(Area_DB, db, start, size, WL_Byte) / m.writeArea(Area_DB, db, start, hex, WL_Byte)
+m.readAddress(address, size = 0) / m.writeAddress(address, hex)
+m.readTag(name) / m.writeTag(name, hex) / m.tagInfo(name) / m.decodeTag(name, hex) / m.listTags()
+m.readDB(db, start, size) / m.writeDB(db, start, hex)
+m.readMB(start, size) / m.writeMB(start, hex)
+m.readEB(start, size) / m.writeEB(start, hex)
+m.readAB(start, size) / m.writeAB(start, hex)
+m.readTM(start, count) / m.writeTM(start, count, hex)
+m.readCT(start, count) / m.writeCT(start, count, hex)
+m.saveHexToFile(path, hex) / m.loadHexFromFile(path)
+
+// PG Block Transfer (S7Blocks)
+S7Blocks@ blk = client.blocks();
+blk.upload(Block_DB, num, max_size = 65536) / blk.fullUpload(Block_DB, num, max_size = 65536)
+blk.download(num, hex) / blk.deleteBlock(Block_DB, num)
+blk.dbGet(db, max_size = 65536) / blk.dbFill(db, fillChar) / blk.pgBlockInfo(hex)
+blk.uploadToFile(Block_DB, num, path, full = true) / blk.downloadFromFile(num, path) / blk.dbGetToFile(db, path)
+
+// Asynchronous I/O (S7Async)
+S7Async@ async = client.asyncIo();
+async.reset()
+async.beginReadArea(Area_DB, db, start, size, WL_Byte) / async.beginReadDB(db, start, size)
+async.beginFullUpload(Block_DB, num, max_size = 65536) / async.beginDownload(num, hex)
+async.isDone() / async.wait(timeout_ms = 5000) / async.lastOpError() / async.resultHex()
 ```
+
+#### Global Constants
+
+- **Areas**: `Area_DB`, `Area_MK` (`Area_M`), `Area_PE` (`Area_I`), `Area_PA` (`Area_Q`), `Area_TM`, `Area_CT`
+- **Word Lengths**: `WL_Bit`, `WL_Byte`, `WL_Word`, `WL_DWord`
+- **Block Types**: `Block_OB`, `Block_DB`, `Block_SDB`, `Block_FC`, `Block_SFC`, `Block_FB`, `Block_SFB`
+- **Connection Types**: `ConnType_PG`, `ConnType_OP`, `ConnType_BASIC`
+- **Connection Parameters**: `Param_RemotePort`, `Param_PingTimeout`, `Param_SendTimeout`, `Param_RecvTimeout`, `Param_WorkInterval`, `Param_SrcTSap`, `Param_PDURequest`, `Param_BSendTimeout`, `Param_BRecvTimeout`
 
 ---
 
@@ -821,24 +1222,33 @@ Mirror DBs from a field PLC to a hub PLC via periodic polling (suppresses redund
 
 ```as
 S7ProxySession@ proxy = S7ProxySession(srcClient, hubClient);
-proxy.addMapping(1, 1, 100, 512); // srcDB=1 → dstDB=1, 100ms interval, 512 bytes
+proxy.addMapping(1, 1, 100, 512); // srcDB=1 → dstDB=1, 100ms interval, 512 bytes (size defaults to 0 = auto)
 proxy.start();
+bool active = proxy.running();
+proxy.stop();
 ```
 
-### Gateway Sync (`GatewaySync`)
+### Gateway Sync (`GatewaySync` / `GatewayClient`) & `GatewayServer`
 
 Attaches a runtime to an SGRN Gateway. Inbound deltas and outbound writes use
 the same WebSocket session. `useBinary(true)` selects compact versioned
-RuntimeSync frames; the default JSON command is easier to inspect and remains
-compatible with script/debug tooling.
+`SGRW` RuntimeSync frames; the default JSON `write` command is easier to inspect and remains
+compatible with script/debug tooling. Discrete tags (`%I/%Q/%M`) publish uplink via JSON `write_area` commands (with HTTP `POST /tags/<name>` fallback).
+
+`GatewayClient` is a registered alias of `GatewaySync` with the identical method set. `GatewayServer` exposes a lightweight WebSocket sync server on a single port (`start(port = 8000)`, `stop()`, `isRunning()`, `broadcast()`, `lastError()`).
 
 ```as
 PlcRuntime@ rt = PlcRuntime("schema.scl");
 GatewaySync@ sync = GatewaySync(rt);
 sync.subscribeDb(1);
+sync.unsubscribeDb(2);
 sync.publishOnDirty(true);
 sync.useBinary(true);
 sync.connect("ws://192.168.1.1:8080/ws");
+sync.sync();
+if (sync.connected()) { ... }
+print(sync.lastError());
+sync.disconnect();
 ```
 
 ### HTTP REST Server (`HttpServer`)
@@ -854,6 +1264,7 @@ http.start("0.0.0.0", 8080);   // listen on port 8080
 // GET  http://localhost:8080/data/             -> full digital twin JSON
 // GET  http://localhost:8080/data/motor.speed  -> "1450.0"
 // POST http://localhost:8080/data/motor.speed  body: {"value": 1500}
+// GET  http://localhost:8080/tags/<name>       -> discrete tag read (POST to write)
 // GET  http://localhost:8080/registry          -> SCL schema registry JSON
 
 http.loadPolicy("security.as");  // optional ACL security policy script
@@ -862,13 +1273,16 @@ http.stop();
 
 #### `HttpServer` Methods
 
-| Method       | Signature                | Description                                    |
-| ------------ | ------------------------ | ---------------------------------------------- |
-| Constructor  | `HttpServer(rt)`         | Attach to a `PlcRuntime`                       |
-| `start`      | `start(ip, port = 8080)` | Start listening for REST requests              |
-| `stop`       | `stop()`                 | Stop the server                                |
-| `isRunning`  | `isRunning() -> bool`    | Returns `true` if server is active             |
-| `loadPolicy` | `loadPolicy(path)`       | Load gateway-compatible security policy script |
+| Method | Signature | Description |
+| --- | --- | --- |
+| Constructor | `HttpServer(rt)` | Attach to a `PlcRuntime` |
+| `start` | `start(ip, port = 8080)` | Start listening for REST requests |
+| `stop` | `stop()` | Stop the server |
+| `isRunning` | `isRunning() -> bool` | Returns `true` if server is active |
+| `loadPolicy` | `loadPolicy(path)` | Load gateway-compatible security policy script |
+| `setTls` | `setTls(certPath, keyPath)` | Enable HTTPS using PEM certificate chain and private key (call before `start()`) |
+| `clearTls` | `clearTls()` | Clear TLS configuration when stopped |
+| `isTlsEnabled` | `isTlsEnabled() -> bool` | Returns `true` if TLS cert and key are configured |
 
 ---
 
@@ -887,21 +1301,28 @@ Gateway@ gateway = Gateway(rt);
 gateway.loadPolicy("security.as");
 gateway.start("0.0.0.0", 8080);
 
-// HTTP: http://localhost:8080/data/ and /registry
-// WS:   ws://localhost:8080/ws
+// HTTP: http://localhost:8080/data/, /tags/<name>, and /registry
+// WS:   ws://localhost:8080/ws (flat leaf-id deltas + {"type":"dictionary"})
+// gateway.broadcast();
 // gateway.broadcast("{\"event\":\"experiment-started\"}");
 ```
 
 #### `Gateway` Methods
 
-| Method       | Signature                | Description                                      |
-| ------------ | ------------------------ | ------------------------------------------------ |
-| Constructor  | `Gateway(rt)`            | Attach to a `PlcRuntime`                         |
-| `start`      | `start(ip, port = 8080)` | Start HTTP and WebSocket on one listener         |
-| `stop`       | `stop()`                 | Stop the shared listener                         |
-| `isRunning`  | `isRunning() -> bool`    | Returns `true` if the gateway is active          |
-| `broadcast`  | `broadcast(jsonStr)`     | Push an arbitrary JSON message to WS clients     |
-| `loadPolicy` | `loadPolicy(path)`       | Load a gateway-compatible security policy script |
+| Method | Signature | Description |
+| --- | --- | --- |
+| Constructor | `Gateway(rt)` | Attach to a `PlcRuntime` |
+| `start` | `start(ip, port = 8080)` | Start HTTP and WebSocket on one listener |
+| `stop` | `stop()` | Stop the shared listener |
+| `isRunning` | `isRunning() -> bool` | Returns `true` if the gateway is active |
+| `broadcast` | `broadcast()` | Push flat leaf-id delta for dirty DBs/tags, or full twin when clean |
+| `broadcast` | `broadcast(jsonStr)` | Push an arbitrary JSON message to WS clients |
+| `setAutoBroadcast` | `setAutoBroadcast(enable)` | Enable/disable automatic delta push on `markDirty` (default `true`) |
+| `autoBroadcast` | `autoBroadcast() -> bool` | Query whether auto-broadcast is enabled |
+| `loadPolicy` | `loadPolicy(path)` | Load a gateway-compatible security policy script |
+| `setTls` | `setTls(certPath, keyPath)` | Enable HTTPS/WSS using PEM certificate chain and private key (call before `start()`) |
+| `clearTls` | `clearTls()` | Clear TLS configuration when stopped |
+| `isTlsEnabled` | `isTlsEnabled() -> bool` | Returns `true` if TLS cert and key are configured |
 
 `HttpServer` and `WebSocketServer` remain available when a script needs an
 individual adapter, but new scripts should generally use `Gateway`.
@@ -910,17 +1331,15 @@ individual adapter, but new scripts should generally use `Gateway`.
 
 ### WebSocket Live Stream Server (`WebSocketServer`)
 
-Reuses the gateway's `WebSocketAdapter` directly. Subscribes to `TelemetryBroker::instance()` so every dirty region (script write, `SimEngine` tick, or live `db.get()` diff) automatically broadcasts as JSON delta frames to all connected WebSocket clients.
+Reuses the gateway's `WebSocketAdapter` directly. Subscribes to `PlcRuntime` dirty observers and `TelemetryBroker::instance()` so every dirty region automatically broadcasts as flat leaf-id JSON delta frames to all connected WebSocket clients.
 
 ```as
 PlcRuntime@ rt = PlcRuntime("plant.scl");
-Persistence@ pers = Persistence(rt, "./records/");
-pers.start();   // enables dirty observer publishing to TelemetryBroker
-
 WebSocketServer@ ws = WebSocketServer(rt);
 ws.start("0.0.0.0", 9001);   // listen on port 9001
 
-// WS clients get full digital twin snapshot on connect, then live field-level deltas on every change.
+// WS clients get full digital twin snapshot + dictionary on connect, then live deltas.
+ws.broadcast();
 ws.broadcast("{\"alert\":\"manual override active\"}");
 
 ws.stop();
@@ -928,14 +1347,63 @@ ws.stop();
 
 #### `WebSocketServer` Methods
 
-| Method       | Signature                | Description                                             |
-| ------------ | ------------------------ | ------------------------------------------------------- |
-| Constructor  | `WebSocketServer(rt)`    | Attach to a `PlcRuntime`                                |
-| `start`      | `start(ip, port = 9001)` | Start WebSocket server and subscribe to TelemetryBroker |
-| `stop`       | `stop()`                 | Stop the WebSocket server                               |
-| `isRunning`  | `isRunning() -> bool`    | Returns `true` if server is active                      |
-| `broadcast`  | `broadcast(jsonStr)`     | Push arbitrary JSON payload to all connected WS clients |
-| `loadPolicy` | `loadPolicy(path)`       | Load gateway-compatible security policy script          |
+| Method | Signature | Description |
+| --- | --- | --- |
+| Constructor | `WebSocketServer(rt)` | Attach to a `PlcRuntime` |
+| `start` | `start(ip, port = 9001)` | Start WebSocket server and subscribe to runtime dirty observers |
+| `stop` | `stop()` | Stop the WebSocket server |
+| `isRunning` | `isRunning() -> bool` | Returns `true` if server is active |
+| `broadcast` | `broadcast()` | Push flat leaf-id delta for dirty DBs/tags, or full twin when clean |
+| `broadcast` | `broadcast(jsonStr)` | Push arbitrary JSON payload to all connected WS clients |
+| `setAutoBroadcast` | `setAutoBroadcast(enable)` | Enable/disable automatic delta push on `markDirty` (default `true`) |
+| `autoBroadcast` | `autoBroadcast() -> bool` | Query whether auto-broadcast is enabled |
+| `loadPolicy` | `loadPolicy(path)` | Load gateway-compatible security policy script |
+| `setTls` | `setTls(certPath, keyPath)` | Enable WSS using PEM certificate chain and private key (call before `start()`) |
+| `clearTls` | `clearTls()` | Clear TLS configuration when stopped |
+| `isTlsEnabled` | `isTlsEnabled() -> bool` | Returns `true` if TLS cert and key are configured |
+
+---
+
+### Outbound HTTP/HTTPS Client (`HttpClient` & `HttpResponse`)
+
+Wraps OpenSSL-enabled `cpp-httplib` for outbound REST calls, webhooks, and health probes directly from AngelScript:
+
+```as
+HttpClient@ api = HttpClient("https://ingest.example.com");
+api.setBearer(getEnv("API_TOKEN"));
+api.setTimeout(5000);
+api.setCaCert("./certs/ca.pem");
+
+HttpResponse@ res = api.post("/v1/events", "{\"event\":\"trip\"}");
+if (!res.ok()) {
+    print("HTTP failure status=" + res.status() + " err=" + res.error());
+} else {
+    print("Server replied: " + res.body() + " reqId=" + res.header("X-Request-Id"));
+}
+```
+
+### SGRN Datastore Sync (`DatastoreClient`)
+
+Wraps `sgrn::datastore::client::DatastoreClient` & `StorageClient` for authenticated cloud storage uploads, downloads, Drive listing, and automatic `<dir>/unsynced/` -> `<dir>/synced/` WAL draining:
+
+```as
+DatastoreClient@ ds = DatastoreClient("https://datastore.example.com", getEnv("DS_PUB"), getEnv("DS_PRIV"));
+if (ds.connect()) {
+    int count = ds.syncDir("./wal", "/plant-a/wal");
+    print("Synced " + count + " WAL segment(s): " + ds.list("/plant-a/wal"));
+}
+```
+
+### Async Timers (`Timer`, `setInterval`, `setTimeout`)
+
+Schedule background periodic (`setInterval`) or one-shot (`setTimeout`) AngelScript callbacks without busy loops. All timer callbacks on an engine are serialized under a per-engine execution mutex and cleanly stopped before module teardown or exit:
+
+```as
+void heartbeat() { print("tick at " + now_ms()); }
+Timer@ t = setInterval(heartbeat, 1000);
+setTimeout(stopAllTimers, 5500);
+sleep(6000);
+```
 
 ---
 
@@ -962,13 +1430,20 @@ pers.start();
 print("[MicroGateway] Running S7:102, HTTP:8080, WS:8080/ws");
 ```
 
-````
-
 ---
 
-##  Initialization Scripts
+## REPL Features & Initialization Scripts
 
-If you place an `angelscript.as` script in your working directory, it will automatically be evaluated on startup. You can define global client instances and helper routines in it:
+- **Auto-print**: Bare object expressions auto-call `toJson()` (pretty-printed via `prettyJson()` for `DataBlock`, `TagTable`, `S7PathBatch`), `toString()` (`HexTable`, `DTL`, `FieldProxy`), `info()` (`S7Diagnostics`), or `print()` (other objects); primitives print as-is.
+- **`auto` handle rewrite**: Top-level REPL declarations like `auto plc = S7Client(...)` or `auto hex = cast<HexTable>(db)` rewrite `auto` to the concrete handle type (`Type@`).
+- **Shell `$VAR` expansion**: `$NAME` / `${NAME}` in any REPL line expands scalar global variables (`string`, `bool`, integer widths, `float`, `double`); `$$` produces a literal `$`.
+- **Meta-commands**: Prefix a shell command with `!` (e.g. `!ls`) to run it via the system shell, or type a `.as` file path / `./path` to execute that script.
+- **Persistent history**: Readline command history is stored in `~/.s7shell_history`.
+
+### Init Script (`./angelscript.as`)
+
+If you place an `angelscript.as` script in your working directory, it is automatically evaluated on startup. You can define global client instances and helper routines in it:
+
 ```as
 // angelscript.as
 PlcRuntime@ rt = PlcRuntime("plant.scl");
@@ -977,6 +1452,89 @@ S7Client@ plc = S7Client("192.168.1.10", 0, 1, 102, rt);
 void cycle() {
     // some simulation logic
 }
-````
+```
 
-All variables and functions defined here are fully available in the REPL session.
+All variables and functions defined here are available in every REPL session and `runScript()`.
+
+
+---
+
+## Dynamic `SchemaVM` Types & Script Execution
+
+- **Generated `Db_<Name>` & UDT types**: Loading a schema registers one AngelScript ref type per UDT (`<UdtName>`) and per Data Block (`Db_<Name>`).
+  - `Db_<Name>` exposes typed property getters/setters for every field, plus `get()`, `put()`, `put(path, val)`, `lastRequestTime()`, `lastResponseTime()`, `toJson()`, `diff()`, `print()`, `number()`, `name()`, `opIndex(path)`, `hex()`, and `cast<HexTable>`.
+  - Bi-directional casts connect `DataBlock@` ↔ `Db_<Name>@` (`cast<Db_Motor>(plc.db(1))`, `cast<DataBlock>(Motor)`) and `FieldProxy@` ↔ `<UdtName>@`.
+  - Use `DataBlock@` (`plc.db(n)` / `rt.db(n)` or `cast<DataBlock>(...)`) for `get(bytes)`, `get(offset, size)`, `put(offset, ...)`, `dump()`, `getRetry`/`putRetry`, `getReal`/`getInt`/`getBool`, `lastOpOk`/`lastOpError`, `path()`, `registerSize()`, and `addField()`.
+- **Generated `TagTable` properties**: Each tag is exposed as a typed property on `TagTable` (plus a `snake_case` alias when the tag name uses CamelCase). Scalar tags read/write native types; UDT tags expose JSON strings.
+- **Script pre-scanner & module behavior (`runScript`)**:
+  - Supports `#include "file.as"` and `import "file.as";` (rewritten to `#include`), as well as `"""heredoc"""` string literals and `const string` path variables in `PlcRuntime(...)` / `loadSclSchema(...)` / `loadJsonSchema(...)`.
+  - Injects `<Name>`, `db<N>`, and `<var>_<Name>` `Db_<Name>@` globals into the script preamble, and executes `void main()` if defined (otherwise loads globals/functions into module `"main"`).
+- **Standard AngelScript add-ons**: Built-in `string`, `array<T>`, and `dictionary` types are registered by default.
+
+---
+
+## Complete Object & Method Reference
+
+### `PlcRuntime`
+- **Constructors**: `PlcRuntime()`, `PlcRuntime(string schemaPath)`
+- **Schema & Tags**: `loadSclSchema(path)`, `loadJsonSchema(path)`, `loadRegistry(path)`, `registerDb(num, size, name = "")`, `registerUdt(name, size)`, `addUdtField(udtName, name, typeStr, offset, count = 1)`, `defineTag(name, type, addr) -> bool`, `hasDirtyTags() -> bool`, `tagList() -> string`, `tagList(table) -> string`, `tagTables() -> string`, `tagInfo(name) -> string`
+- **Data Access & Introspection**: `db(uint16) -> DataBlock@`, `area(int area, uint16 db = 0) -> S7Area@`, `area(string spec) -> S7Area@`, `address(string addr, int size = 0) -> S7Area@`, `set(db, path, valueJson) -> bool`, `get(db, path) -> string`, `getJson(db) -> string`, `setReal(dotted, double) -> bool`, `setBool(dotted, bool) -> bool`, `setInt(dotted, int64) -> bool`, `getReal(dotted) -> string`, `setBit(db, byteOffset, bitIndex, bool) -> bool`, `hasDirty(db) -> bool`, `sync()`, `syncDb(db)`, `dirtySnapshot() -> string`, `DBS()`, `UDTS()`
+
+### `S7Client`
+- **Constructors**: `S7Client(ip, rack, slot, port = 102)`, `S7Client(ip, rack, slot, port, schemaPath)`, `S7Client(ip, rack, slot, port, PlcRuntime@)`
+- **Connection & Diagnostics**: `runtime() -> PlcRuntime@`, `isConnected() -> bool`, `ping() -> bool`, `disconnect()`, `reconnect()`, `reconnectOk() -> bool`, `reconnectWithRetry(maxAttempts = 3, delayMs = 500) -> bool`, `lastError() -> string`, `lastErrorCode() -> int`, `execTime() -> int`, `lastOpOk() -> bool`, `clearLastError()`, `setConnectionType(int)`, `setPort(uint16)`, `connectionType() -> int`, `port() -> uint16`
+- **Schema & Data**: `loadSclSchema(path)`, `loadJsonSchema(path)`, `loadRegistry(path)`, `registerDb(num, size, name = "")`, `registerUdt(name, size)`, `addUdtField(udtName, name, typeStr, offset, count = 1)`, `hasSchema() -> bool`, `hasRegistry() -> bool`, `schema() -> S7SchemaStore@`, `db(uint16) -> DataBlock@`, `db(name) -> DataBlock@`, `area(int area, uint16 db = 0) -> S7Area@`, `area(string spec) -> S7Area@`, `address(string addr, int size = 0) -> S7Area@`, `tags() -> TagTable@`, `tagGet(name) -> string`, `tagGetReal(name) -> double`, `tagGetInt(name) -> int`, `tagGetBool(name) -> bool`, `tagPut(name, string|double|int|bool)`, `read(target) -> string`, `write(target, val)`, `listSymbols(filter) -> string`, `searchSymbols(query) -> string`
+- **Facades**: `diagnostics() -> S7Diagnostics@`, `control() -> S7PlcControl@`, `memory() -> S7Memory@`, `blocks() -> S7Blocks@`, `asyncIo() -> S7Async@`, `connection() -> S7Connection@`
+
+### `DataBlock`
+- **Fetch / Flush / Dump**: `get() -> DataBlock@`, `get(uint bytes) -> DataBlock@`, `get(uint offset, uint size) -> DataBlock@`, `put()`, `dump() -> HexTable@`, `dump(uint offset, uint size = 0) -> HexTable@`, `hex() -> HexTable@`
+- **Raw Writes (Bounds-Checked)**: `put(uint offset, uint64 val)` (big-endian minimal 1–8 bytes), `put(uint offset, const array<uint8> &in bytes)`
+- **Symbolic Field Access**: `get(path) -> string`, `getReal(path) -> double`, `getInt(path) -> int`, `getBool(path) -> bool`, `put(path, string|double|int|bool|DTL@)`, `getRetry(path, maxRetries = 3) -> string`, `putRetry(path, string|double|int|bool, maxRetries = 3) -> bool`, `opIndex(path) -> FieldProxy@`, `path(path) -> S7PathBatch@`
+- **Status, Schema & Inspection**: `lastOpOk() -> bool`, `lastOpError() -> string`, `lastRequestTime() -> DTL@`, `lastResponseTime() -> DTL@`, `number() -> uint16`, `name() -> string`, `toJson() -> string`, `diff() -> string`, `print()`, `registerSize(uint)`, `addField(name, type, offset, count = 1)`
+
+### `S7Area`
+- **Target & I/O**: `address(string addr, int size = 0) -> S7Area@`, `get() -> S7Area@`, `get(uint offset, uint size = 0) -> S7Area@`
+- **Overflow-Safe Writes**: `put(uint64 val)`, `put(uint offset, uint64 val)`, `put(const array<uint8> &in bytes)`, `put(uint offset, const array<uint8> &in bytes)` (accepts `0x...`, `0b...`, `0o...`, `0d...` numeric literals or byte arrays; rejects values that overflow fixed targets or area bounds)
+- **Views & Status**: `dump() -> HexTable@`, `dump(uint offset, uint size = 0) -> HexTable@`, `hex() -> string`, `toString() -> string`, `lastOpOk() -> bool`, `lastOpError() -> string`
+
+### `FieldProxy`
+- **Assignments (`=`)**: `float`, `double`, `int`, `uint`, `int8`, `uint8`, `int16`, `uint16`, `int64`, `uint64`, `bool`, `string`, `DTL@`, `array<int|uint|int64|uint64|float|double|bool|string|dictionary@>@`, `dictionary@`
+- **Casts (`opCast` / `opImplCast`)**: `float`, `double`, `int`, `uint`, `int8`, `uint8`, `int16`, `uint16`, `int64`, `uint64`, `bool`, `string`
+- **Indexing & Network**: `opIndex(string) -> FieldProxy@`, `opIndex(int) -> FieldProxy@`, `print()`, `get() -> string`, `put()`, `put(string|double|int|bool|DTL@)`, `lastOpOk() -> bool`, `lastOpError() -> string`
+
+### `TagTable`, `S7PathBatch`, `HexTable`, `S7SchemaStore`, `DTL`
+- **`TagTable`**: `get()`, `put()`, `get(name) -> string`, `getReal(name) -> double`, `getInt(name) -> int`, `getBool(name) -> bool`, `put(name, string|double|int|bool)`, `getRetry(name, maxRetries = 3) -> string`, `putRetry(name, string|double|int|bool, maxRetries = 3) -> bool`, `path(name) -> S7PathBatch@`, `lastOpOk() -> bool`, `lastOpError() -> string`, `lastRequestTime() -> DTL@`, `lastResponseTime() -> DTL@`
+- **`S7PathBatch`**: `read() -> string`, `put()`, `get()`, `toJson() -> string`
+- **`HexTable`**: `print()`, `toString() -> string`
+- **`S7SchemaStore`**: `print()`
+- **`DTL`**: `DTL()`, `opAssign(DTL)`, `toString() -> string`
+
+### `S7Diagnostics`, `S7PlcControl`, `S7Memory`, `S7Blocks`, `S7Connection`, `S7Async`
+- **`S7Diagnostics`**: `connectionInfo() -> string`, `lastError() -> int`, `lastErrorText() -> string`, `pduInfo() -> string`, `status() -> string`, `isRunning() -> bool`, `cpuInfo() -> string`, `orderCode() -> string`, `cpInfo() -> string`, `info() -> string`, `diagnosticBuffer(count = 10) -> string`, `szl(id, index) -> string`, `szlList() -> string`, `listBlocks() -> string`, `listBlocksOfType(blockType) -> string`, `blockInfo(blockType, blockNumber) -> string`, `protection() -> string`
+- **`S7PlcControl`**: `hotStart()`, `coldStart()`, `stop()`, `clock() -> string`, `setClock(y, m, d, h, min, s)`, `syncClockToSystem()`, `setPassword(pw)`, `clearPassword()`, `copyRamToRom(timeoutMs)`, `compress(timeoutMs)`
+- **`S7Memory`**: `readArea(area, db, start, size, wordLen = WL_Byte) -> string`, `writeArea(area, db, start, hex, wordLen = WL_Byte)`, `readAddress(addr, size = 0) -> string`, `writeAddress(addr, hex)`, `readTag(name) -> string`, `writeTag(name, hex)`, `tagInfo(name) -> string`, `decodeTag(name, hex) -> string`, `listTags() -> string`, `readDB/writeDB`, `readMB/writeMB`, `readEB/writeEB`, `readAB/writeAB`, `readTM/writeTM`, `readCT/writeCT`, `saveHexToFile(path, hex) -> bool`, `loadHexFromFile(path) -> string`
+- **`S7Blocks`**: `upload(blockType, num, maxSize = 65536) -> string`, `fullUpload(blockType, num, maxSize = 65536) -> string`, `download(num, hex)`, `deleteBlock(blockType, num)`, `dbGet(db, maxSize = 65536) -> string`, `dbFill(db, fillChar)`, `pgBlockInfo(hex) -> string`, `uploadToFile(blockType, num, path, full = true) -> bool`, `downloadFromFile(num, path) -> bool`, `dbGetToFile(db, path) -> bool`
+- **`S7Connection`**: `connectWithTsap(ip, local, remote) -> bool`, `useTsap(local, remote)`, `useRackSlot()`, `usesTsap() -> bool`, `localTsap() -> uint16`, `remoteTsap() -> uint16`, `getParamInt(param) -> int`, `setParamInt(param, val)`, `getParamUInt16(param) -> uint16`, `setParamUInt16(param, val)`, `paramSummary() -> string`
+- **`S7Async`**: `reset()`, `beginReadArea(area, db, start, size, wordLen = WL_Byte) -> bool`, `beginReadDB(db, start, size) -> bool`, `beginFullUpload(blockType, num, maxSize = 65536) -> bool`, `beginDownload(num, hex) -> bool`, `isDone() -> bool`, `wait(timeoutMs = 5000) -> bool`, `lastOpError() -> int`, `resultHex() -> string`
+
+### Servers, Gateways, Proxy, Persistence, Simulation & Replay
+- **`S7Server`**: `S7Server(PlcRuntime@, bindIp, port = 102)`, `start() -> bool`, `stop()`, `isRunning() -> bool`, `clientsCount() -> int`, `getCpuStatus() -> int`
+- **`OpcUaServer`** (when built with OPC support): `OpcUaServer(PlcRuntime@, port = 4840)`, `start() -> bool`, `stop()`, `isRunning() -> bool`, `clientsCount() -> int`, `getPort() -> uint16`
+- **`Gateway`**: `Gateway(PlcRuntime@)`, `start(ip, port = 8080)`, `stop()`, `isRunning() -> bool`, `broadcast()`, `broadcast(json)`, `setAutoBroadcast(bool)`, `autoBroadcast() -> bool`, `loadPolicy(path)`, `setTls(certPath, keyPath)`, `clearTls()`, `isTlsEnabled() -> bool`
+- **`HttpServer`**: `HttpServer(PlcRuntime@)`, `start(ip, port = 8080)`, `stop()`, `isRunning() -> bool`, `loadPolicy(path)`, `setTls(certPath, keyPath)`, `clearTls()`, `isTlsEnabled() -> bool`
+- **`WebSocketServer`**: `WebSocketServer(PlcRuntime@)`, `start(ip, port = 9001)`, `stop()`, `isRunning() -> bool`, `broadcast()`, `broadcast(json)`, `setAutoBroadcast(bool)`, `autoBroadcast() -> bool`, `loadPolicy(path)`, `setTls(certPath, keyPath)`, `clearTls()`, `isTlsEnabled() -> bool`
+- **`HttpClient`**: `HttpClient(baseUrl)`, `baseUrl() -> string`, `lastError() -> string`, `setHeader(name, value)`, `removeHeader(name)`, `clearHeaders()`, `setBearer(token)`, `setTimeout(timeoutMs)`, `setVerifyTls(bool)`, `setCaCert(caPath)`, `setFollowRedirects(bool)`, `get(path) -> HttpResponse@`, `post(path, body, contentType = "application/json") -> HttpResponse@`, `put(path, body, contentType = "application/json") -> HttpResponse@`, `patch(path, body, contentType = "application/json") -> HttpResponse@`, `del(path, body = "", contentType = "application/json") -> HttpResponse@`
+- **`HttpResponse`**: `status() -> int`, `ok() -> bool`, `body() -> string`, `error() -> string`, `hasHeader(name) -> bool`, `header(name) -> string`
+- **`DatastoreClient`**: `DatastoreClient(url, publicToken, privateToken)`, `DatastoreClient(url, sessionToken)`, `url() -> string`, `lastError() -> string`, `setUserAuth(email, password)`, `setVerifyTls(bool)`, `setCaCert(caPath)`, `setTimeout(timeoutMs)`, `connect() -> bool`, `isConnected() -> bool`, `disconnect()`, `upload(remotePath, localPath) -> bool`, `uploadText(remotePath, content) -> bool`, `download(remotePath, localPath) -> bool`, `mkdir(remotePath) -> bool`, `list(path = "/") -> string`, `syncDir(localDir, remotePrefix = "/telemetry") -> int`
+- **`Timer`**: `funcdef void TimerCallback()`, `Timer(TimerCallback@, intervalMs, repeat = true)`, `start()`, `stop()`, `isRunning() -> bool`, `isRepeating() -> bool`, `intervalMs() -> uint`, `count() -> uint64`
+- **`GatewaySync` / `GatewayClient`**: `GatewaySync(PlcRuntime@)` / `GatewayClient(PlcRuntime@)`, `subscribeDb(uint16)`, `unsubscribeDb(uint16)`, `publishOnDirty(bool)`, `useBinary(bool)`, `connect(wsUrl) -> bool`, `sync()`, `disconnect()`, `connected() -> bool`, `lastError() -> string`
+- **`GatewayServer`**: `GatewayServer(PlcRuntime@)`, `start(port = 8000) -> bool`, `stop()`, `isRunning() -> bool`, `broadcast()`, `lastError() -> string`
+- **`S7ProxySession`**: `S7ProxySession(S7Client@, S7Client@)`, `addMapping(srcDb, dstDb, intervalMs, size = 0)`, `start()`, `stop()`, `running() -> bool`
+- **`Persistence`**: `Persistence(PlcRuntime@)`, `Persistence(PlcRuntime@, outDir)`, `configure(outDir)`, `configure(outDir, format, mode)`, `start()`, `flush()`, `stop()`, `isActive() -> bool`, `outDir() -> string`
+- **`SimParams` & `SimEngine`**: `SimParams()` (`seed`, `timestep_ms`, `duration_s`, `noise_level`, `fault`), `funcdef void SimTickFn(PlcRuntime@, double, uint64)`, `SimEngine(PlcRuntime@, SimParams@)`, `onTick(SimTickFn@)`, `run()`, `nextNormal() -> double`
+- **`WalReplayer`**: `WalReplayer(archivePath)`, `WalReplayer(archivePath, PlcRuntime@)`, `speed(double)`, `speed() -> double`, `run() -> bool`
+
+### Global Functions, Typedefs & Constants
+- **Siemens Typedefs**: `BOOL`, `SINT`, `USINT`, `BYTE`, `INT`, `UINT`, `WORD`, `DINT`, `UDINT`, `DWORD`, `LINT`, `ULINT`, `LWORD`, `REAL`, `LREAL`, `TIME`, `LTIME`, `DATE`, `TOD`, `LTOD`
+- **Constants**: `Area_DB`, `Area_MK`, `Area_PE`, `Area_PA`, `Area_I`, `Area_Q`, `Area_M`, `Area_TM`, `Area_CT`, `WL_Bit`, `WL_Byte`, `WL_Word`, `WL_DWord`, `Block_OB`, `Block_DB`, `Block_SDB`, `Block_FC`, `Block_SFC`, `Block_FB`, `Block_SFB`, `ConnType_PG`, `ConnType_OP`, `ConnType_BASIC`, `Param_RemotePort`, `Param_PingTimeout`, `Param_SendTimeout`, `Param_RecvTimeout`, `Param_WorkInterval`, `Param_SrcTSap`, `Param_PDURequest`, `Param_BSendTimeout`, `Param_BRecvTimeout`
+- **Globals**: `print(...)`, `prettyJson(json)`, `sleep(ms)`, `rand()`, `clear()`, `timing(bool)`, `help()`, `getEnv(name)`, `setInterval(cb, intervalMs) -> Timer@`, `setTimeout(cb, delayMs) -> Timer@`, `clearTimer(timer)`, `stopAllTimers()`, harness (`funcdef bool CondFn()`, `funcdef void TestFn()`, `assert(cond[, msg])`, `assertTrue`, `assertFalse`, `assertEq`, `assertNear`, `fail([msg])`, `exit(code = 0)`, `waitUntil(CondFn@, timeoutMs = 5000, pollMs = 20) -> bool`, `waitForShutdown()`, `runTest(name, TestFn@) -> bool`, `args()`, `argCount()`, `arg(idx)`), `get_dtl_now()`, `dtl()`, `dtl(iso)`, `now_ms()`, `now_time()`, `now_tod()`, `formatTime(ms)`, `formatDate(days)`, `formatTOD(ms)`, `dtlToTimeMs(ts)`, `dtlToTodMs(ts)`, `setPlcTime(...)`, `advancePlcTime(ms)`, `resetPlcTime()`, math (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sqrt`, `pow`, `exp`, `log`, `log10`, `floor`, `ceil`, `abs`), filesystem (`writeFile`, `appendFile`, `readFile`, `readFileStr`, `exists`, `isfile`, `isdir`, `mkdir`, `remove`, `remove_all`, `abs`, `absStr`, `pwd`, `pwdStr`, `cd`, `ls`, `lsStr`)

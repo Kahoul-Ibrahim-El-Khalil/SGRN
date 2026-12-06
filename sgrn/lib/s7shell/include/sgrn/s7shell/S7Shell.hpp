@@ -39,8 +39,10 @@ class S7Shell : public sgrn::scripting::AngelScriptEngine {
 public:
     S7Shell();
 
-    void runScript(const std::string& t_filename);
-    void runScripts(const std::vector<std::string>& t_filenames);
+    int runScript(const std::string& t_filename);
+    int runScripts(const std::vector<std::string>& t_filenames);
+    int runCode(const std::string& t_code);
+    void setScriptArgs(std::vector<std::string> t_args);
     void printHelp() const;
 
     void loadSchema(const std::string& t_schema_path, const std::string& t_output_dir = "");
@@ -91,5 +93,9 @@ private:
 void loadInitScript(asIScriptEngine* tp_engine, asIScriptModule* tp_repl_mod, const std::string& t_path = "./angelscript.as");
 
 bool tryAutoPrint(asIScriptEngine* tp_engine, asIScriptModule* tp_mod, asIScriptContext* tp_ctx, const std::string& t_expr);
+
+/// Decompress and return the embedded markdown documentation (`README.md`)
+/// compiled into the s7shell binary at build time.
+std::string embeddedDocsMarkdown();
 
 } // namespace sgrn::s7shell::shell

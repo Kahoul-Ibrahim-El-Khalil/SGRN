@@ -15,6 +15,8 @@ namespace sgrn::gateway::twin
 class DbIOProvider;
 }
 
+class CScriptArray;
+
 namespace sgrn::s7shell::shell
 {
 using ::sgrn::scl::SclError;
@@ -22,6 +24,7 @@ using ::sgrn::scl::SclError;
 struct ScriptS7Connection;
 class S7PathBatch;
 class ScriptFieldProxy;
+class ScriptHexTable;
 
 struct ScriptDtl : public ::sgrn::s7shell::AngelScriptObject {
     /// Raw timestamp string e.g. "2026-06-21 22:00:00.000000000"
@@ -104,14 +107,21 @@ public:
     void putDouble(const std::string& t_path, double t_val);
     void putInt(const std::string& t_path, int32_t t_val);
     void putBool(const std::string& t_path, bool t_val);
+    void putRawScalar(size_t t_offset, uint64_t t_val);
+    void putRawBytes(size_t t_offset, const CScriptArray& t_bytes);
 
     void writeDtl(const std::string& t_path, ScriptDtl* tp_dtl_obj);
     void putDtl(const std::string& t_path, ScriptDtl* tp_dtl_obj);
 
     // ── S7-semantic DB operations ────────────────────────────────────────
-    ScriptDataBlock* get();              // read entire DB from PLC into buffer; returns self for chaining
-    ScriptDataBlock* get(size_t t_size); // read specific size; returns self for chaining
-    void push();                         ///< Internal — write dirty buffer segments to PLC. Use put() from scripts.
+    ScriptDataBlock* get();                               // read entire DB from PLC into buffer; returns self for chaining
+    ScriptDataBlock* get(size_t t_size);                  // read specific size from offset 0; returns self for chaining
+    ScriptDataBlock* get(size_t t_offset, size_t t_size); // read byte range [offset, offset + size); returns self for chaining
+    void push();                                          ///< Internal — write dirty buffer segments to PLC. Use put() from scripts.
+
+    // ── Hex dump views (pure local view over shadow/last-fetched range) ──
+    ScriptHexTable* dump() const;
+    ScriptHexTable* dump(size_t t_offset, size_t t_size = 0) const;
 
     // ── SclError introspection (updated by every get/put) ──────────────
     bool getLastOpOk() const {
@@ -179,9 +189,14 @@ private:
     ScriptS7Connection* conn_{nullptr};
     uint16_t db_num_{0};
     size_t db_size_{0};
+    size_t last_view_offset_{0};
+    size_t last_view_size_{0};
     std::vector<uint8_t> snapshot_buffer_;
     std::unique_ptr<::sgrn::gateway::twin::DbIOProvider> provider_;
     mutable bool snapshot_valid_{false};
+
+    ScriptDataBlock* fetchRange(size_t t_offset, size_t t_size, bool t_replace_buffer);
+    void writeRawBuffer(size_t t_offset, const std::vector<uint8_t>& t_bytes);
 
     // Last-operation error state (cleared on success, set on failure)
     bool last_op_ok_{true};

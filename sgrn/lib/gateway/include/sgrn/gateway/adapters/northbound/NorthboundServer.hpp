@@ -45,6 +45,15 @@ public:
         return app_;
     }
 
+    /// Configure server-side TLS (must be called before start()).
+    sgrn::Result<void> setTls(const std::string& t_cert_path, const std::string& t_key_path);
+    void clearTls();
+    bool isTlsEnabled() const noexcept {
+        return !tls_cert_path_.empty() && !tls_key_path_.empty();
+    }
+
+    static sgrn::Result<void> validateTlsFiles(const std::string& t_cert_path, const std::string& t_key_path);
+
     /// Begin accepting on t_ip:t_port in the background. Verifies the port
     /// is actually listening before returning success.
     sgrn::Result<void> start(const std::string& t_ip, uint16_t t_port);
@@ -60,6 +69,8 @@ private:
     GatewayApp app_;
     std::future<void> run_future_;
     std::atomic<bool> running_{false};
+    std::string tls_cert_path_;
+    std::string tls_key_path_;
 };
 
 } // namespace sgrn::gateway::adapters::northbound

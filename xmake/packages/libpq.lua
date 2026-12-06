@@ -30,13 +30,26 @@ package("libpq")
             "--with-zlib",
         }
         -- Inject xmake-managed openssl / zlib paths when built from source
-        local openssl = package:dep("openssl")
-        if openssl and not openssl:is_system() and openssl:installdir() then
-            table.insert(configs, "--with-openssl=" .. openssl:installdir())
+        -- (PostgreSQL configure expects --with-includes= / --with-libraries=;
+        -- --with-zlib and --with-openssl do not accept `=DIR` arguments).
+        local extra_inc = {}
+        local extra_lib = {}
+        for _, depname in ipairs({"openssl", "zlib"}) do
+            local dep = package:dep(depname)
+            if dep and not dep:is_system() and dep:installdir() then
+                local inc = path.join(dep:installdir(), "include")
+                local lib = path.join(dep:installdir(), "lib")
+                local lib64 = path.join(dep:installdir(), "lib64")
+                if os.isdir(inc) then table.insert(extra_inc, inc) end
+                if os.isdir(lib) then table.insert(extra_lib, lib) end
+                if os.isdir(lib64) then table.insert(extra_lib, lib64) end
+            end
         end
-        local zlib = package:dep("zlib")
-        if zlib and not zlib:is_system() and zlib:installdir() then
-            table.insert(configs, "--with-zlib=" .. zlib:installdir())
+        if #extra_inc > 0 then
+            table.insert(configs, "--with-includes=" .. table.concat(extra_inc, ":"))
+        end
+        if #extra_lib > 0 then
+            table.insert(configs, "--with-libraries=" .. table.concat(extra_lib, ":"))
         end
 
         -- Build only the client-side libraries (no server, no pg_dump, etc.)

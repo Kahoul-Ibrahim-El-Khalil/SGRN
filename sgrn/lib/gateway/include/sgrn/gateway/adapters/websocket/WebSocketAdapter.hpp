@@ -95,6 +95,13 @@ public:
     /// before or after start()/configure(); read per-message under lock.
     void setAreaWriteFn(AreaWriteFn t_fn);
 
+    /// Configure TLS certificate + private key files (used by standalone start()).
+    sgrn::Result<void> setTls(const std::string& t_cert_path, const std::string& t_key_path);
+    void clearTls();
+    bool isTlsEnabled() const noexcept {
+        return !tls_cert_path_.empty() && !tls_key_path_.empty();
+    }
+
     WebSocketAdapter();
     ~WebSocketAdapter();
 
@@ -239,6 +246,9 @@ private:
     /// Send cached values covered by t_ranges to one client (flat form).
     /// No-op when the cache holds nothing in those ranges.
     void sendCatchUp(crow::websocket::connection& t_conn, const std::vector<ClientContext::LeafRange>& t_ranges);
+
+    std::string tls_cert_path_;
+    std::string tls_key_path_;
 };
 
 } // namespace sgrn::gateway::adapters::websocket

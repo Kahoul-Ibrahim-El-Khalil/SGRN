@@ -21,6 +21,11 @@ the synthetic-data → ML pipeline for generating datasets compatible with
   `s7shell`, decode them with `sgrn_dataset`, train + evaluate a
   fault-detection classifier and a bearing-health regressor, save champions.
 - **`demo_s7shell_dataset_gen.py`**: Automated Python demo that generates synthetic data and replays the WAL archive end-to-end.
+- **`live_reactor_hil.as`**: Single-file real-time 20 Hz closed-loop reactor HIL simulation with inline SCL schema, strongly-typed fields (`ReactorDB`, `OperatorCmd`), `setInterval()` physics, `S7Server`, TLS-capable `Gateway` (HTTP/WS + Dashboard), and `Persistence` WAL.
+- **`edge_iot_telemetry.as`**: Autonomous Edge IoT agent combining inline SCL (`TankFarm`), async timers (`setInterval`), `Persistence` WAL, outbound HTTP/HTTPS REST/webhook publishing (`HttpClient`), and cloud WAL syncing (`DatastoreClient.syncDir`).
+- **`raw_io_safety_interlock.as`**: Low-level `S7Area` / `DataBlock` safety scan mixing strongly-typed DB fields with `0x...`/`0b...`/`{0x..}` multi-radix raw writes and live `.get(offset, size).dump()` hex views.
+- **`multi_rate_orchestrator.as`**: Multi-rate 25 Hz / 1 Hz factory cell simulation over `schema.scl` using `setInterval()` and scheduled fault injection/clearance via `setTimeout()`.
+- **`hil_harness_suite.as`**: CI-ready automated HIL verification harness using `runTest()`, `waitUntil()`, `assert*`, `args()`, `S7Server`, `Gateway`, `HttpClient`, and `S7Area` with real pass/fail exit codes.
 - **`generated/`**: Contains `s7shell_api.as` and schema headers for Neovim / VS Code linter autocompletion.
 
 ---

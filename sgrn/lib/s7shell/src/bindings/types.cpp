@@ -14,6 +14,7 @@
 #include <sgrn/s7shell/script/ScriptFieldProxy.hpp>
 #include <sgrn/s7shell/script/ScriptHexTable.hpp>
 #include <sgrn/s7shell/script/ScriptPathBatch.hpp>
+#include <sgrn/s7shell/script/ScriptS7Area.hpp>
 #include <sgrn/s7shell/script/ScriptSchemaStore.hpp>
 #include <sgrn/s7shell/script/ScriptTagTable.hpp>
 #include <angelscript.h>
@@ -84,6 +85,33 @@ extern ScriptHexTable* DataBlockToHexTableCast(ScriptDataBlock* tp_db);
     SGRN_AS_REG(tp_engine->RegisterObjectMethod("HexTable", "void print() const", asMETHOD(ScriptHexTable, print), asCALL_THISCALL));
     SGRN_AS_REG(
         tp_engine->RegisterObjectMethod("HexTable", "string toString() const", asMETHOD(ScriptHexTable, toString), asCALL_THISCALL));
+
+    // ── S7Area Type Registration ─────────────────────────────────────────
+    SGRN_AS_TYPE(tp_engine, "S7Area");
+    SGRN_AS_REFCOUNTED(tp_engine, "S7Area", ScriptS7Area);
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "S7Area", "S7Area@ address(const string &in, int size = 0)", asMETHOD(ScriptS7Area, address), asCALL_THISCALL));
+    SGRN_AS_REG(
+        tp_engine->RegisterObjectMethod("S7Area", "S7Area@ get()", asMETHODPR(ScriptS7Area, get, (), ScriptS7Area*), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod("S7Area", "S7Area@ get(uint offset, uint size = 0)",
+        asMETHODPR(ScriptS7Area, get, (size_t, size_t), ScriptS7Area*), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "S7Area", "void put(uint64 val)", asMETHODPR(ScriptS7Area, put, (uint64_t), void), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "S7Area", "void put(uint offset, uint64 val)", asMETHODPR(ScriptS7Area, put, (size_t, uint64_t), void), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "S7Area", "void put(const array<uint8> &in bytes)", asMETHOD(ScriptS7Area, putBytes), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "S7Area", "void put(uint offset, const array<uint8> &in bytes)", asMETHOD(ScriptS7Area, putBytesAt), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "S7Area", "HexTable@ dump() const", asMETHODPR(ScriptS7Area, dump, () const, ScriptHexTable*), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod("S7Area", "HexTable@ dump(uint offset, uint size = 0) const",
+        asMETHODPR(ScriptS7Area, dump, (size_t, size_t) const, ScriptHexTable*), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod("S7Area", "string hex() const", asMETHOD(ScriptS7Area, hex), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod("S7Area", "string toString() const", asMETHOD(ScriptS7Area, toString), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod("S7Area", "bool lastOpOk() const", asMETHOD(ScriptS7Area, lastOpOk), asCALL_THISCALL));
+    SGRN_AS_REG(
+        tp_engine->RegisterObjectMethod("S7Area", "string lastOpError() const", asMETHOD(ScriptS7Area, lastOpError), asCALL_THISCALL));
 
     SGRN_AS_TYPE(tp_engine, "S7PathBatch");
     SGRN_AS_REFCOUNTED(tp_engine, "S7PathBatch", S7PathBatch);
@@ -255,11 +283,21 @@ extern ScriptHexTable* DataBlockToHexTableCast(ScriptDataBlock* tp_db);
         "DataBlock", "void put(const string &in, bool)", asMETHOD(ScriptDataBlock, putBool), asCALL_THISCALL));
     SGRN_AS_REG(tp_engine->RegisterObjectMethod(
         "DataBlock", "void put(const string &in, DTL@)", asMETHOD(ScriptDataBlock, putDtl), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "DataBlock", "void put(uint offset, uint64 val)", asMETHOD(ScriptDataBlock, putRawScalar), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "DataBlock", "void put(uint offset, const array<uint8> &in bytes)", asMETHOD(ScriptDataBlock, putRawBytes), asCALL_THISCALL));
 
     SGRN_AS_REG(tp_engine->RegisterObjectMethod(
         "DataBlock", "DataBlock@ get()", asMETHODPR(ScriptDataBlock, get, (), ScriptDataBlock*), asCALL_THISCALL));
     SGRN_AS_REG(tp_engine->RegisterObjectMethod(
         "DataBlock", "DataBlock@ get(uint)", asMETHODPR(ScriptDataBlock, get, (size_t), ScriptDataBlock*), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod("DataBlock", "DataBlock@ get(uint offset, uint size)",
+        asMETHODPR(ScriptDataBlock, get, (size_t, size_t), ScriptDataBlock*), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "DataBlock", "HexTable@ dump() const", asMETHODPR(ScriptDataBlock, dump, () const, ScriptHexTable*), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod("DataBlock", "HexTable@ dump(uint offset, uint size = 0) const",
+        asMETHODPR(ScriptDataBlock, dump, (size_t, size_t) const, ScriptHexTable*), asCALL_THISCALL));
     // void push() removed — use put() which calls push() internally
     // ── SchemaError introspection ───────────────────────────────────────────────
     SGRN_AS_REG(

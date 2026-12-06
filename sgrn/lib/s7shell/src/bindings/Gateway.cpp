@@ -75,6 +75,13 @@ public:
         // registered before the listener starts, and a failed bind leaves an
         // app that should not be reused for the next attempt.
         auto candidate = std::make_unique<NorthboundServer>();
+        if (!tls_cert_path_.empty() && !tls_key_path_.empty()) {
+            if (auto tls_res = candidate->setTls(tls_cert_path_, tls_key_path_); tls_res.hasError()) {
+                setException("Gateway: " + tls_res.error());
+                fmt::print(stderr, fg(fmt::color::red), "[Gateway] TLS setup failed: {}\n", tls_res.error());
+                return;
+            }
+        }
 
         http_->configure(rt->getSchema(), rt->getMemory(), db_, security_);
         // Discrete tags: /tags and /tags/<name> over the same shared backing.
@@ -156,10 +163,12 @@ public:
             tag_observer_id_ = rt->addTagDirtyObserver([this](const std::string&) { onTagDirty(); });
         }
 
-        fmt::print(fg(fmt::color::green), "[Gateway] Listening on {}:{}\n", t_ip, t_port);
-        fmt::print("  HTTP: http://{}:{}/data/ and /registry\n", t_ip, t_port);
-        fmt::print("  Tags: http://{}:{}/tags/<name> (GET/POST)\n", t_ip, t_port);
-        fmt::print("  WS:   ws://{}:{}/ws (flat leaf-id deltas + dictionary)\n", t_ip, t_port);
+        const char* http_scheme = server_->isTlsEnabled() ? "https" : "http";
+        const char* ws_scheme = server_->isTlsEnabled() ? "wss" : "ws";
+        fmt::print(fg(fmt::color::green), "[Gateway] Listening on {}:{}{}\n", t_ip, t_port, server_->isTlsEnabled() ? " (TLS)" : "");
+        fmt::print("  HTTP: {}://{}:{}/data/ and /registry\n", http_scheme, t_ip, t_port);
+        fmt::print("  Tags: {}://{}:{}/tags/<name> (GET/POST)\n", http_scheme, t_ip, t_port);
+        fmt::print("  WS:   {}://{}:{}/ws (flat leaf-id deltas + dictionary)\n", ws_scheme, t_ip, t_port);
     }
 
     void stop() {
@@ -249,6 +258,30 @@ public:
         }
     }
 
+    void setTls(const std::string& t_cert_path, const std::string& t_key_path) {
+        if (running_) {
+            setException("Gateway.setTls: cannot configure TLS while running");
+            return;
+        }
+        if (auto r = NorthboundServer::validateTlsFiles(t_cert_path, t_key_path); r.hasError()) {
+            setException("Gateway.setTls: " + r.error());
+            return;
+        }
+        tls_cert_path_ = t_cert_path;
+        tls_key_path_ = t_key_path;
+    }
+
+    void clearTls() {
+        if (!running_) {
+            tls_cert_path_.clear();
+            tls_key_path_.clear();
+        }
+    }
+
+    bool isTlsEnabled() const {
+        return !tls_cert_path_.empty() && !tls_key_path_.empty();
+    }
+
 private:
     static void setException(const std::string& t_message) {
         if (auto* p_ctx = asGetActiveContext())
@@ -299,6 +332,8 @@ private:
     bool auto_broadcast_{true};
     size_t dirty_observer_id_{0};
     size_t tag_observer_id_{0};
+    std::string tls_cert_path_;
+    std::string tls_key_path_;
 };
 
 static GatewayWrapper* Gateway_Factory(PlcRuntimeWrapper* tp_rt) {
@@ -332,6 +367,11 @@ Result<void, std::string> registerGatewayTypes(asIScriptEngine* tp_engine) {
         tp_engine->RegisterObjectMethod("Gateway", "bool autoBroadcast() const", asMETHOD(GatewayWrapper, autoBroadcast), asCALL_THISCALL));
     SGRN_AS_REG(tp_engine->RegisterObjectMethod(
         "Gateway", "void loadPolicy(const string &in)", asMETHOD(GatewayWrapper, loadPolicy), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "Gateway", "void setTls(const string &in, const string &in)", asMETHOD(GatewayWrapper, setTls), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod("Gateway", "void clearTls()", asMETHOD(GatewayWrapper, clearTls), asCALL_THISCALL));
+    SGRN_AS_REG(
+        tp_engine->RegisterObjectMethod("Gateway", "bool isTlsEnabled() const", asMETHOD(GatewayWrapper, isTlsEnabled), asCALL_THISCALL));
 
     return {};
 }

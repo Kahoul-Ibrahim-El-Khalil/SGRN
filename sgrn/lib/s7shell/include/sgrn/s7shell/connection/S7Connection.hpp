@@ -37,6 +37,7 @@ namespace sgrn::s7shell::shell
 // Forward declarations
 class ScriptDataBlock;
 class ScriptTagTable;
+class ScriptS7Area;
 class ScriptS7Diagnostics;
 class ScriptS7PlcControl;
 class ScriptS7ConnectionProxy;
@@ -165,6 +166,10 @@ public:
 
     ScriptDataBlock* db(uint16_t t_db_num);
     ScriptDataBlock* dbByName(const std::string& t_name);
+
+    ScriptS7Area* area(int t_area, uint16_t t_db = 0);
+    ScriptS7Area* areaByName(const std::string& t_spec);
+    ScriptS7Area* address(const std::string& t_addr, int t_size = 0);
 
     ScriptTagTable* tags();
 

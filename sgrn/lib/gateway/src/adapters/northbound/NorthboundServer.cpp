@@ -3,6 +3,7 @@
 #include <sgrn/gateway/adapters/northbound/NorthboundServer.hpp>
 #include <asio.hpp>
 #include <chrono>
+#include <filesystem>
 #include <thread>
 
 namespace sgrn::gateway::adapters::northbound
@@ -66,8 +67,50 @@ NorthboundServer::~NorthboundServer() {
     stop();
 }
 
+sgrn::Result<void> NorthboundServer::validateTlsFiles(const std::string& t_cert_path, const std::string& t_key_path) {
+    if (t_cert_path.empty() || t_key_path.empty()) {
+        return "NorthboundServer: TLS certificate and private key paths must both be non-empty";
+    }
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(t_cert_path, ec)) {
+        return fmt::format("NorthboundServer: TLS certificate file not found: {}", t_cert_path);
+    }
+    if (!std::filesystem::is_regular_file(t_key_path, ec)) {
+        return fmt::format("NorthboundServer: TLS private key file not found: {}", t_key_path);
+    }
+    return {};
+}
+
+sgrn::Result<void> NorthboundServer::setTls(const std::string& t_cert_path, const std::string& t_key_path) {
+    RETURN_ERROR_IF(running_.load(std::memory_order_acquire), "NorthboundServer: cannot configure TLS while running");
+    if (auto r = validateTlsFiles(t_cert_path, t_key_path); r.hasError()) {
+        return r;
+    }
+    tls_cert_path_ = t_cert_path;
+    tls_key_path_ = t_key_path;
+    return {};
+}
+
+void NorthboundServer::clearTls() {
+    if (!running_.load(std::memory_order_acquire)) {
+        tls_cert_path_.clear();
+        tls_key_path_.clear();
+    }
+}
+
 sgrn::Result<void> NorthboundServer::start(const std::string& t_ip, uint16_t t_port) {
     RETURN_ERROR_IF(running_.load(std::memory_order_acquire), "NorthboundServer: already running");
+
+    if (isTlsEnabled()) {
+        if (auto r = validateTlsFiles(tls_cert_path_, tls_key_path_); r.hasError()) {
+            return r;
+        }
+        try {
+            app_.ssl_chainfile(tls_cert_path_, tls_key_path_);
+        } catch (const std::exception& e) {
+            return fmt::format("NorthboundServer: TLS configuration failed ({}, {}): {}", tls_cert_path_, tls_key_path_, e.what());
+        }
+    }
 
     app_.bindaddr(t_ip).port(t_port);
     // Validate routes synchronously: Crow otherwise reports route errors

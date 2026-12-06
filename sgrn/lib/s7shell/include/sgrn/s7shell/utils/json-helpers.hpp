@@ -7,8 +7,12 @@
 #include <sgrn/utils/filesystem.hpp>
 #include <sgrn/wrappers/s7/S7Client.hpp>
 #include <sgrn/wrappers/s7/error.hpp>
+#include <algorithm>
+#include <angelscript.h>
+#include <cstdint>
 #include <fstream>
 #include <optional>
+#include <scriptarray/scriptarray.h>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -104,6 +108,52 @@ inline std::optional<std::string> readHexFile(const std::string& t_path) {
     if (!sgrn::utils::filesystem::readStringFromFile(sgrn::utils::filesystem::normalizePath(t_path), content))
         return std::nullopt;
     return content;
+}
+
+/// Safely encode an unsigned integer into big-endian bytes.
+/// When t_fixed_width > 0, rejects values that overflow t_fixed_width bytes.
+/// When t_fixed_width == 0, uses the minimal 1..8 byte representation.
+inline sgrn::Result<std::vector<uint8_t>, std::string> encodeScalarBigEndian(uint64_t t_val, size_t t_fixed_width = 0) {
+    if (t_fixed_width > 0) {
+        if (t_fixed_width < 8) {
+            const uint64_t max_val = (uint64_t{1} << (t_fixed_width * 8)) - 1;
+            if (t_val > max_val) {
+                return fmt::format("value 0x{:X} ({}) overflows {}-byte target (max 0x{:X})", t_val, t_val, t_fixed_width, max_val);
+            }
+        }
+        std::vector<uint8_t> out(t_fixed_width, 0);
+        const size_t n = std::min<size_t>(t_fixed_width, 8);
+        for (size_t i = 0; i < n; ++i) {
+            out[t_fixed_width - 1 - i] = static_cast<uint8_t>((t_val >> (i * 8)) & 0xFF);
+        }
+        return out;
+    }
+
+    size_t n = 1;
+    uint64_t tmp = t_val;
+    while (tmp > 0xFF) {
+        tmp >>= 8;
+        ++n;
+    }
+    std::vector<uint8_t> out(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        out[n - 1 - i] = static_cast<uint8_t>((t_val >> (i * 8)) & 0xFF);
+    }
+    return out;
+}
+
+/// Extract raw bytes from an AngelScript array<uint8> safely.
+inline sgrn::Result<std::vector<uint8_t>, std::string> extractByteArray(const CScriptArray& t_arr) {
+    const int elem_tid = t_arr.GetElementTypeId();
+    if (elem_tid != asTYPEID_UINT8 && elem_tid != asTYPEID_INT8) {
+        return std::string("expected array<uint8>");
+    }
+    const asUINT n = t_arr.GetSize();
+    std::vector<uint8_t> out(n);
+    for (asUINT i = 0; i < n; ++i) {
+        out[i] = *static_cast<const uint8_t*>(t_arr.At(i));
+    }
+    return out;
 }
 
 } // namespace sgrn::s7shell::shell

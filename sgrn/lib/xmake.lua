@@ -236,7 +236,7 @@ target("sgrn_gateway")
              "sgrn_common", "sgrn_gateway_ports", {public = true})
     add_packages("crow", "asio", "sqlite_modern_cpp", "sqlite3", {public = true})
     add_packages("unordered_dense")
-    add_defines("ASIO_STANDALONE", {public = true})
+    add_defines("ASIO_STANDALONE", "CROW_ENABLE_SSL", {public = true})
     if winlibs then add_syslinks("mswsock", "ws2_32", {public = true}) end
     before_build(function (target)
         import("sgrn.assets")
@@ -264,6 +264,7 @@ target("sgrn_s7shell")
               "s7shell/src/commands/cmd-emit-as.cpp", "s7shell/src/script/ScriptDataBlock.cpp",
               "s7shell/src/script/ScriptFieldProxy.cpp", "s7shell/src/script/ScriptTagTable.cpp",
               "s7shell/src/script/ScriptPathBatch.cpp", "s7shell/src/script/ScriptHexTable.cpp",
+              "s7shell/src/script/ScriptS7Area.cpp",
               "s7shell/src/script/ScriptSchemaStore.cpp", "s7shell/src/facades/ScriptDiagnostics.cpp",
               "s7shell/src/facades/ScriptPlcControl.cpp", "s7shell/src/facades/ScriptMemory.cpp",
               "s7shell/src/facades/ScriptBlocks.cpp", "s7shell/src/facades/ScriptAsync.cpp",
@@ -274,7 +275,9 @@ target("sgrn_s7shell")
               "s7shell/src/bindings/Replay.cpp", "s7shell/src/bindings/Proxy.cpp",
               "s7shell/src/bindings/GatewaySync.cpp", "s7shell/src/bindings/S7Server.cpp",
               "s7shell/src/bindings/Gateway.cpp", "s7shell/src/bindings/HttpServer.cpp",
-              "s7shell/src/bindings/WebSocketServer.cpp", "s7shell/src/connection/ProxySession.cpp",
+              "s7shell/src/bindings/WebSocketServer.cpp", "s7shell/src/bindings/HttpClient.cpp",
+              "s7shell/src/bindings/Datastore.cpp", "s7shell/src/bindings/Timers.cpp",
+              "s7shell/src/bindings/Harness.cpp", "s7shell/src/connection/ProxySession.cpp",
               "s7shell/src/connection/GatewaySync.cpp", "s7shell/src/connection/S7ShellServer.cpp",
               "s7shell/src/utils/json-helpers.cpp")
     if has_config("opc") then
@@ -283,10 +286,14 @@ target("sgrn_s7shell")
         add_deps("sgrn_gateway_opcua")
     end
     add_includedirs("s7shell", "s7shell/include", "gateway/include", {public = true})
-    add_includedirs("$(projectdir)", "scl/include")
+    add_includedirs("$(projectdir)", "scl/include", "$(projectdir)/$(buildir)/gen/s7shell/doc")
     add_deps("sgrn_gateway", "sgrn_gateway_twin", "sgrn_gateway_s7", "sgrn_plcsim", "sgrn_scl", "sgrn_scripting")
     add_packages("angelscript", "ixwebsocket", "cxxopts", {public = true})
     add_packages("cpp-httplib")
+    before_build(function (target)
+        import("sgrn.assets")
+        assets.s7shell_doc()
+    end)
 
 -- ── 7. ML ───────────────────────────────────────────────────────────────────
 target("sgrn_ml")

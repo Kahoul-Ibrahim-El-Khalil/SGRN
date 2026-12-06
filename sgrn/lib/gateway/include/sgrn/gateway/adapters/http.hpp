@@ -90,6 +90,13 @@ public:
      */
     void registerRoutes(GatewayApp& t_app);
 
+    /// Configure TLS certificate + private key files (used by standalone start()).
+    sgrn::Result<void> setTls(const std::string& t_cert_path, const std::string& t_key_path);
+    void clearTls();
+    bool isTlsEnabled() const noexcept {
+        return !tls_cert_path_.empty() && !tls_key_path_.empty();
+    }
+
     void stop();
 
     /// Optional replay pacing state. Set by GatewayApplication when running
@@ -203,6 +210,8 @@ private:
     BoundRefs refs_;
 
     ReplayControlPtr replay_control_{nullptr};
+    std::string tls_cert_path_;
+    std::string tls_key_path_;
 };
 
 } // namespace sgrn::gateway::adapters

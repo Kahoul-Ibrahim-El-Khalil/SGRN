@@ -117,7 +117,7 @@ end
 
 local function _embed(name, opt)
     local outdir = gendir(unpack(opt.out))
-    local files = _glob(opt.srcdir)
+    local files = opt.files or _glob(opt.srcdir)
     local output = path.join(outdir, opt.master)
     _on_changed(name, files, {output}, function ()
         os.mkdir(outdir)
@@ -192,6 +192,21 @@ function gateway_doc()
         namespace = "sgrn::gateway::assets::doc",
         kind = "other",
         extensions = {".5", ".md", ".txt"},
+        level = 22
+    })
+end
+
+function s7shell_doc()
+    return _embed("s7shell-doc", {
+        out = {"s7shell", "doc"},
+        srcdir = _root("sgrn", "lib", "s7shell"),
+        files = {_root("sgrn", "lib", "s7shell", "README.md")},
+        master = "doc_assets.hpp",
+        comment = "[s7shell] compressing documentation assets",
+        namespace = "sgrn::s7shell::assets::doc",
+        kind = "other",
+        extensions = {".md"},
+        exclude = {"simulations/", "docs/"},
         level = 22
     })
 end

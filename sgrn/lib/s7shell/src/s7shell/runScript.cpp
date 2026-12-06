@@ -112,20 +112,31 @@ static std::string stripScanComments(const std::string& t_text) {
     std::string out;
     out.reserve(t_text.size());
     bool in_str = false;
+    bool in_heredoc = false;
     for (size_t i = 0; i < t_text.size(); ++i) {
         const char c = t_text[i];
-        if (in_str) {
+        if (in_heredoc) {
+            if (c == '"' && i + 2 < t_text.size() && t_text[i + 1] == '"' && t_text[i + 2] == '"') {
+                out += "\"\"\"";
+                i += 2;
+                in_heredoc = false;
+            } else {
+                out += c;
+            }
+        } else if (in_str) {
             out += c;
             if (c == '\\' && i + 1 < t_text.size())
                 out += t_text[++i];
             else if (c == '"')
                 in_str = false;
+        } else if (c == '"' && i + 2 < t_text.size() && t_text[i + 1] == '"' && t_text[i + 2] == '"') {
+            out += "\"\"\"";
+            i += 2;
+            in_heredoc = true;
         } else if (c == '"') {
             in_str = true;
             out += c;
         } else if (c == '/' && i + 1 < t_text.size() && t_text[i + 1] == '/') {
-            // Skip to end of line; the for-loop's ++i then lands on '\n',
-            // which the next iteration copies (line count preserved).
             while (i + 1 < t_text.size() && t_text[i + 1] != '\n')
                 ++i;
         } else if (c == '/' && i + 1 < t_text.size() && t_text[i + 1] == '*') {
@@ -142,6 +153,55 @@ static std::string stripScanComments(const std::string& t_text) {
         }
     }
     return out;
+}
+
+/// Extract the argument text inside `(...)` starting right after `(`,
+/// respecting `"..."`, `'...'`, `"""..."""` heredocs, and nested parentheses.
+static std::optional<std::string> extractBalancedCallArg(const std::string& t_text, size_t t_after_open_paren) {
+    size_t i = t_after_open_paren;
+    int depth = 1;
+    bool in_dq = false;
+    bool in_sq = false;
+    bool in_hd = false;
+
+    for (; i < t_text.size(); ++i) {
+        const char c = t_text[i];
+        if (in_hd) {
+            if (c == '"' && i + 2 < t_text.size() && t_text[i + 1] == '"' && t_text[i + 2] == '"') {
+                i += 2;
+                in_hd = false;
+            }
+            continue;
+        }
+        if (in_dq) {
+            if (c == '\\' && i + 1 < t_text.size())
+                ++i;
+            else if (c == '"')
+                in_dq = false;
+            continue;
+        }
+        if (in_sq) {
+            if (c == '\\' && i + 1 < t_text.size())
+                ++i;
+            else if (c == '\'')
+                in_sq = false;
+            continue;
+        }
+        if (c == '"' && i + 2 < t_text.size() && t_text[i + 1] == '"' && t_text[i + 2] == '"') {
+            i += 2;
+            in_hd = true;
+        } else if (c == '"') {
+            in_dq = true;
+        } else if (c == '\'') {
+            in_sq = true;
+        } else if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            if (--depth == 0)
+                return sgrn::utils::strings::trim(t_text.substr(t_after_open_paren, i - t_after_open_paren));
+        }
+    }
+    return std::nullopt;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -266,7 +326,7 @@ static void scanIncludes(const std::string& t_content, const std::string& t_abs_
 // ─────────────────────────────────────────────────────────────────────────────
 static void scanSchemaLoads(const std::string& t_content, const std::string& t_abs_path, asIScriptEngine* tp_script_engine,
     asIScriptModule* tp_repl_module, std::string& t_db_preamble, std::set<std::string>& t_loaded_schemas) {
-    static const std::regex load_call_regex(R"(([a-zA-Z0-9_]+)\s*\.\s*(loadSclSchema|loadSchema|loadJsonSchema)\s*\(\s*([^)]+)\s*\))");
+    static const std::regex load_call_regex(R"(([a-zA-Z0-9_]+)\s*\.\s*(loadSclSchema|loadSchema|loadJsonSchema)\s*\()");
 
     const fs::path script_dir = std::filesystem::path(t_abs_path).parent_path();
 
@@ -275,9 +335,14 @@ static void scanSchemaLoads(const std::string& t_content, const std::string& t_a
     while (std::regex_search(search_start, t_content.cend(), match, load_call_regex)) {
         const std::string client_var = match[1].str();
         const std::string method = match[2].str();
-        const std::string raw_arg = sgrn::utils::strings::trim(match[3].str());
+        const size_t open_after = static_cast<size_t>(match[0].second - t_content.cbegin());
+        auto raw_arg_opt = extractBalancedCallArg(t_content, open_after);
+        if (!raw_arg_opt) {
+            search_start = match.suffix().first;
+            continue;
+        }
 
-        if (auto literal = extractLiteralOrConstArg(t_content, raw_arg)) {
+        if (auto literal = extractLiteralOrConstArg(t_content, *raw_arg_opt)) {
             if (literal.hasError()) {
                 fmt::print(stderr, fg(fmt::color::red), "[s7shell] Literal extraction error: {}\n", literal.error());
             } else {
@@ -309,21 +374,22 @@ static void scanSchemaLoads(const std::string& t_content, const std::string& t_a
 static void scanPlcRuntimeConstructors(const std::string& t_content, const std::string& t_abs_path, asIScriptEngine* tp_script_engine,
     asIScriptModule* tp_repl_module, std::string& t_db_preamble, std::set<std::string>& t_loaded_schemas) {
 
-    // Match optional LHS: `PlcRuntime@ varname = PlcRuntime("schema.scl")`
-    // Group 1: variable name (optional) — e.g. "g_rt", "rt", "plc"
-    // Group 2: constructor argument — e.g. "schema.scl"
-    static const std::regex ctor_regex(R"((?:PlcRuntime\s*@\s*(\w+)\s*=\s*)?\bPlcRuntime\s*\(\s*([^)]+)\s*\))");
+    static const std::regex ctor_regex(R"((?:PlcRuntime\s*@\s*(\w+)\s*=\s*)?\bPlcRuntime\s*\()");
 
     const fs::path script_dir = std::filesystem::path(t_abs_path).parent_path();
 
     std::smatch match;
     std::string::const_iterator search_start(t_content.cbegin());
     while (std::regex_search(search_start, t_content.cend(), match, ctor_regex)) {
-        // If the assignment variable name is captured use it; fall back to "plc".
         const std::string client_var = match[1].matched && !match[1].str().empty() ? match[1].str() : "plc";
-        const std::string raw_arg = sgrn::utils::strings::trim(match[2].str());
+        const size_t open_after = static_cast<size_t>(match[0].second - t_content.cbegin());
+        auto raw_arg_opt = extractBalancedCallArg(t_content, open_after);
+        if (!raw_arg_opt) {
+            search_start = match.suffix().first;
+            continue;
+        }
 
-        if (auto literal = extractLiteralOrConstArg(t_content, raw_arg)) {
+        if (auto literal = extractLiteralOrConstArg(t_content, *raw_arg_opt)) {
             if (literal.hasError()) {
                 fmt::print(stderr, fg(fmt::color::red), "[s7shell] Literal extraction error: {}\n", literal.error());
             } else {
@@ -363,56 +429,21 @@ static void preScanFile(const std::string& t_filename, const std::string& t_cont
     scanSchemaLoads(scan_text, abs_path, tp_script_engine, tp_repl_module, t_db_preamble, t_loaded_schemas);
     scanPlcRuntimeConstructors(scan_text, abs_path, tp_script_engine, tp_repl_module, t_db_preamble, t_loaded_schemas);
 }
-void S7Shell::runScript(const std::string& t_filename) {
-    std::ifstream ifs(t_filename);
-    if (!ifs.is_open()) {
-        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Cannot open script: '{}'\n", t_filename);
-        return;
-    }
-    std::string t_content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-
-    // Support for 'import "env.as";'
-    t_content =
-        std::regex_replace(t_content, std::regex(R"(^\s*import\s+["']([^"']+)["']\s*;?)", std::regex::multiline), "#include \"$1\"");
-
-    std::set<std::string> t_scanned_files;
-    preScanFile(t_filename, t_content, p_script_engine_, p_repl_module_, db_preamble_, t_scanned_files, loaded_schemas_);
-
-    // Build — prepend auto-generated DB references as an anonymous section
-    CScriptBuilder builder;
-    if (builder.StartNewModule(p_script_engine_, "main") < 0) {
-        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Failed to create module for '{}'\n", t_filename);
-        return;
-    }
-    // Preamble: auto-generated DataBlock@ handles for every PlcRuntime variable
-    // found during pre-scan.
-    if (!db_preamble_.empty())
-        builder.AddSectionFromMemory("<db_refs>", db_preamble_.c_str());
-
-    // Add the modified content from memory to support our rewritten imports
-    if (builder.AddSectionFromMemory(t_filename.c_str(), t_content.c_str()) < 0) {
-        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Failed to add script section: '{}'\n", t_filename);
-        return;
-    }
-
-    if (builder.BuildModule() < 0) {
-        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Compilation failed: '{}'\n", t_filename);
-        return;
-    }
-
-    asIScriptModule* p_mod = p_script_engine_->GetModule("main");
-    asIScriptFunction* p_func = p_mod->GetFunctionByDecl("void main()");
+static int executeBuiltModule(asIScriptEngine* tp_engine, const std::string& t_label) {
+    asIScriptModule* p_mod = tp_engine->GetModule("main");
+    asIScriptFunction* p_func = p_mod ? p_mod->GetFunctionByDecl("void main()") : nullptr;
     if (!p_func) {
-        fmt::print(fg(fmt::color::green), "[s7shell] Loaded '{}' into REPL (no main() executed)\n", t_filename);
-        return;
+        fmt::print(fg(fmt::color::green), "[s7shell] Loaded '{}' into REPL (no main() executed)\n", t_label);
+        return 0;
     }
 
-    asIScriptContext* p_ctx = p_script_engine_->CreateContext();
+    sgrn::s7shell::bindings::resetHarnessState(tp_engine);
+
+    asIScriptContext* p_ctx = tp_engine->CreateContext();
     p_ctx->Prepare(p_func);
     const int r = p_ctx->Execute();
 
     if (r == asEXECUTION_EXCEPTION) {
-        // Structured cascade: where + what
         const char* p_fn = "?";
         int line = 0, col = 0;
         if (asIScriptFunction* p_ef = p_ctx->GetExceptionFunction()) {
@@ -423,12 +454,90 @@ void S7Shell::runScript(const std::string& t_filename) {
             "[s7shell] Runtime exception in {}() at {}:{}\n"
             "          → {}\n",
             p_fn, line, col, p_ctx->GetExceptionString());
+        sgrn::s7shell::bindings::noteHarnessFailure(tp_engine, 1);
+    } else if (r == asEXECUTION_ABORTED) {
+        if (!sgrn::s7shell::bindings::harnessExplicitExit(tp_engine)) {
+            fmt::print(stderr, fg(fmt::color::red), "[s7shell] Execution aborted cleanly/unexpectedly\n");
+            sgrn::s7shell::bindings::noteHarnessFailure(tp_engine, 1);
+        }
     } else if (r != asEXECUTION_FINISHED) {
         fmt::print(stderr, fg(fmt::color::red), "[s7shell] Execution ended with unexpected state (code {})\n", r);
+        sgrn::s7shell::bindings::noteHarnessFailure(tp_engine, 1);
     }
 
     p_ctx->Release();
-    p_script_engine_->DiscardModule("main");
+    sgrn::s7shell::bindings::stopTimersForEngine(tp_engine);
+    const int rc = sgrn::s7shell::bindings::harnessExitCode(tp_engine);
+    tp_engine->DiscardModule("main");
+    return rc;
+}
+
+static std::string rewriteImports(const std::string& t_raw) {
+    return std::regex_replace(t_raw, std::regex(R"(^\s*import\s+["']([^"']+)["']\s*;?)", std::regex::multiline), "#include \"$1\"");
+}
+
+void S7Shell::setScriptArgs(std::vector<std::string> t_args) {
+    sgrn::s7shell::bindings::setHarnessScriptArgs(p_script_engine_, std::move(t_args));
+}
+
+int S7Shell::runScript(const std::string& t_filename) {
+    std::ifstream ifs(t_filename);
+    if (!ifs.is_open()) {
+        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Cannot open script: '{}'\n", t_filename);
+        return 1;
+    }
+    std::string raw_content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    std::string t_content = rewriteImports(raw_content);
+
+    std::set<std::string> t_scanned_files;
+    preScanFile(t_filename, t_content, p_script_engine_, p_repl_module_, db_preamble_, t_scanned_files, loaded_schemas_);
+
+    CScriptBuilder builder;
+    if (builder.StartNewModule(p_script_engine_, "main") < 0) {
+        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Failed to create module for '{}'\n", t_filename);
+        return 1;
+    }
+    if (!db_preamble_.empty())
+        builder.AddSectionFromMemory("<db_refs>", db_preamble_.c_str());
+
+    if (builder.AddSectionFromMemory(t_filename.c_str(), t_content.c_str()) < 0) {
+        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Failed to add script section: '{}'\n", t_filename);
+        return 1;
+    }
+
+    if (builder.BuildModule() < 0) {
+        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Compilation failed: '{}'\n", t_filename);
+        return 1;
+    }
+
+    return executeBuiltModule(p_script_engine_, t_filename);
+}
+
+int S7Shell::runCode(const std::string& t_code) {
+    std::string source = rewriteImports(t_code);
+    if (source.find("main(") == std::string::npos && source.find("main (") == std::string::npos) {
+        source = "void main() {\n" + source + "\n}\n";
+    }
+
+    std::set<std::string> scanned_files;
+    preScanFile("<eval>", source, p_script_engine_, p_repl_module_, db_preamble_, scanned_files, loaded_schemas_);
+
+    CScriptBuilder builder;
+    if (builder.StartNewModule(p_script_engine_, "main") < 0) {
+        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Failed to create eval module\n");
+        return 1;
+    }
+    if (!db_preamble_.empty())
+        builder.AddSectionFromMemory("<db_refs>", db_preamble_.c_str());
+    if (builder.AddSectionFromMemory("<eval>", source.c_str()) < 0) {
+        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Failed to add eval section\n");
+        return 1;
+    }
+    if (builder.BuildModule() < 0) {
+        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Compilation failed in -e/--eval\n");
+        return 1;
+    }
+    return executeBuiltModule(p_script_engine_, "<eval>");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -439,80 +548,55 @@ void S7Shell::runScript(const std::string& t_filename) {
 // Globals and functions declared in earlier files are then visible to later
 // ones, enabling the env.as + nuclear_simulation.as two-file pattern.
 // ─────────────────────────────────────────────────────────────────────────────
-static void loadAllFiles(const std::vector<std::string>& t_filenames, std::vector<std::string> t_contents) {
+static bool loadAllFiles(const std::vector<std::string>& t_filenames, std::vector<std::string>& t_contents) {
     t_contents.reserve(t_filenames.size());
     for (const auto& p_fn : t_filenames) {
         std::ifstream ifs(p_fn);
         if (!ifs.is_open()) {
             fmt::print(stderr, fg(fmt::color::red), "[s7shell] Cannot open script: '{}'\n", p_fn);
-            return;
+            return false;
         }
         std::string raw_content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-        // Support for 'import "env.as";'
-        t_contents.emplace_back(
-            std::regex_replace(raw_content, std::regex(R"(^\s*import\s+["']([^"']+)["']\s*;?)", std::regex::multiline), "#include \"$1\""));
+        t_contents.emplace_back(rewriteImports(raw_content));
     }
+    return true;
 }
-void S7Shell::runScripts(const std::vector<std::string>& t_filenames) {
+
+int S7Shell::runScripts(const std::vector<std::string>& t_filenames) {
     if (t_filenames.empty())
-        return;
+        return 0;
     if (t_filenames.size() == 1) {
-        runScript(t_filenames[0]);
-        return;
+        return runScript(t_filenames[0]);
     }
 
     std::vector<std::string> contents;
-    loadAllFiles(t_filenames, contents);
-    // ── Step 2: pre-scan ALL files for loadSclSchema calls ───────────────────
+    if (!loadAllFiles(t_filenames, contents))
+        return 1;
+
     std::set<std::string> t_scanned_files;
     for (size_t i = 0; i < t_filenames.size(); ++i) {
         preScanFile(t_filenames[i], contents[i], p_script_engine_, p_repl_module_, db_preamble_, t_scanned_files, loaded_schemas_);
     }
 
-    // ── Step 3: compile all sections into a single module ────────────────────
     CScriptBuilder builder;
     if (builder.StartNewModule(p_script_engine_, "main") < 0) {
         fmt::print(stderr, fg(fmt::color::red), "[s7shell] Failed to create merged module\n");
-        return;
+        return 1;
     }
     if (!db_preamble_.empty())
         builder.AddSectionFromMemory("<db_refs>", db_preamble_.c_str());
     for (size_t i = 0; i < t_filenames.size(); ++i) {
-        // Write to a temp file so CScriptBuilder can add it by memory
         const std::string section_name = fs::path(t_filenames[i]).filename().string();
         if (builder.AddSectionFromMemory(section_name.c_str(), contents[i].c_str()) < 0) {
             fmt::print(stderr, fg(fmt::color::red), "[s7shell] Failed to add section: '{}'\n", t_filenames[i]);
-            return;
+            return 1;
         }
     }
     if (builder.BuildModule() < 0) {
         fmt::print(stderr, fg(fmt::color::red), "[s7shell] Compilation failed for merged scripts\n");
-        return;
+        return 1;
     }
 
-    // ── Step 4: run main() ───────────────────────────────────────────────────
-    asIScriptModule* p_mod = p_script_engine_->GetModule("main");
-    asIScriptFunction* p_fn = p_mod->GetFunctionByDecl("void main()");
-    if (!p_fn) {
-        fmt::print(fg(fmt::color::green), "[s7shell] Loaded merged scripts into REPL (no main() executed)\n");
-        return;
-    }
-    asIScriptContext* p_ctx = p_script_engine_->CreateContext();
-    p_ctx->Prepare(p_fn);
-    const int r = p_ctx->Execute();
-    if (r == asEXECUTION_EXCEPTION) {
-        const char* p_ef_name = "?";
-        int ln = 0, col = 0;
-        if (auto* p_ef = p_ctx->GetExceptionFunction()) {
-            p_ef_name = p_ef->GetName();
-            ln = p_ctx->GetExceptionLineNumber(&col);
-        }
-        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Runtime exception in {}() at {}:{}\n          → {}\n", p_ef_name, ln, col,
-            p_ctx->GetExceptionString());
-    } else if (r != asEXECUTION_FINISHED) {
-        fmt::print(stderr, fg(fmt::color::red), "[s7shell] Execution ended with unexpected state (code {})\n", r);
-    }
-    p_ctx->Release();
-    p_script_engine_->DiscardModule("main");
+    return executeBuiltModule(p_script_engine_, "merged scripts");
 }
 } // namespace sgrn::s7shell::shell

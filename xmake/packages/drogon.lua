@@ -3,8 +3,11 @@ package("drogon")
     set_description("C++14/17/20 based HTTP Web Framework (static)")
     set_license("MIT")
 
+    -- Use the full 40-char commit SHA for v1.9.14 instead of a tag name so
+    -- xmake performs a checkout + full `git submodule update --init --recursive`
+    -- rather than `--depth 1 --shallow-submodules` (which drops trantor in CI).
     add_urls("https://github.com/drogonframework/drogon.git", {submodules = true})
-    add_versions("1.9.14", "v1.9.14")
+    add_versions("1.9.14", "3aae769cc405cf5abb9d477675c6430924f02c7c")
 
     add_deps("cmake")
     -- libpq is sourced from xmake-repo (built from source → libpq.a + libpgcommon.a + libpgport.a)
@@ -14,6 +17,13 @@ package("drogon")
     add_syslinks("pthread", "dl")
 
     on_install(function (package)
+        -- Self-heal if a cached/shallow checkout missed the trantor submodule.
+        if not os.isfile("trantor/CMakeLists.txt") and os.isdir(".git") then
+            os.execv("git", {"submodule", "sync", "--recursive"})
+            os.execv("git", {"submodule", "update", "--init", "--recursive"})
+        end
+        assert(os.isfile("trantor/CMakeLists.txt"), "[drogon] trantor submodule missing (incomplete clone)")
+
         local configs = {
             "-DBUILD_TESTING=OFF",
             "-DBUILD_EXAMPLES=OFF",
@@ -37,9 +47,22 @@ package("drogon")
 
         local dep_jsoncpp = package:dep("jsoncpp")
         if dep_jsoncpp and not dep_jsoncpp:is_system() and dep_jsoncpp:installdir() then
-            local jc_inc = path.join(dep_jsoncpp:installdir(), "include")
+            local jc_inst = dep_jsoncpp:installdir()
+            local jc_inc = path.join(jc_inst, "include")
+            table.insert(configs, "-DCMAKE_DISABLE_FIND_PACKAGE_jsoncpp=ON")
             table.insert(configs, "-DJSONCPP_INCLUDE_DIRS=" .. jc_inc)
             table.insert(configs, "-DJsoncpp_INCLUDE_DIR=" .. jc_inc)
+            for _, cand in ipairs({
+                path.join(jc_inst, "lib", "libjsoncpp.a"),
+                path.join(jc_inst, "lib64", "libjsoncpp.a"),
+                path.join(jc_inst, "lib", "libjsoncpp.so"),
+                path.join(jc_inst, "lib64", "libjsoncpp.so"),
+            }) do
+                if os.isfile(cand) then
+                    table.insert(configs, "-DJSONCPP_LIBRARIES=" .. cand)
+                    break
+                end
+            end
         elseif os.isdir("/usr/include/jsoncpp") then
             table.insert(configs, "-DJSONCPP_INCLUDE_DIRS=/usr/include/jsoncpp")
             table.insert(configs, "-DJsoncpp_INCLUDE_DIR=/usr/include/jsoncpp")

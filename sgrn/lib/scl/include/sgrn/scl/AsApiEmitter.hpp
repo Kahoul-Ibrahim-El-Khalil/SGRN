@@ -7,6 +7,7 @@
 #include <sgrn/scl/schema/PlcSchemaStore.hpp>
 
 #include <string>
+#include <string_view>
 
 namespace sgrn::scl
 {
@@ -24,6 +25,7 @@ struct AsEmitterOptions {
 class AsApiEmitter {
 public:
     static Result<void, std::string> emit(const PlcSchemaStore& store, const AsEmitterOptions& opts);
+    static std::string_view shellApiDeclarations() noexcept;
 };
 
 } // namespace sgrn::scl

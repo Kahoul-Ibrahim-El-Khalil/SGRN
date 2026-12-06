@@ -5,6 +5,7 @@
 #include <sgrn/s7shell/connection/S7Connection.hpp>
 #include <sgrn/s7shell/script/ScriptDataBlock.hpp>
 #include <sgrn/s7shell/script/ScriptFieldProxy.hpp>
+#include <sgrn/s7shell/script/ScriptHexTable.hpp>
 #include <sgrn/s7shell/script/ScriptPathBatch.hpp>
 #include <sgrn/s7shell/script/ScriptTagTable.hpp>
 #include <sgrn/s7shell/utils/json-helpers.hpp>
@@ -21,6 +22,7 @@
 #include <chrono>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <scriptarray/scriptarray.h>
 #include <scriptdictionary/scriptdictionary.h>
 #include <stdexcept>
@@ -186,9 +188,9 @@ void ScriptDataBlock::addField(const std::string& t_name, const std::string& t_t
 }
 
 ScriptDataBlock* ScriptDataBlock::get() {
-    stampRequest();
-    RespStampDb resp_stamp(this);
     if (db_size_ == 0) {
+        stampRequest();
+        RespStampDb resp_stamp(this);
         // Bug fix: cannot perform a read without knowing the DB size.
         // Silently returning here produced zero/stale data with no indication of failure.
         fmt::print(stderr,
@@ -200,19 +202,49 @@ ScriptDataBlock* ScriptDataBlock::get() {
         addRef();
         return this;
     }
-    return get(db_size_); // get(size_t) handles addRef
+    return fetchRange(0, db_size_, true);
 }
 
 ScriptDataBlock* ScriptDataBlock::get(size_t t_total_size) {
+    return fetchRange(0, t_total_size, true);
+}
+
+ScriptDataBlock* ScriptDataBlock::get(size_t t_offset, size_t t_size) {
+    size_t effective_size = t_size;
+    if (effective_size == 0 && db_size_ > t_offset) {
+        effective_size = db_size_ - t_offset;
+    }
+    return fetchRange(t_offset, effective_size, false);
+}
+
+ScriptDataBlock* ScriptDataBlock::fetchRange(size_t t_offset, size_t t_size, bool t_replace_buffer) {
     stampRequest();
     RespStampDb resp_stamp(this);
-    db_size_ = t_total_size;
-    snapshot_buffer_.assign(t_total_size, 0);
+    if (t_size == 0) {
+        fmt::print(stderr, "[DataBlock] get(offset, size) called on DB{} with size=0 and unknown DB size.\n", db_num_);
+        last_op_ok_ = false;
+        last_op_err_ = DbIoError::LocalMemoryFailed;
+        addRef();
+        return this;
+    }
+
+    const size_t required_end = t_offset + t_size;
+    if (t_replace_buffer) {
+        db_size_ = t_size;
+        snapshot_buffer_.assign(t_size, 0);
+    } else {
+        db_size_ = std::max(db_size_, required_end);
+        if (snapshot_buffer_.size() < required_end) {
+            snapshot_buffer_.resize(required_end, 0);
+        }
+    }
+    last_view_offset_ = t_offset;
+    last_view_size_ = t_size;
 
     if (!conn_->client_.isConnected()) {
         // Offline mode: populate snapshot from local memory arena if available,
         // so that getters read back what setters wrote without needing a PLC.
-        if (auto r = conn_->memory_.readDbMemory(db_num_, 0, t_total_size, snapshot_buffer_.data()); r) {
+        if (auto r = conn_->memory_.readDbMemory(db_num_, t_offset, t_size, snapshot_buffer_.data() + t_offset); r) {
             snapshot_valid_ = true;
             conn_->db_snapshots_[db_num_] = snapshot_buffer_;
             last_op_ok_ = true;
@@ -234,10 +266,11 @@ ScriptDataBlock* ScriptDataBlock::get(size_t t_total_size) {
     int pdu = shell::valueOr(conn_->client_.getNegotiatedPduLength(), 240);
     size_t chunk_size = std::max(size_t(64), size_t(pdu - 32));
 
-    for (size_t t_offset = 0; t_offset < t_total_size; t_offset += chunk_size) {
-        size_t current_chunk = std::min(chunk_size, t_total_size - t_offset);
+    for (size_t chunk_off = 0; chunk_off < t_size; chunk_off += chunk_size) {
+        size_t current_chunk = std::min(chunk_size, t_size - chunk_off);
 
-        auto res = conn_->client_.readArea(S7AreaDB, db_num_, static_cast<int>(t_offset), static_cast<int>(current_chunk), S7WLByte);
+        auto res =
+            conn_->client_.readArea(S7AreaDB, db_num_, static_cast<int>(t_offset + chunk_off), static_cast<int>(current_chunk), S7WLByte);
         if (res.hasError()) {
             shell::logError(res.error(), "DataBlock::get");
             (void)setOpResult(res);
@@ -246,15 +279,15 @@ ScriptDataBlock* ScriptDataBlock::get(size_t t_total_size) {
             return this;
         }
 
-        std::memcpy(snapshot_buffer_.data() + t_offset, res.value().data(), current_chunk);
+        std::memcpy(snapshot_buffer_.data() + t_offset + chunk_off, res.value().data(), current_chunk);
     }
 
     if (auto p_db = conn_->schema_.getDb(db_num_);
         !p_db.hasError() && p_db.value() && p_db.value()->endianness == s7codec::Endian::Little) {
-        ::sgrn::gateway::twin::swapRangeToBigEndian(p_db.value()->fields, snapshot_buffer_.data(), 0, 0, t_total_size);
+        ::sgrn::gateway::twin::swapRangeToBigEndian(p_db.value()->fields, snapshot_buffer_.data(), 0, t_offset, t_size);
     }
 
-    if (auto r = conn_->memory_.writeDbMemory(db_num_, 0, t_total_size, snapshot_buffer_.data()); !r) {
+    if (auto r = conn_->memory_.writeDbMemory(db_num_, t_offset, t_size, snapshot_buffer_.data() + t_offset); !r) {
         fmt::print(stderr, "DataBlock::fetch: failed to write to local memory for DB{}: {}\n", db_num_, r.error());
         // Don't return nullptr — AngelScript will segfault on a null handle. Return self with error set.
         last_op_ok_ = false;
@@ -268,8 +301,8 @@ ScriptDataBlock* ScriptDataBlock::get(size_t t_total_size) {
     // This makes db.get() drive the PersistenceBridge in live-polling scripts.
     if (conn_->runtime_) {
         auto it = conn_->db_snapshots_.find(db_num_);
-        if (it != conn_->db_snapshots_.end() && it->second.size() == t_total_size) {
-            markDirtyDiff(conn_->runtime_, db_num_, 0, it->second.data(), snapshot_buffer_.data(), t_total_size);
+        if (it != conn_->db_snapshots_.end() && it->second.size() >= required_end) {
+            markDirtyDiff(conn_->runtime_, db_num_, t_offset, it->second.data() + t_offset, snapshot_buffer_.data() + t_offset, t_size);
         }
     }
 
@@ -280,6 +313,106 @@ ScriptDataBlock* ScriptDataBlock::get(size_t t_total_size) {
     last_op_ok_ = true;
     addRef();
     return this;
+}
+
+ScriptHexTable* ScriptDataBlock::dump() const {
+    if (last_view_size_ > 0 && last_view_offset_ + last_view_size_ <= snapshot_buffer_.size()) {
+        return new ScriptHexTable(const_cast<ScriptDataBlock*>(this), last_view_offset_, last_view_size_);
+    }
+    return new ScriptHexTable(const_cast<ScriptDataBlock*>(this), 0, snapshot_buffer_.size());
+}
+
+ScriptHexTable* ScriptDataBlock::dump(size_t t_offset, size_t t_size) const {
+    if (t_offset >= snapshot_buffer_.size()) {
+        return new ScriptHexTable(const_cast<ScriptDataBlock*>(this), t_offset, 0);
+    }
+    const size_t avail = snapshot_buffer_.size() - t_offset;
+    const size_t span = (t_size == 0) ? avail : std::min(t_size, avail);
+    return new ScriptHexTable(const_cast<ScriptDataBlock*>(this), t_offset, span);
+}
+
+void ScriptDataBlock::putRawScalar(size_t t_offset, uint64_t t_val) {
+    auto encoded = encodeScalarBigEndian(t_val, 0);
+    if (encoded.hasError()) {
+        last_op_ok_ = false;
+        last_op_err_ = DbIoError::LocalMemoryFailed;
+        fmt::print(stderr, fg(fmt::color::red), "[DataBlock] DB{} put({}, 0x{:X}) failed: {}\n", db_num_, t_offset, t_val, encoded.error());
+        return;
+    }
+    writeRawBuffer(t_offset, encoded.value());
+}
+
+void ScriptDataBlock::putRawBytes(size_t t_offset, const CScriptArray& t_bytes) {
+    auto bytes = extractByteArray(t_bytes);
+    if (bytes.hasError()) {
+        last_op_ok_ = false;
+        last_op_err_ = DbIoError::LocalMemoryFailed;
+        fmt::print(stderr, fg(fmt::color::red), "[DataBlock] DB{} put({}, bytes) failed: {}\n", db_num_, t_offset, bytes.error());
+        return;
+    }
+    writeRawBuffer(t_offset, bytes.value());
+}
+
+void ScriptDataBlock::writeRawBuffer(size_t t_offset, const std::vector<uint8_t>& t_bytes) {
+    stampRequest();
+    RespStampDb resp_stamp(this);
+    if (t_bytes.empty()) {
+        last_op_ok_ = true;
+        return;
+    }
+    if (t_offset > std::numeric_limits<size_t>::max() - t_bytes.size() || t_offset > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        last_op_ok_ = false;
+        last_op_err_ = DbIoError::LocalMemoryFailed;
+        fmt::print(
+            stderr, fg(fmt::color::red), "[DataBlock] DB{} write range overflow (offset={}, size={})\n", db_num_, t_offset, t_bytes.size());
+        return;
+    }
+    const size_t end = t_offset + t_bytes.size();
+    if (db_size_ > 0 && end > db_size_) {
+        last_op_ok_ = false;
+        last_op_err_ = DbIoError::LocalMemoryFailed;
+        fmt::print(stderr, fg(fmt::color::red), "[DataBlock] DB{} write overflow: offset={} + {} bytes > DB size {} bytes\n", db_num_,
+            t_offset, t_bytes.size(), db_size_);
+        return;
+    }
+
+    if (snapshot_buffer_.size() < end) {
+        snapshot_buffer_.resize(end, 0);
+    }
+    std::vector<uint8_t> before(
+        snapshot_buffer_.begin() + static_cast<ptrdiff_t>(t_offset), snapshot_buffer_.begin() + static_cast<ptrdiff_t>(end));
+    std::memcpy(snapshot_buffer_.data() + t_offset, t_bytes.data(), t_bytes.size());
+
+    if (auto r = conn_->memory_.writeDbMemory(db_num_, t_offset, t_bytes.size(), t_bytes.data()); !r) {
+        last_op_ok_ = false;
+        last_op_err_ = DbIoError::LocalMemoryFailed;
+        fmt::print(stderr, fg(fmt::color::red), "[DataBlock] DB{} writeDbMemory failed: {}\n", db_num_, r.error());
+        return;
+    }
+    if (conn_->runtime_) {
+        markDirtyDiff(conn_->runtime_, db_num_, t_offset, before.data(), t_bytes.data(), t_bytes.size());
+    }
+    conn_->db_snapshots_[db_num_] = snapshot_buffer_;
+    snapshot_valid_ = true;
+    last_view_offset_ = t_offset;
+    last_view_size_ = t_bytes.size();
+
+    if (conn_->client_.isConnected()) {
+        auto wres = conn_->client_.writeArea(
+            S7AreaDB, db_num_, static_cast<int>(t_offset), static_cast<int>(t_bytes.size()), S7WLByte, t_bytes.data());
+        if (wres.hasError()) {
+            (void)setOpResult(wres);
+            shell::logError(wres.error(), "DataBlock::put");
+            return;
+        }
+    } else if (conn_->wasConnected()) {
+        last_op_ok_ = false;
+        last_op_err_ = DbIoError::NotConnected;
+        conn_->setLastError(S7Error::NotConnected);
+        return;
+    }
+
+    last_op_ok_ = true;
 }
 
 void ScriptDataBlock::push() {

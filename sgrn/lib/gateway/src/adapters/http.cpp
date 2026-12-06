@@ -56,6 +56,23 @@ HttpAdapter::~HttpAdapter() {
     stop();
 }
 
+sgrn::Result<void> HttpAdapter::setTls(const std::string& t_cert_path, const std::string& t_key_path) {
+    RETURN_ERROR_IF(running_.load(std::memory_order_acquire), "HttpAdapter: cannot configure TLS while running");
+    if (auto r = northbound::NorthboundServer::validateTlsFiles(t_cert_path, t_key_path); r.hasError()) {
+        return r;
+    }
+    tls_cert_path_ = t_cert_path;
+    tls_key_path_ = t_key_path;
+    return {};
+}
+
+void HttpAdapter::clearTls() {
+    if (!running_.load(std::memory_order_acquire)) {
+        tls_cert_path_.clear();
+        tls_key_path_.clear();
+    }
+}
+
 sgrn::Result<void> HttpAdapter::start(const std::string& t_ip, uint16_t t_port, const PlcSchemaStore& t_registry, PlcMemory& t_memory,
     std::shared_ptr<sgrn::gateway::database::GatewayDatabase> tsp_db, std::shared_ptr<::sgrn::gateway::SecurityManager> tsp_security,
     const ::sgrn::scl::ModbusVirtualMap* tp_modbus_map, uint16_t /*t_ws_port*/) {
@@ -70,6 +87,12 @@ sgrn::Result<void> HttpAdapter::start(const std::string& t_ip, uint16_t t_port, 
     // TreeCacheEngine handles lazy caching of the semantic tree.
 
     server_ = std::make_unique<northbound::NorthboundServer>();
+    if (isTlsEnabled()) {
+        if (auto r = server_->setTls(tls_cert_path_, tls_key_path_); r.hasError()) {
+            server_.reset();
+            return fmt::format("HttpAdapter: {}", r.error());
+        }
+    }
     registerRoutes(server_->app());
     if (auto r = server_->start(t_ip, t_port); r.hasError()) {
         server_.reset();

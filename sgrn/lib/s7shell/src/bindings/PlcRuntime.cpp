@@ -135,6 +135,15 @@ Result<void, std::string> registerPlcRuntimeTypes(asIScriptEngine* tp_engine) {
         "PlcRuntime", "DataBlock@ db(uint16)", asMETHODPR(PlcRuntimeWrapper, db, (uint16_t), ScriptDataBlock*), asCALL_THISCALL));
 
     SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "PlcRuntime", "S7Area@ area(int area, uint16 db = 0)", asMETHOD(PlcRuntimeWrapper, area), asCALL_THISCALL));
+
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "PlcRuntime", "S7Area@ area(const string &in)", asMETHOD(PlcRuntimeWrapper, areaByName), asCALL_THISCALL));
+
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "PlcRuntime", "S7Area@ address(const string &in, int size = 0)", asMETHOD(PlcRuntimeWrapper, address), asCALL_THISCALL));
+
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
         "PlcRuntime", "bool set(uint16, const string &in, const string &in)", asMETHOD(PlcRuntimeWrapper, set), asCALL_THISCALL));
 
     SGRN_AS_REG(tp_engine->RegisterObjectMethod(

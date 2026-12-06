@@ -73,10 +73,10 @@ jobs:
       - name: Restore Xmake package cache
         uses: actions/cache@v4
         with:
-          path: ~/.xmake
-          key: xmake-${{ runner.os }}-${{ hashFiles('deps-versions.lua', 'xmake/packages.lua', 'xmake/packages/*.lua') }}
+          path: ~/.xmake/packages
+          key: xmake-pkgs-v2-${{ runner.os }}-${{ hashFiles('deps-versions.lua', 'xmake/packages.lua', 'xmake/packages/*.lua') }}
           restore-keys: |
-            xmake-${{ runner.os }}-
+            xmake-pkgs-v2-${{ runner.os }}-
 
       - name: Configure SGRN (xmake)
         run: |

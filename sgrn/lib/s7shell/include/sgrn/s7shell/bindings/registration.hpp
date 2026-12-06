@@ -7,6 +7,7 @@
 #include <sgrn/s7shell/connection/S7Connection.hpp>
 #include <sgrn/s7shell/script/AngelScriptObject.hpp>
 #include <sgrn/s7shell/script/ScriptDataBlock.hpp>
+#include <sgrn/s7shell/script/ScriptS7Area.hpp>
 #include <sgrn/scl/types.hpp>
 #include <angelscript.h>
 #include <chrono>
@@ -554,14 +555,33 @@ public:
         return out;
     }
 
-    ScriptDataBlock* db(uint16_t t_db_num) {
+    ScriptS7Connection* ensureLoopback() {
         if (!loopback_conn_) {
             // Create a loopback connection that shares this runtime.
             // 127.0.0.1 is a dummy IP since we don't actually connect to a real PLC,
             // we just use the local in-memory representation.
             loopback_conn_ = std::make_unique<ScriptS7Connection>("127.0.0.1", 0, 0, 102, impl_);
         }
-        return new ScriptDataBlock(loopback_conn_.get(), t_db_num);
+        return loopback_conn_.get();
+    }
+
+    ScriptDataBlock* db(uint16_t t_db_num) {
+        return new ScriptDataBlock(ensureLoopback(), t_db_num);
+    }
+
+    ScriptS7Area* area(int t_area, uint16_t t_db = 0) {
+        return new ScriptS7Area(ensureLoopback(), t_area, t_db);
+    }
+
+    ScriptS7Area* areaByName(const std::string& t_spec) {
+        return new ScriptS7Area(ensureLoopback(), t_spec);
+    }
+
+    ScriptS7Area* address(const std::string& t_addr, int t_size = 0) {
+        auto* p_area = new ScriptS7Area(ensureLoopback(), S7AreaPE, 0);
+        p_area->address(t_addr, t_size);
+        p_area->release();
+        return p_area;
     }
 
     // ── Schema introspection — tabular layout views ─────────────────────────
@@ -768,3 +788,13 @@ private:
 };
 
 } // namespace sgrn::s7shell::shell
+
+namespace sgrn::s7shell::bindings
+{
+void stopTimersForEngine(asIScriptEngine* tp_engine);
+void setHarnessScriptArgs(asIScriptEngine* tp_engine, std::vector<std::string> t_args);
+void resetHarnessState(asIScriptEngine* tp_engine);
+void noteHarnessFailure(asIScriptEngine* tp_engine, int t_code = 1);
+bool harnessExplicitExit(asIScriptEngine* tp_engine);
+int harnessExitCode(asIScriptEngine* tp_engine);
+} // namespace sgrn::s7shell::bindings

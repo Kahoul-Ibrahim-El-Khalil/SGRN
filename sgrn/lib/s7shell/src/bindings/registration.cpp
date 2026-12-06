@@ -40,6 +40,10 @@ Result<void, std::string> registerReplayTypes(asIScriptEngine* tp_engine);
 Result<void, std::string> registerGatewayTypes(asIScriptEngine* tp_engine);
 Result<void, std::string> registerHttpServerTypes(asIScriptEngine* tp_engine);
 Result<void, std::string> registerWebSocketServerTypes(asIScriptEngine* tp_engine);
+Result<void, std::string> registerHttpClientTypes(asIScriptEngine* tp_engine);
+Result<void, std::string> registerDatastoreTypes(asIScriptEngine* tp_engine);
+Result<void, std::string> registerTimerTypes(asIScriptEngine* tp_engine);
+Result<void, std::string> registerHarnessTypes(asIScriptEngine* tp_engine);
 
 #ifdef SGRN_HAS_OPC
 Result<void, std::string> registerOpcUaServer(asIScriptEngine* tp_engine);
@@ -76,6 +80,10 @@ Result<void, std::string> registerS7Shell(asIScriptEngine* tp_engine) {
     SGRN_REGISTER_MODULE(sgrn::s7shell::bindings::registerGatewayTypes(tp_engine));
     SGRN_REGISTER_MODULE(sgrn::s7shell::bindings::registerHttpServerTypes(tp_engine));
     SGRN_REGISTER_MODULE(sgrn::s7shell::bindings::registerWebSocketServerTypes(tp_engine));
+    SGRN_REGISTER_MODULE(sgrn::s7shell::bindings::registerHttpClientTypes(tp_engine));
+    SGRN_REGISTER_MODULE(sgrn::s7shell::bindings::registerDatastoreTypes(tp_engine));
+    SGRN_REGISTER_MODULE(sgrn::s7shell::bindings::registerTimerTypes(tp_engine));
+    SGRN_REGISTER_MODULE(sgrn::s7shell::bindings::registerHarnessTypes(tp_engine));
 #ifdef SGRN_HAS_OPC
     SGRN_REGISTER_MODULE(sgrn::s7shell::bindings::registerOpcUaServer(tp_engine));
 #endif

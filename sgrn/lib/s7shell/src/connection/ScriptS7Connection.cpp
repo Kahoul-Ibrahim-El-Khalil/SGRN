@@ -8,6 +8,7 @@
 #include <sgrn/s7shell/facades/ScriptMemory.hpp>
 #include <sgrn/s7shell/facades/ScriptPlcControl.hpp>
 #include <sgrn/s7shell/script/ScriptDataBlock.hpp>
+#include <sgrn/s7shell/script/ScriptS7Area.hpp>
 #include <sgrn/s7shell/script/ScriptSchemaStore.hpp>
 #include <sgrn/s7shell/script/ScriptTagTable.hpp>
 #include <sgrn/s7shell/utils/json-helpers.hpp>
@@ -317,6 +318,21 @@ ScriptDataBlock* ScriptS7Client::dbByName(const std::string& t_name) {
         return nullptr;
     }
     return new ScriptDataBlock(conn_.get(), res.value()->db_number);
+}
+
+ScriptS7Area* ScriptS7Client::area(int t_area, uint16_t t_db) {
+    return new ScriptS7Area(conn_.get(), t_area, t_db);
+}
+
+ScriptS7Area* ScriptS7Client::areaByName(const std::string& t_spec) {
+    return new ScriptS7Area(conn_.get(), t_spec);
+}
+
+ScriptS7Area* ScriptS7Client::address(const std::string& t_addr, int t_size) {
+    auto* p_area = new ScriptS7Area(conn_.get(), S7AreaPE, 0);
+    p_area->address(t_addr, t_size);
+    p_area->release(); // address() called addRef(); constructor started at ref=1
+    return p_area;
 }
 
 ScriptTagTable* ScriptS7Client::tags() {

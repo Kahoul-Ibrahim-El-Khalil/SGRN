@@ -176,6 +176,12 @@ Result<void, std::string> registerS7Globals(asIScriptEngine* tp_engine) {
         "S7Client", "DataBlock@ db(uint16)", asMETHODPR(ScriptS7Client, db, (uint16_t), ScriptDataBlock*), asCALL_THISCALL));
     SGRN_AS_REG(tp_engine->RegisterObjectMethod(
         "S7Client", "DataBlock@ db(const string &in)", asMETHOD(ScriptS7Client, dbByName), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "S7Client", "S7Area@ area(int area, uint16 db = 0)", asMETHOD(ScriptS7Client, area), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "S7Client", "S7Area@ area(const string &in)", asMETHOD(ScriptS7Client, areaByName), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "S7Client", "S7Area@ address(const string &in, int size = 0)", asMETHOD(ScriptS7Client, address), asCALL_THISCALL));
     SGRN_AS_REG(tp_engine->RegisterObjectMethod("S7Client", "TagTable@ tags()", asMETHOD(ScriptS7Client, tags), asCALL_THISCALL));
     SGRN_AS_REG(
         tp_engine->RegisterObjectMethod("S7Client", "string tagGet(const string &in)", asMETHOD(ScriptS7Client, tagGet), asCALL_THISCALL));
@@ -464,6 +470,9 @@ Result<void, std::string> registerS7Globals(asIScriptEngine* tp_engine) {
     SGRN_AS_REG(tp_engine->RegisterGlobalProperty("const int Area_MK", &g_area_mk));
     SGRN_AS_REG(tp_engine->RegisterGlobalProperty("const int Area_PE", &g_area_pe));
     SGRN_AS_REG(tp_engine->RegisterGlobalProperty("const int Area_PA", &g_area_pa));
+    SGRN_AS_REG(tp_engine->RegisterGlobalProperty("const int Area_I", &g_area_pe));
+    SGRN_AS_REG(tp_engine->RegisterGlobalProperty("const int Area_Q", &g_area_pa));
+    SGRN_AS_REG(tp_engine->RegisterGlobalProperty("const int Area_M", &g_area_mk));
     SGRN_AS_REG(tp_engine->RegisterGlobalProperty("const int Area_TM", &g_area_tm));
     SGRN_AS_REG(tp_engine->RegisterGlobalProperty("const int Area_CT", &g_area_ct));
     SGRN_AS_REG(tp_engine->RegisterGlobalProperty("const int WL_Bit", &g_wl_bit));

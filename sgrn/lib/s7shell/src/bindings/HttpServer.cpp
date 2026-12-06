@@ -98,11 +98,12 @@ public:
 
         running_ = true;
         port_ = t_port;
-        fmt::print(fg(fmt::color::green), "[HttpServer] Listening on {}:{}\n", t_ip, t_port);
-        fmt::print("  GET  http://{}:{}/data/<path>   - read field / subtree / full twin\n", t_ip, t_port);
-        fmt::print("  POST http://{}:{}/data/<path>   - write via JSON\n", t_ip, t_port);
-        fmt::print("  GET  http://{}:{}/registry      - schema registry\n", t_ip, t_port);
-        fmt::print("  GET  http://{}:{}/tags/<name>   - discrete tag read (POST to write)\n", t_ip, t_port);
+        const char* scheme = adapter_->isTlsEnabled() ? "https" : "http";
+        fmt::print(fg(fmt::color::green), "[HttpServer] Listening on {}:{}{}\n", t_ip, t_port, adapter_->isTlsEnabled() ? " (TLS)" : "");
+        fmt::print("  GET  {}://{}:{}/data/<path>   - read field / subtree / full twin\n", scheme, t_ip, t_port);
+        fmt::print("  POST {}://{}:{}/data/<path>   - write via JSON\n", scheme, t_ip, t_port);
+        fmt::print("  GET  {}://{}:{}/registry      - schema registry\n", scheme, t_ip, t_port);
+        fmt::print("  GET  {}://{}:{}/tags/<name>   - discrete tag read (POST to write)\n", scheme, t_ip, t_port);
     }
 
     void stop() {
@@ -130,6 +131,23 @@ public:
         } else {
             fmt::print(fg(fmt::color::cyan), "[HttpServer] Security policy loaded from {}\n", t_path);
         }
+    }
+
+    void setTls(const std::string& t_cert_path, const std::string& t_key_path) {
+        auto res = adapter_->setTls(t_cert_path, t_key_path);
+        if (res.hasError()) {
+            fmt::print(stderr, fg(fmt::color::red), "[HttpServer] setTls failed: {}\n", res.error());
+            if (auto* p_ctx = asGetActiveContext())
+                p_ctx->SetException(("HttpServer.setTls: " + res.error()).c_str());
+        }
+    }
+
+    void clearTls() {
+        adapter_->clearTls();
+    }
+
+    bool isTlsEnabled() const {
+        return adapter_->isTlsEnabled();
     }
 
 private:
@@ -177,6 +195,12 @@ Result<void, std::string> registerHttpServerTypes(asIScriptEngine* tp_engine) {
 
     SGRN_AS_REG(tp_engine->RegisterObjectMethod(
         "HttpServer", "void loadPolicy(const string &in)", asMETHOD(HttpServerWrapper, loadPolicy), asCALL_THISCALL));
+
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "HttpServer", "void setTls(const string &in, const string &in)", asMETHOD(HttpServerWrapper, setTls), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod("HttpServer", "void clearTls()", asMETHOD(HttpServerWrapper, clearTls), asCALL_THISCALL));
+    SGRN_AS_REG(tp_engine->RegisterObjectMethod(
+        "HttpServer", "bool isTlsEnabled() const", asMETHOD(HttpServerWrapper, isTlsEnabled), asCALL_THISCALL));
 
     return {};
 }
