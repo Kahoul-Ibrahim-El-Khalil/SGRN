@@ -1,5 +1,4 @@
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
-
+// For self-signed local TLS certificates, pass NODE_EXTRA_CA_CERTS=/path/to/ca.pem.
 const SERVER_URL = (
   process.env.SGRN_SERVER_URL || "http://localhost:5000"
 ).replace(/\/$/, "");

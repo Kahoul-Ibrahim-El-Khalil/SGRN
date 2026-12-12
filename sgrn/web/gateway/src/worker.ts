@@ -96,11 +96,26 @@ function flush(): void {
 (self as unknown as Worker).onmessage = function (
   e: MessageEvent<WorkerCommand>,
 ): void {
+  // Reject cross-origin messages; dedicated worker messages have empty origin.
+  if (e.origin && e.origin !== self.location.origin) {
+    return;
+  }
   const { command, args } = e.data;
 
   if (command === "connect") {
-    const { url } = args;
-    client = new GatewayClient(url);
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(args.url, self.location.href);
+    } catch {
+      return;
+    }
+    if (
+      (parsedUrl.protocol !== "ws:" && parsedUrl.protocol !== "wss:") ||
+      parsedUrl.host !== self.location.host
+    ) {
+      return;
+    }
+    client = new GatewayClient(parsedUrl.toString());
     validKeys = null;
     dictionaryMode = false;
     idToPath.clear();

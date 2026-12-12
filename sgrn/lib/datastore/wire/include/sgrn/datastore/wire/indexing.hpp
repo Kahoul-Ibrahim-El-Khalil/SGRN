@@ -116,4 +116,33 @@ struct IndexedDocumentContent {
     std::string content_text{};
 };
 
+/// One-per-bundle summary a browser reports after a search export. The server
+/// reconciles it against the per-file audit rows that share `export_id`.
+struct SearchExportAuditRequest {
+    std::string export_id{};
+    std::string query{};
+    std::string mode{"fts"}; // "fts" | "trigram"
+    std::optional<std::string> organisation{};
+    std::optional<std::string> domain{};
+    std::optional<std::string> path_prefix{};
+    std::optional<std::string> extension{};
+    int32_t total_hits{0};
+    int32_t requested_hits{0};
+    bool include_originals{false};
+    bool include_text{false};
+    int32_t events_received{0}; // successful file/text fetches the client counted
+    int64_t bytes_received{0};
+    int32_t files_included{0};
+    int32_t files_failed{0};
+    bool truncated{false};
+    bool cancelled{false};
+};
+
+struct SearchExportAuditResponse {
+    bool recorded{false};
+    bool reconciled{false}; // client events_received == server-recorded events
+    int64_t server_events{0};
+    int64_t server_bytes{0};
+};
+
 } // namespace sgrn::datastore::indexing

@@ -177,6 +177,43 @@ export function fetchIndexedDocument(
   );
 }
 
+export interface SearchExportAuditRequest {
+  export_id: string;
+  query: string;
+  mode: "fts" | "trigram";
+  organisation?: string;
+  domain?: string;
+  path_prefix?: string;
+  extension?: string;
+  total_hits: number;
+  requested_hits: number;
+  include_originals: boolean;
+  include_text: boolean;
+  events_received: number;
+  bytes_received: number;
+  files_included: number;
+  files_failed: number;
+  truncated: boolean;
+  cancelled: boolean;
+}
+
+export interface SearchExportAuditResponse {
+  recorded: boolean;
+  reconciled: boolean;
+  server_events: number;
+  server_bytes: number;
+}
+
+/** Record one audit summary for a finished (or cancelled) search export. */
+export function recordSearchExport(
+  t_report: SearchExportAuditRequest,
+): Promise<SgrnResult<SearchExportAuditResponse>> {
+  return request<SearchExportAuditResponse>(
+    StorageBackendApiEndpoints.SEARCH_EXPORT_AUDIT,
+    { method: "POST", ...jsonBody(t_report) },
+  );
+}
+
 export function fetchIndexingJobs(): Promise<SgrnResult<IndexingJob[]>> {
   return request<IndexingJob[]>(AdminBackendApiEndpoints.INDEXING_JOBS);
 }

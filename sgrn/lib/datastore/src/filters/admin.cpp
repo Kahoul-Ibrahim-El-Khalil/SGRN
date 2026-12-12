@@ -11,6 +11,7 @@
 #include <sgrn/datastore/utils/respond.hpp>
 #include <sgrn/datastore/utils/safe-access.hpp>
 #include <sgrn/debug.hpp>
+#include <sgrn/drogon_compat.hpp>
 
 #include <chrono>
 #include <stdexcept>
@@ -59,7 +60,7 @@ drogon::Task<AdminLevel> AdminLevelCache::resolveAdminLevel(
     bool db_queried = false;
 
     try {
-        const drogon::orm::DbClientPtr db = drogon::app().hasDbClient("default") ? drogon::app().getDbClient() : nullptr;
+        const drogon::orm::DbClientPtr db = sgrn::drogon_compat::db_client_if_present("default");
         if (db) {
             std::optional<drogon::orm::Result> res_opt;
             if (t_domain_id.has_value()) {

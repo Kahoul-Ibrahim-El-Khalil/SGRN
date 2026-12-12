@@ -10,9 +10,14 @@
 #include <sgrn/debug.hpp>
 #include <sgrn/utils/env.hpp>
 #include <sgrn/utils/process.hpp>
+#include <cerrno>
+#include <crypt.h>
 #include <cstdlib>
+#include <fcntl.h>
 #include <fstream>
 #include <map>
+#include <openssl/crypto.h>
+#include <openssl/rand.h>
 #include <string>
 #include <string_view>
 #include <unistd.h>
@@ -131,25 +136,75 @@ std::string resolveSecretValue(std::string_view t_key, bool t_non_interactive) {
     }
 }
 
-// Stage the one-shot SQL that resets the seeded admin's password (and email
-// when the operator chose a different one). initDatabaseOnly() appends this
-// to schema.sql, executes it via the same psql run, then deletes the file —
-// the plaintext only ever exists until first boot.
+// Hash the admin password with bcrypt ($2b$, cost 10) before staging so no
+// plaintext credential ever touches disk. core.hash_password() preserves values
+// already prefixed with `$2a$` or `$2b$`.
+std::string hashBcryptPassword(const std::string& t_password) {
+    unsigned char entropy[16] = {};
+    if (RAND_bytes(entropy, sizeof(entropy)) != 1) {
+        OPENSSL_cleanse(entropy, sizeof(entropy));
+        SGRN_ERROR("DatastoreInit", "CSPRNG failure while generating bcrypt salt.");
+        std::exit(EXIT_FAILURE);
+    }
+
+    char salt[CRYPT_GENSALT_OUTPUT_SIZE] = {};
+    const char* setting = crypt_gensalt_rn("$2b$", 10, reinterpret_cast<const char*>(entropy), sizeof(entropy), salt, sizeof(salt));
+    OPENSSL_cleanse(entropy, sizeof(entropy));
+    if (!setting) {
+        OPENSSL_cleanse(salt, sizeof(salt));
+        SGRN_ERROR("DatastoreInit", "crypt_gensalt_rn failed for $2b$ bcrypt.");
+        std::exit(EXIT_FAILURE);
+    }
+
+    struct crypt_data cdata{};
+    const char* hashed = crypt_rn(t_password.c_str(), setting, &cdata, sizeof(cdata));
+    std::string out = hashed ? std::string(hashed) : std::string();
+    OPENSSL_cleanse(salt, sizeof(salt));
+    OPENSSL_cleanse(&cdata, sizeof(cdata));
+    if (out.empty() || (out.rfind("$2a$", 0) != 0 && out.rfind("$2b$", 0) != 0)) {
+        SGRN_ERROR("DatastoreInit", "crypt_rn failed to produce a bcrypt hash.");
+        std::exit(EXIT_FAILURE);
+    }
+    return out;
+}
+
+// Stage the one-shot SQL that sets the seeded admin's pre-hashed bcrypt
+// password (and email when the operator chose a different one).
+// initDatabaseOnly() appends this to schema.sql, executes it via psql, then
+// deletes the staging file.
 void stageAdminBootstrap(const std::string& t_base_dir, const std::string& t_email, const std::string& t_password) {
     const fs::path admin_path = adminBootstrapPath(t_base_dir);
     fs::create_directories(admin_path.parent_path());
-    std::ofstream admin_out(admin_path);
-    admin_out << "-- staged by --init (secrets wizard); consumed and deleted by --init-db.\n";
-    admin_out << "-- The password is mastered ONCE at generation; only its bcrypt\n";
-    admin_out << "-- hash lives in core.users afterwards (trg_hash_password).\n";
-    admin_out << "update core.users\n";
-    admin_out << "  set password = '" << sqlEscape(t_password) << "'\n";
-    admin_out << "  where email = '" << kSeedAdminEmail << "';\n";
-    if (t_email != kSeedAdminEmail) {
-        admin_out << "update core.users\n";
-        admin_out << "  set email = '" << sqlEscape(t_email) << "'\n";
-        admin_out << "  where email = '" << kSeedAdminEmail << "';\n";
+    const std::string password_hash = hashBcryptPassword(t_password);
+    const std::string sql = fmt::format("-- staged by --init (secrets wizard); consumed and deleted by --init-db.\n"
+                                        "-- Only the bcrypt hash is staged; the plaintext password is never written to disk.\n"
+                                        "update core.users\n"
+                                        "  set password = '{}'\n"
+                                        "  where email = '{}';\n{}",
+        sqlEscape(password_hash), kSeedAdminEmail,
+        t_email != kSeedAdminEmail
+            ? fmt::format("update core.users\n  set email = '{}'\n  where email = '{}';\n", sqlEscape(t_email), kSeedAdminEmail)
+            : std::string());
+
+    const int fd = ::open(admin_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        SGRN_ERROR("DatastoreInit", "Failed to open {} for admin bootstrap staging.", admin_path.string());
+        std::exit(EXIT_FAILURE);
     }
+    size_t off = 0;
+    while (off < sql.size()) {
+        const ssize_t n = ::write(fd, sql.data() + off, sql.size() - off);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            ::close(fd);
+            SGRN_ERROR("DatastoreInit", "Failed writing admin bootstrap staging file {}.", admin_path.string());
+            std::exit(EXIT_FAILURE);
+        }
+        off += static_cast<size_t>(n);
+    }
+    ::close(fd);
     ensureOwnerOnlyPerms(admin_path);
 }
 

@@ -1,6 +1,7 @@
 #include <fmt/core.h>
 #include <sgrn/gateway/adapters/http.hpp>
 #include <sgrn/gateway/adapters/http/errors.hpp>
+#include <sgrn/gateway/common/ErrorClass.hpp>
 #include <sgrn/gateway/twin/PlcMemory.hpp>
 #include <sgrn/scl/schema/PlcSchemaStore.hpp>
 #include <sgrn/utils/encoding.hpp>
@@ -201,8 +202,8 @@ void HttpAdapter::handlePut(const http::HttpRequest& t_req, http::HttpResponse& 
     // ── 4. Write to PLC arena ─────────────────────────────────────────────
     // writeDbMemory() enforces: offset + size <= DB.size_bytes
     if (auto r = t_memory.writeDbMemory(db_num, t_offset, t_size, payload.data()); !r) {
-        // Unified mapping: PlcMemoryError -> HTTP status.
-        t_res.status = http::toHttpStatus(static_cast<twin::PlcMemoryError>(r.error()));
+        // Unified mapping: twin error -> ErrorClass -> HTTP status.
+        t_res.status = http::toHttpStatus(sgrn::gateway::common::classify(r.error()));
         t_res.set_content(fmt::format(R"json({{"error":"Write to DB{} t_offset={} t_size={} failed: {}"}})json", db_num, t_offset, t_size,
                               toString(r.error())),
             "application/json");

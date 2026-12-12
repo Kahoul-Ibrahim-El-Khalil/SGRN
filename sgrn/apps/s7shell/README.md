@@ -128,7 +128,7 @@ getEnv/rand/sleep/clear/timing/help`.
 - **Gateway sync, servers & proxy**: `S7ProxySession(src, hub)` with
   `addMapping/start/stop/running`; `GatewaySync(runtime)` / `GatewayClient(runtime)`
   with `subscribeDb/unsubscribeDb/publishOnDirty/useBinary/connect/sync/
-  disconnect/connected/lastError`; `GatewayServer(runtime)`; `Gateway(runtime)`,
+disconnect/connected/lastError`; `GatewayServer(runtime)`; `Gateway(runtime)`,
   `HttpServer(runtime)`, `WebSocketServer(runtime)` (each supporting
   `setTls(cert, key)` / `clearTls()` / `isTlsEnabled()` for HTTPS/WSS).
 - **Outbound HTTP, Cloud Datastore & Async Timers**:

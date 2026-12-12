@@ -63,7 +63,6 @@ sgrn_app("sclc")
 -- ── s7shell ─────────────────────────────────────────────────────────────────
 sgrn_app("s7shell")
     add_files("s7shell/main.cpp")
-    add_includedirs("$(projectdir)", "../lib/scl/include", "../lib/gateway/include")
     add_deps("sgrn_core", "sgrn_s7shell", "sgrn_utils")
     add_packages("cxxopts")
     if not is_plat("windows", "mingw") then

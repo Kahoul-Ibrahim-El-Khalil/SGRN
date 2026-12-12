@@ -354,6 +354,27 @@
         color: hsl(var(--muted-foreground));
     }
 
+    /* Bulk download toolbar */
+    .search-bundle-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid hsl(var(--border) / 0.65);
+    }
+
+    .search-bundle-check {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        letter-spacing: 0.05em;
+        color: hsl(var(--muted-foreground));
+        cursor: pointer;
+    }
+
     /* Extracted text viewer */
     .search-viewer-meta {
         display: flex;

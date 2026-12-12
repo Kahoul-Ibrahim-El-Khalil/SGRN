@@ -50,10 +50,13 @@ interface MarkdownRendererProps {
 }
 
 function slugifyHeading(text: string): string {
-    return text
-        .toLowerCase()
-        .replace(/`([^`]*)`/g, "$1")
-        .replace(/<[^>]+>/g, "")
+    let cleaned = text.toLowerCase().replace(/`([^`]*)`/g, "$1");
+    let prev: string;
+    do {
+        prev = cleaned;
+        cleaned = cleaned.replace(/<[^>]+>/g, "");
+    } while (cleaned !== prev);
+    return cleaned
         .replace(/[^\p{L}\p{N}\s-]/gu, "")
         .trim()
         .replace(/\s+/g, "-")

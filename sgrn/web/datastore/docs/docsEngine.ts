@@ -94,10 +94,13 @@ const IMAGE_MIME_MAP: Record<string, string> = {
 };
 
 export function slugifyHeading(text: string): string {
-    return text
-        .toLowerCase()
-        .replace(/`([^`]*)`/g, "$1")
-        .replace(/<[^>]+>/g, "")
+    let cleaned = text.toLowerCase().replace(/`([^`]*)`/g, "$1");
+    let prev: string;
+    do {
+        prev = cleaned;
+        cleaned = cleaned.replace(/<[^>]+>/g, "");
+    } while (cleaned !== prev);
+    return cleaned
         .replace(/[^\p{L}\p{N}\s-]/gu, "")
         .trim()
         .replace(/\s+/g, "-")
@@ -380,15 +383,32 @@ export function compileDatastoreDocs(docsRootDir: string): DocCompileResult {
             const resolvedRel = path.posix.normalize(currentDir === "." ? targetPathPart : path.posix.join(currentDir, targetPathPart));
 
             if (isImage) {
-                const absImg = path.resolve(docsRootDir, resolvedRel);
+                const absDocsRoot = path.resolve(docsRootDir);
+                const absImg = path.resolve(absDocsRoot, resolvedRel);
                 const ext = path.extname(absImg).toLowerCase();
-                if (fs.existsSync(absImg) && fs.statSync(absImg).isFile() && IMAGE_MIME_MAP[ext]) {
-                    const key = `asset://${resolvedRel}`;
-                    if (!assets[key]) {
-                        const b64 = fs.readFileSync(absImg).toString("base64");
-                        assets[key] = `data:${IMAGE_MIME_MAP[ext]};base64,${b64}`;
+                let loadedB64: string | null = null;
+                if (absImg.startsWith(absDocsRoot + path.sep) && IMAGE_MIME_MAP[ext]) {
+                    let fd: number | null = null;
+                    try {
+                        fd = fs.openSync(absImg, "r");
+                        if (fs.fstatSync(fd).isFile()) {
+                            const key = `asset://${resolvedRel}`;
+                            if (!assets[key]) {
+                                loadedB64 = fs.readFileSync(fd).toString("base64");
+                                assets[key] = `data:${IMAGE_MIME_MAP[ext]};base64,${loadedB64}`;
+                            } else {
+                                loadedB64 = "";
+                            }
+                        }
+                    } catch {
+                        loadedB64 = null;
+                    } finally {
+                        if (fd !== null) {
+                            fs.closeSync(fd);
+                        }
                     }
-                } else {
+                }
+                if (loadedB64 === null) {
                     errors.push({
                         file: article.sourcePath,
                         message: `Missing or unsupported image asset '${rawTarget}' (resolved: '${resolvedRel}').`,

@@ -1,12 +1,12 @@
 import { Subprocess, spawn } from "bun";
+import { tmpdir } from "os";
 import { join, dirname, basename } from "path";
 import {
   existsSync,
-  readFileSync,
   writeFileSync,
   copyFileSync,
   rmSync,
-  mkdirSync,
+  mkdtempSync,
 } from "fs";
 
 const GATEWAY_BIN_PATH: string = "";
@@ -20,9 +20,10 @@ export class GatewayProcess {
   private readonly gatewayPath: string;
   private readonly s7shellPath: string;
   private readonly cwd: string;
-  private readonly testConfigPath: string;
-  private readonly policyPath: string;
-  private readonly stateDir: string;
+  private readonly simName: string;
+  private testConfigPath: string = "";
+  private policyPath: string = "";
+  private stateDir: string = "";
   private readonly repoSimDir: string;
 
   /**
@@ -41,31 +42,28 @@ export class GatewayProcess {
     );
     this.cwd = join(this.pfeRoot, "sgrn/lib/gateway");
 
-    const simName = this.simulationScript
+    this.simName = this.simulationScript
       ? basename(dirname(this.simulationScript))
       : "gas_processing";
     this.repoSimDir = this.simulationScript
       ? dirname(this.simulationScript)
       : join(this.cwd, "simulations/gas_processing");
-    this.stateDir = `/tmp/gateway-state-${simName}`;
-    this.testConfigPath = join(this.stateDir, "gateway.json");
-    this.policyPath = join(this.stateDir, "security.as");
   }
 
   public async start() {
     if (this.gatewayProcess) return;
 
-    // Ensure state dir exists
-    if (!existsSync(this.stateDir)) {
-      mkdirSync(this.stateDir, { recursive: true });
-    }
+    // Create an isolated, owner-only temporary directory (0700)
+    this.stateDir = mkdtempSync(join(tmpdir(), `sgrn-gateway-${this.simName}-`));
+    this.testConfigPath = join(this.stateDir, "gateway.json");
+    this.policyPath = join(this.stateDir, "security.as");
 
     // Handle policy script
     const repoPolicyPath = join(this.repoSimDir, "security.as");
     if (existsSync(repoPolicyPath)) {
       copyFileSync(repoPolicyPath, this.policyPath);
     } else {
-      writeFileSync(this.policyPath, DEFAULT_POLICY);
+      writeFileSync(this.policyPath, DEFAULT_POLICY, { mode: 0o600 });
     }
 
     // Build test config
@@ -85,7 +83,9 @@ export class GatewayProcess {
       schema: join(this.repoSimDir, "schema.scl"),
       security_script: this.policyPath,
     };
-    writeFileSync(this.testConfigPath, JSON.stringify(baseConfig, null, 2));
+    writeFileSync(this.testConfigPath, JSON.stringify(baseConfig, null, 2), {
+      mode: 0o600,
+    });
 
     // Start gateway
     this.gatewayProcess = spawn({
@@ -150,14 +150,15 @@ export class GatewayProcess {
     }
 
     // Clean up state dir
-    if (existsSync(this.stateDir)) {
+    if (this.stateDir && existsSync(this.stateDir)) {
       rmSync(this.stateDir, { recursive: true, force: true });
+      this.stateDir = "";
     }
   }
 
   public async reloadPolicy(newPolicy: string) {
     if (!this.gatewayProcess) throw new Error("Gateway not started");
-    writeFileSync(this.policyPath, newPolicy);
+    writeFileSync(this.policyPath, newPolicy, { mode: 0o600 });
     this.gatewayProcess.kill("SIGHUP");
     await Bun.sleep(500);
   }

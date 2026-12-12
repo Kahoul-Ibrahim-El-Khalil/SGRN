@@ -2,6 +2,7 @@
 #include <sgrn/gateway/adapters/http.hpp>
 #include <sgrn/gateway/adapters/http/errors.hpp>
 #include <sgrn/gateway/adapters/http/path.hpp>
+#include <sgrn/gateway/common/ErrorClass.hpp>
 #include <sgrn/gateway/core/TreeCacheEngine.hpp>
 #include <sgrn/gateway/database/GatewayDatabase.hpp>
 #include <sgrn/gateway/twin/PlcMemory.hpp>
@@ -143,7 +144,7 @@ void HttpAdapter::handleGetData(const http::HttpRequest& t_req, http::HttpRespon
         if (array_index.has_value()) {
             auto arr_res = t_memory.getFieldValue(schema->db_number, field_path);
             if (arr_res.hasError()) {
-                t_res.status = http::toHttpStatus(arr_res.error());
+                t_res.status = http::toHttpStatus(sgrn::gateway::common::classify(arr_res.error()));
                 t_res.set_content(fmt::format(R"({{"error":"Field '{}' not found"}})", field_path), "application/json");
                 return;
             }

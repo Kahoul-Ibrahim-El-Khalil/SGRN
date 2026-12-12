@@ -7,6 +7,7 @@
 #include <sgrn/datastore/utils/respond.hpp>
 #include <sgrn/datastore/wire/auth.hpp>
 #include <sgrn/debug.hpp>
+#include <sgrn/drogon_compat.hpp>
 
 #include <algorithm>
 #include <string>
@@ -194,7 +195,7 @@ drogon::Task<DocumentAccessCache::CachedGrants> DocumentAccessCache::resolveUser
     bool db_ok = false;
 
     try {
-        const drogon::orm::DbClientPtr db = drogon::app().hasDbClient("default") ? drogon::app().getDbClient() : nullptr;
+        const drogon::orm::DbClientPtr db = sgrn::drogon_compat::db_client_if_present("default");
         if (db) {
             const drogon::orm::Result dom_rows = co_await db->execSqlCoro(detail::kDomainAdminIdsQuery, t_user_id, t_org);
             for (const detail::DomainAdminRow& r : sgrn::orm::fromResult<detail::DomainAdminRow, detail::kDomainAdminIdsQuery>(dom_rows)) {

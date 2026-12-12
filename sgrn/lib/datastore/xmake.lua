@@ -68,9 +68,13 @@ if has_config("datastore") then
         add_packages("drogon", "jsoncpp", "fmt", "openssl", "zstd", "libpq", {public = true})
         add_rules("sgrn.datastore")
         before_build(function (target)
-            -- ORM/codegen is mandatory for datastore builds.  Do not let a
-            -- stale cached option silently skip schema/model regeneration.
-            import("sgrn.codegen").auto()
+            if has_config("auto_codegen") then
+                import("sgrn.codegen").auto()
+            else
+                local models = os.files(path.join(target:scriptdir(), "src", "orm", "models", "**", "*.cc"))
+                assert(models and #models > 0,
+                    "[sgrn/codegen] --auto_codegen=n but no generated ORM models exist under src/orm/models")
+            end
         end)
 
     target("sgrn_datastore_lib")
@@ -84,6 +88,9 @@ if has_config("datastore") then
         add_deps("sgrn_core", "sgrn_utils", "sgrn_datastore_orm", "sgrn_datastore_wire")
         add_packages("drogon", "libpq", "jsoncpp", "fmt", "openssl", "zstd",
                      "c-ares", "libuuid", "sqlite3", {public = true})
+        if not is_plat("windows", "mingw") then
+            add_syslinks("crypt", {public = true})
+        end
         if has_config("docling") then
             local ffi_root = get_config("docling_dir")
             if not ffi_root or ffi_root == "" then ffi_root = path.join(os.projectdir(), "third_party", "docling") end

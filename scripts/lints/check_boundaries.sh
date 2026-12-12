@@ -29,7 +29,7 @@ for entry in "${BOUNDARIES[@]}"; do
         grep -vE "^$ALLOWED_DIR" | \
         grep -vE "_bridge\.(cpp|hpp|h)$|_boundary\.(cpp|hpp|h)$" | \
         grep -v "check_boundaries.sh" | \
-        grep -v "docs/" | \
+        grep -vE "docs/|README\.md:" | \
         grep -v "tests/" || true)
 
     if [ -n "$MATCHES" ]; then

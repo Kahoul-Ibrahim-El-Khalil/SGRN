@@ -4,15 +4,15 @@ This directory holds small helpers that are shared by the gateway's protocol
 adapters but still depend on gateway/twin types. Anything that does **not**
 need a gateway type lives in the lower layers instead:
 
-| Concern | Home |
-|---|---|
-| Adapter lifecycle (CRTP) | `sgrn/common/AdapterBase.hpp` |
-| Topic ↔ PLC path conversion | `sgrn/common/path-utils.hpp` |
-| Memory / security ports | `sgrn/common/MemoryPort.hpp`, `sgrn/common/SecurityPort.hpp` |
-| Hierarchical paths | `sgrn/common/TreePath.hpp` |
-| Error severity vocabulary | `sgrn/common/ErrorClass.hpp` |
-| Ordered publish/subscribe | `sgrn/utils/event-bus.hpp` |
-| IO runtime (context + pool) | `sgrn/utils/io-runtime.hpp` |
+| Concern                     | Home                                                         |
+| --------------------------- | ------------------------------------------------------------ |
+| Adapter lifecycle (CRTP)    | `sgrn/common/AdapterBase.hpp`                                |
+| Topic ↔ PLC path conversion | `sgrn/common/path-utils.hpp`                                 |
+| Memory / security ports     | `sgrn/common/MemoryPort.hpp`, `sgrn/common/SecurityPort.hpp` |
+| Hierarchical paths          | `sgrn/common/TreePath.hpp`                                   |
+| Error severity vocabulary   | `sgrn/common/ErrorClass.hpp`                                 |
+| Ordered publish/subscribe   | `sgrn/utils/event-bus.hpp`                                   |
+| IO runtime (context + pool) | `sgrn/utils/io-runtime.hpp`                                  |
 
 ## What lives here
 

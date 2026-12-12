@@ -17,6 +17,37 @@ local function _apply_msvc_flags(target)
     end
 end
 
+-- Mark non-/usr/include third-party package headers as -isystem so project
+-- warnings like -Wshadow stay active on SGRN sources without firing inside
+-- external headers (glaze, reproc, ...), while avoiding `-isystem /usr/include`
+-- which breaks GCC's `#include_next <math.h>` in <cmath>.
+local function _mark_external_pkg_headers_system(target)
+    if target:kind() == "headeronly" then return end
+    local seen = {}
+    local function add_pkg_dirs(t)
+        for _, pkg in pairs(t:pkgs() or {}) do
+            local dirs = pkg:get("includedirs")
+            if type(dirs) == "string" then
+                dirs = {dirs}
+            end
+            if type(dirs) == "table" then
+                for _, dir in ipairs(dirs) do
+                    local norm = dir:gsub("/+$", "")
+                    if norm ~= "" and norm ~= "/usr/include" and norm ~= "/usr/local/include"
+                       and not seen[norm] and os.isdir(norm) then
+                        seen[norm] = true
+                        target:add("cxflags", "-isystem" .. norm, {force = true})
+                    end
+                end
+            end
+        end
+    end
+    add_pkg_dirs(target)
+    for _, dep in ipairs(target:orderdeps() or {}) do
+        add_pkg_dirs(dep)
+    end
+end
+
 local function _apply_gnu_diagnostics(target, win)
     target:add("cxflags", "-Wall", "-Wextra", "-Wpedantic", "-Wshadow",
                "-Wno-missing-field-initializers", "-Wno-missing-braces")
@@ -28,6 +59,7 @@ local function _apply_gnu_diagnostics(target, win)
         target:add("cxflags", "-fPIC")
         target:add("rpathdirs", "$ORIGIN")
     end
+    _mark_external_pkg_headers_system(target)
 end
 
 local function _apply_hardening_flags(target, win)

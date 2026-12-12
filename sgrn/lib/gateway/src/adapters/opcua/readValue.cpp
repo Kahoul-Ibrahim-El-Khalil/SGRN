@@ -1,6 +1,7 @@
 #include <sgrn/gateway/adapters/opcua/NodeContext.hpp>
 #include <sgrn/gateway/adapters/opcua/decoders.hpp>
 #include <sgrn/gateway/adapters/opcua/errors.hpp>
+#include <sgrn/gateway/common/ErrorClass.hpp>
 #include <sgrn/gateway/security/SecurityManager.hpp>
 #include <sgrn/gateway/twin/PlcMemory.hpp>
 #include <sgrn/gateway/twin/PlcState.hpp>
@@ -46,7 +47,7 @@ static UA_StatusCode readScalarValue(const NodeContext* tp_ctx, UA_DataValue* tp
         return UA_STATUSCODE_BADINTERNALERROR;
 
     auto r = tp_ctx->server->readDbMemory(tp_ctx->db_number, off, size, tp_ctx->scratch_buf.data());
-    RETURN_IF(r.hasError(), toUAStatusCode(r.error()));
+    RETURN_IF(r.hasError(), toUAStatusCode(sgrn::gateway::common::classify(r.error())));
 
     OpcUaDecodingContext raw_ctx{.p_node_ctx = tp_ctx, .p_raw_data = tp_ctx->scratch_buf.data(), .size = size};
 
@@ -71,7 +72,7 @@ static UA_StatusCode readArrayValue(const NodeContext* tp_ctx, UA_DataValue* tp_
         return UA_STATUSCODE_BADINTERNALERROR;
 
     auto r = tp_ctx->server->readDbMemory(tp_ctx->db_number, off, size, tp_ctx->scratch_buf.data());
-    RETURN_IF(r.hasError(), toUAStatusCode(r.error()));
+    RETURN_IF(r.hasError(), toUAStatusCode(sgrn::gateway::common::classify(r.error())));
 
     OpcUaDecodingContext raw_ctx{.p_node_ctx = tp_ctx, .p_raw_data = tp_ctx->scratch_buf.data(), .size = size};
 

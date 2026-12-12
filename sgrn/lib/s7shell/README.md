@@ -422,7 +422,9 @@ void main() {
 ```
 
 ### Use Case 16 — Standalone Edge IoT Agent (HTTPS + Datastore Sync + Async Timers + TLS Gateway)
+
 Run an autonomous edge daemon cleanly separated from the `gateway` binary: serve TLS-encrypted HTTP/WS locally, schedule periodic sampling and cloud uploads with async timers, forward alerts to external webhooks, and drain local WAL archives into SGRN Datastore:
+
 ```as
 PlcRuntime@ g_rt;
 S7Client@ g_plc;
@@ -485,17 +487,17 @@ s7shell emit-as ./generated/
 
 ### CLI Reference
 
-| Command / Flag | Example | Description |
-| --- | --- | --- |
-| `s7shell` | `s7shell` | Launch interactive REPL session |
-| `s7shell [script.as...]` | `s7shell main.as` | Execute AngelScript file(s) in order |
-| `s7shell run [script.as...]` | `s7shell run main.as` | Explicit execution subcommand (Bun-like) |
-| `-f, --file <script.as>` | `s7shell -f a.as -f b.as` | AngelScript file(s) to execute in order |
-| `-s, --schema <path>` | `s7shell -s plant.scl main.as` | Pre-load an SCL/JSON/XML schema file or directory before execution |
-| `-o, --output-dir <dir>` | `s7shell -s plant.scl -o ./out` | Write compiled `registry.json` when `-s` is given |
-| `s7shell emit-as [dir]` | `s7shell emit-as ./generated/` | Emit `s7shell_api.as` header for IDEs/linters (aliases: `emit-angelscript`, `dump-as-api`, `as`; supports `-o, --output`, `-h, --help`) |
-| `-h, --help` | `s7shell --help` | Print CLI usage and the full embedded markdown reference |
-| `-m, --man` | `s7shell --man` | Print terminal-formatted (ANSI) user manual and API summary |
+| Command / Flag               | Example                         | Description                                                                                                                             |
+| ---------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `s7shell`                    | `s7shell`                       | Launch interactive REPL session                                                                                                         |
+| `s7shell [script.as...]`     | `s7shell main.as`               | Execute AngelScript file(s) in order                                                                                                    |
+| `s7shell run [script.as...]` | `s7shell run main.as`           | Explicit execution subcommand (Bun-like)                                                                                                |
+| `-f, --file <script.as>`     | `s7shell -f a.as -f b.as`       | AngelScript file(s) to execute in order                                                                                                 |
+| `-s, --schema <path>`        | `s7shell -s plant.scl main.as`  | Pre-load an SCL/JSON/XML schema file or directory before execution                                                                      |
+| `-o, --output-dir <dir>`     | `s7shell -s plant.scl -o ./out` | Write compiled `registry.json` when `-s` is given                                                                                       |
+| `s7shell emit-as [dir]`      | `s7shell emit-as ./generated/`  | Emit `s7shell_api.as` header for IDEs/linters (aliases: `emit-angelscript`, `dump-as-api`, `as`; supports `-o, --output`, `-h, --help`) |
+| `-h, --help`                 | `s7shell --help`                | Print CLI usage and the full embedded markdown reference                                                                                |
+| `-m, --man`                  | `s7shell --man`                 | Print terminal-formatted (ANSI) user manual and API summary                                                                             |
 
 ---
 
@@ -887,12 +889,12 @@ pers.stop();    // finalise .bin.zst archive
 funcdef void SimTickFn(PlcRuntime@ rt, double t_s, uint64 step_idx);
 ```
 
-| Method | Description |
-| --- | --- |
-| `SimEngine(rt, params)` | Construct bound to a `PlcRuntime` and a `SimParams`. |
-| `onTick(SimTickFn@ fn)` | Register per-step AngelScript physics callback. |
-| `run()` | Execute simulation loop until `duration_s` is exhausted. Blocking. |
-| `nextNormal() -> double` | Sample standard normal noise from the seeded PRNG. |
+| Method                   | Description                                                        |
+| ------------------------ | ------------------------------------------------------------------ |
+| `SimEngine(rt, params)`  | Construct bound to a `PlcRuntime` and a `SimParams`.               |
+| `onTick(SimTickFn@ fn)`  | Register per-step AngelScript physics callback.                    |
+| `run()`                  | Execute simulation loop until `duration_s` is exhausted. Blocking. |
+| `nextNormal() -> double` | Sample standard normal noise from the seeded PRNG.                 |
 
 ### Typed ML workflow without a PLC
 
@@ -949,13 +951,13 @@ replayer.run();   // frames are applied back into rt
 
 #### `WalReplayer` methods
 
-| Method | Description |
-| --- | --- |
-| `WalReplayer(path)` | Open a `.bin.zst` or `.jsonl.zst` archive. |
+| Method                  | Description                                                       |
+| ----------------------- | ----------------------------------------------------------------- |
+| `WalReplayer(path)`     | Open a `.bin.zst` or `.jsonl.zst` archive.                        |
 | `WalReplayer(path, rt)` | Open an archive and replay frames into an existing `PlcRuntime@`. |
-| `speed(multiplier)` | Set playback rate (1.0 = realtime, 0.0 = no throttle). |
-| `speed() -> double` | Return the current playback rate multiplier. |
-| `run() -> bool` | Start playback. Blocking until archive is exhausted. |
+| `speed(multiplier)`     | Set playback rate (1.0 = realtime, 0.0 = no throttle).            |
+| `speed() -> double`     | Return the current playback rate multiplier.                      |
+| `run() -> bool`         | Start playback. Blocking until archive is exhausted.              |
 
 ### Virtual PLC Server (`S7Server`)
 
@@ -1273,16 +1275,16 @@ http.stop();
 
 #### `HttpServer` Methods
 
-| Method | Signature | Description |
-| --- | --- | --- |
-| Constructor | `HttpServer(rt)` | Attach to a `PlcRuntime` |
-| `start` | `start(ip, port = 8080)` | Start listening for REST requests |
-| `stop` | `stop()` | Stop the server |
-| `isRunning` | `isRunning() -> bool` | Returns `true` if server is active |
-| `loadPolicy` | `loadPolicy(path)` | Load gateway-compatible security policy script |
-| `setTls` | `setTls(certPath, keyPath)` | Enable HTTPS using PEM certificate chain and private key (call before `start()`) |
-| `clearTls` | `clearTls()` | Clear TLS configuration when stopped |
-| `isTlsEnabled` | `isTlsEnabled() -> bool` | Returns `true` if TLS cert and key are configured |
+| Method         | Signature                   | Description                                                                      |
+| -------------- | --------------------------- | -------------------------------------------------------------------------------- |
+| Constructor    | `HttpServer(rt)`            | Attach to a `PlcRuntime`                                                         |
+| `start`        | `start(ip, port = 8080)`    | Start listening for REST requests                                                |
+| `stop`         | `stop()`                    | Stop the server                                                                  |
+| `isRunning`    | `isRunning() -> bool`       | Returns `true` if server is active                                               |
+| `loadPolicy`   | `loadPolicy(path)`          | Load gateway-compatible security policy script                                   |
+| `setTls`       | `setTls(certPath, keyPath)` | Enable HTTPS using PEM certificate chain and private key (call before `start()`) |
+| `clearTls`     | `clearTls()`                | Clear TLS configuration when stopped                                             |
+| `isTlsEnabled` | `isTlsEnabled() -> bool`    | Returns `true` if TLS cert and key are configured                                |
 
 ---
 
@@ -1309,20 +1311,20 @@ gateway.start("0.0.0.0", 8080);
 
 #### `Gateway` Methods
 
-| Method | Signature | Description |
-| --- | --- | --- |
-| Constructor | `Gateway(rt)` | Attach to a `PlcRuntime` |
-| `start` | `start(ip, port = 8080)` | Start HTTP and WebSocket on one listener |
-| `stop` | `stop()` | Stop the shared listener |
-| `isRunning` | `isRunning() -> bool` | Returns `true` if the gateway is active |
-| `broadcast` | `broadcast()` | Push flat leaf-id delta for dirty DBs/tags, or full twin when clean |
-| `broadcast` | `broadcast(jsonStr)` | Push an arbitrary JSON message to WS clients |
-| `setAutoBroadcast` | `setAutoBroadcast(enable)` | Enable/disable automatic delta push on `markDirty` (default `true`) |
-| `autoBroadcast` | `autoBroadcast() -> bool` | Query whether auto-broadcast is enabled |
-| `loadPolicy` | `loadPolicy(path)` | Load a gateway-compatible security policy script |
-| `setTls` | `setTls(certPath, keyPath)` | Enable HTTPS/WSS using PEM certificate chain and private key (call before `start()`) |
-| `clearTls` | `clearTls()` | Clear TLS configuration when stopped |
-| `isTlsEnabled` | `isTlsEnabled() -> bool` | Returns `true` if TLS cert and key are configured |
+| Method             | Signature                   | Description                                                                          |
+| ------------------ | --------------------------- | ------------------------------------------------------------------------------------ |
+| Constructor        | `Gateway(rt)`               | Attach to a `PlcRuntime`                                                             |
+| `start`            | `start(ip, port = 8080)`    | Start HTTP and WebSocket on one listener                                             |
+| `stop`             | `stop()`                    | Stop the shared listener                                                             |
+| `isRunning`        | `isRunning() -> bool`       | Returns `true` if the gateway is active                                              |
+| `broadcast`        | `broadcast()`               | Push flat leaf-id delta for dirty DBs/tags, or full twin when clean                  |
+| `broadcast`        | `broadcast(jsonStr)`        | Push an arbitrary JSON message to WS clients                                         |
+| `setAutoBroadcast` | `setAutoBroadcast(enable)`  | Enable/disable automatic delta push on `markDirty` (default `true`)                  |
+| `autoBroadcast`    | `autoBroadcast() -> bool`   | Query whether auto-broadcast is enabled                                              |
+| `loadPolicy`       | `loadPolicy(path)`          | Load a gateway-compatible security policy script                                     |
+| `setTls`           | `setTls(certPath, keyPath)` | Enable HTTPS/WSS using PEM certificate chain and private key (call before `start()`) |
+| `clearTls`         | `clearTls()`                | Clear TLS configuration when stopped                                                 |
+| `isTlsEnabled`     | `isTlsEnabled() -> bool`    | Returns `true` if TLS cert and key are configured                                    |
 
 `HttpServer` and `WebSocketServer` remain available when a script needs an
 individual adapter, but new scripts should generally use `Gateway`.
@@ -1347,20 +1349,20 @@ ws.stop();
 
 #### `WebSocketServer` Methods
 
-| Method | Signature | Description |
-| --- | --- | --- |
-| Constructor | `WebSocketServer(rt)` | Attach to a `PlcRuntime` |
-| `start` | `start(ip, port = 9001)` | Start WebSocket server and subscribe to runtime dirty observers |
-| `stop` | `stop()` | Stop the WebSocket server |
-| `isRunning` | `isRunning() -> bool` | Returns `true` if server is active |
-| `broadcast` | `broadcast()` | Push flat leaf-id delta for dirty DBs/tags, or full twin when clean |
-| `broadcast` | `broadcast(jsonStr)` | Push arbitrary JSON payload to all connected WS clients |
-| `setAutoBroadcast` | `setAutoBroadcast(enable)` | Enable/disable automatic delta push on `markDirty` (default `true`) |
-| `autoBroadcast` | `autoBroadcast() -> bool` | Query whether auto-broadcast is enabled |
-| `loadPolicy` | `loadPolicy(path)` | Load gateway-compatible security policy script |
-| `setTls` | `setTls(certPath, keyPath)` | Enable WSS using PEM certificate chain and private key (call before `start()`) |
-| `clearTls` | `clearTls()` | Clear TLS configuration when stopped |
-| `isTlsEnabled` | `isTlsEnabled() -> bool` | Returns `true` if TLS cert and key are configured |
+| Method             | Signature                   | Description                                                                    |
+| ------------------ | --------------------------- | ------------------------------------------------------------------------------ |
+| Constructor        | `WebSocketServer(rt)`       | Attach to a `PlcRuntime`                                                       |
+| `start`            | `start(ip, port = 9001)`    | Start WebSocket server and subscribe to runtime dirty observers                |
+| `stop`             | `stop()`                    | Stop the WebSocket server                                                      |
+| `isRunning`        | `isRunning() -> bool`       | Returns `true` if server is active                                             |
+| `broadcast`        | `broadcast()`               | Push flat leaf-id delta for dirty DBs/tags, or full twin when clean            |
+| `broadcast`        | `broadcast(jsonStr)`        | Push arbitrary JSON payload to all connected WS clients                        |
+| `setAutoBroadcast` | `setAutoBroadcast(enable)`  | Enable/disable automatic delta push on `markDirty` (default `true`)            |
+| `autoBroadcast`    | `autoBroadcast() -> bool`   | Query whether auto-broadcast is enabled                                        |
+| `loadPolicy`       | `loadPolicy(path)`          | Load gateway-compatible security policy script                                 |
+| `setTls`           | `setTls(certPath, keyPath)` | Enable WSS using PEM certificate chain and private key (call before `start()`) |
+| `clearTls`         | `clearTls()`                | Clear TLS configuration when stopped                                           |
+| `isTlsEnabled`     | `isTlsEnabled() -> bool`    | Returns `true` if TLS cert and key are configured                              |
 
 ---
 
@@ -1456,7 +1458,6 @@ void cycle() {
 
 All variables and functions defined here are available in every REPL session and `runScript()`.
 
-
 ---
 
 ## Dynamic `SchemaVM` Types & Script Execution
@@ -1476,33 +1477,39 @@ All variables and functions defined here are available in every REPL session and
 ## Complete Object & Method Reference
 
 ### `PlcRuntime`
+
 - **Constructors**: `PlcRuntime()`, `PlcRuntime(string schemaPath)`
 - **Schema & Tags**: `loadSclSchema(path)`, `loadJsonSchema(path)`, `loadRegistry(path)`, `registerDb(num, size, name = "")`, `registerUdt(name, size)`, `addUdtField(udtName, name, typeStr, offset, count = 1)`, `defineTag(name, type, addr) -> bool`, `hasDirtyTags() -> bool`, `tagList() -> string`, `tagList(table) -> string`, `tagTables() -> string`, `tagInfo(name) -> string`
 - **Data Access & Introspection**: `db(uint16) -> DataBlock@`, `area(int area, uint16 db = 0) -> S7Area@`, `area(string spec) -> S7Area@`, `address(string addr, int size = 0) -> S7Area@`, `set(db, path, valueJson) -> bool`, `get(db, path) -> string`, `getJson(db) -> string`, `setReal(dotted, double) -> bool`, `setBool(dotted, bool) -> bool`, `setInt(dotted, int64) -> bool`, `getReal(dotted) -> string`, `setBit(db, byteOffset, bitIndex, bool) -> bool`, `hasDirty(db) -> bool`, `sync()`, `syncDb(db)`, `dirtySnapshot() -> string`, `DBS()`, `UDTS()`
 
 ### `S7Client`
+
 - **Constructors**: `S7Client(ip, rack, slot, port = 102)`, `S7Client(ip, rack, slot, port, schemaPath)`, `S7Client(ip, rack, slot, port, PlcRuntime@)`
 - **Connection & Diagnostics**: `runtime() -> PlcRuntime@`, `isConnected() -> bool`, `ping() -> bool`, `disconnect()`, `reconnect()`, `reconnectOk() -> bool`, `reconnectWithRetry(maxAttempts = 3, delayMs = 500) -> bool`, `lastError() -> string`, `lastErrorCode() -> int`, `execTime() -> int`, `lastOpOk() -> bool`, `clearLastError()`, `setConnectionType(int)`, `setPort(uint16)`, `connectionType() -> int`, `port() -> uint16`
 - **Schema & Data**: `loadSclSchema(path)`, `loadJsonSchema(path)`, `loadRegistry(path)`, `registerDb(num, size, name = "")`, `registerUdt(name, size)`, `addUdtField(udtName, name, typeStr, offset, count = 1)`, `hasSchema() -> bool`, `hasRegistry() -> bool`, `schema() -> S7SchemaStore@`, `db(uint16) -> DataBlock@`, `db(name) -> DataBlock@`, `area(int area, uint16 db = 0) -> S7Area@`, `area(string spec) -> S7Area@`, `address(string addr, int size = 0) -> S7Area@`, `tags() -> TagTable@`, `tagGet(name) -> string`, `tagGetReal(name) -> double`, `tagGetInt(name) -> int`, `tagGetBool(name) -> bool`, `tagPut(name, string|double|int|bool)`, `read(target) -> string`, `write(target, val)`, `listSymbols(filter) -> string`, `searchSymbols(query) -> string`
 - **Facades**: `diagnostics() -> S7Diagnostics@`, `control() -> S7PlcControl@`, `memory() -> S7Memory@`, `blocks() -> S7Blocks@`, `asyncIo() -> S7Async@`, `connection() -> S7Connection@`
 
 ### `DataBlock`
+
 - **Fetch / Flush / Dump**: `get() -> DataBlock@`, `get(uint bytes) -> DataBlock@`, `get(uint offset, uint size) -> DataBlock@`, `put()`, `dump() -> HexTable@`, `dump(uint offset, uint size = 0) -> HexTable@`, `hex() -> HexTable@`
 - **Raw Writes (Bounds-Checked)**: `put(uint offset, uint64 val)` (big-endian minimal 1–8 bytes), `put(uint offset, const array<uint8> &in bytes)`
 - **Symbolic Field Access**: `get(path) -> string`, `getReal(path) -> double`, `getInt(path) -> int`, `getBool(path) -> bool`, `put(path, string|double|int|bool|DTL@)`, `getRetry(path, maxRetries = 3) -> string`, `putRetry(path, string|double|int|bool, maxRetries = 3) -> bool`, `opIndex(path) -> FieldProxy@`, `path(path) -> S7PathBatch@`
 - **Status, Schema & Inspection**: `lastOpOk() -> bool`, `lastOpError() -> string`, `lastRequestTime() -> DTL@`, `lastResponseTime() -> DTL@`, `number() -> uint16`, `name() -> string`, `toJson() -> string`, `diff() -> string`, `print()`, `registerSize(uint)`, `addField(name, type, offset, count = 1)`
 
 ### `S7Area`
+
 - **Target & I/O**: `address(string addr, int size = 0) -> S7Area@`, `get() -> S7Area@`, `get(uint offset, uint size = 0) -> S7Area@`
 - **Overflow-Safe Writes**: `put(uint64 val)`, `put(uint offset, uint64 val)`, `put(const array<uint8> &in bytes)`, `put(uint offset, const array<uint8> &in bytes)` (accepts `0x...`, `0b...`, `0o...`, `0d...` numeric literals or byte arrays; rejects values that overflow fixed targets or area bounds)
 - **Views & Status**: `dump() -> HexTable@`, `dump(uint offset, uint size = 0) -> HexTable@`, `hex() -> string`, `toString() -> string`, `lastOpOk() -> bool`, `lastOpError() -> string`
 
 ### `FieldProxy`
+
 - **Assignments (`=`)**: `float`, `double`, `int`, `uint`, `int8`, `uint8`, `int16`, `uint16`, `int64`, `uint64`, `bool`, `string`, `DTL@`, `array<int|uint|int64|uint64|float|double|bool|string|dictionary@>@`, `dictionary@`
 - **Casts (`opCast` / `opImplCast`)**: `float`, `double`, `int`, `uint`, `int8`, `uint8`, `int16`, `uint16`, `int64`, `uint64`, `bool`, `string`
 - **Indexing & Network**: `opIndex(string) -> FieldProxy@`, `opIndex(int) -> FieldProxy@`, `print()`, `get() -> string`, `put()`, `put(string|double|int|bool|DTL@)`, `lastOpOk() -> bool`, `lastOpError() -> string`
 
 ### `TagTable`, `S7PathBatch`, `HexTable`, `S7SchemaStore`, `DTL`
+
 - **`TagTable`**: `get()`, `put()`, `get(name) -> string`, `getReal(name) -> double`, `getInt(name) -> int`, `getBool(name) -> bool`, `put(name, string|double|int|bool)`, `getRetry(name, maxRetries = 3) -> string`, `putRetry(name, string|double|int|bool, maxRetries = 3) -> bool`, `path(name) -> S7PathBatch@`, `lastOpOk() -> bool`, `lastOpError() -> string`, `lastRequestTime() -> DTL@`, `lastResponseTime() -> DTL@`
 - **`S7PathBatch`**: `read() -> string`, `put()`, `get()`, `toJson() -> string`
 - **`HexTable`**: `print()`, `toString() -> string`
@@ -1510,6 +1517,7 @@ All variables and functions defined here are available in every REPL session and
 - **`DTL`**: `DTL()`, `opAssign(DTL)`, `toString() -> string`
 
 ### `S7Diagnostics`, `S7PlcControl`, `S7Memory`, `S7Blocks`, `S7Connection`, `S7Async`
+
 - **`S7Diagnostics`**: `connectionInfo() -> string`, `lastError() -> int`, `lastErrorText() -> string`, `pduInfo() -> string`, `status() -> string`, `isRunning() -> bool`, `cpuInfo() -> string`, `orderCode() -> string`, `cpInfo() -> string`, `info() -> string`, `diagnosticBuffer(count = 10) -> string`, `szl(id, index) -> string`, `szlList() -> string`, `listBlocks() -> string`, `listBlocksOfType(blockType) -> string`, `blockInfo(blockType, blockNumber) -> string`, `protection() -> string`
 - **`S7PlcControl`**: `hotStart()`, `coldStart()`, `stop()`, `clock() -> string`, `setClock(y, m, d, h, min, s)`, `syncClockToSystem()`, `setPassword(pw)`, `clearPassword()`, `copyRamToRom(timeoutMs)`, `compress(timeoutMs)`
 - **`S7Memory`**: `readArea(area, db, start, size, wordLen = WL_Byte) -> string`, `writeArea(area, db, start, hex, wordLen = WL_Byte)`, `readAddress(addr, size = 0) -> string`, `writeAddress(addr, hex)`, `readTag(name) -> string`, `writeTag(name, hex)`, `tagInfo(name) -> string`, `decodeTag(name, hex) -> string`, `listTags() -> string`, `readDB/writeDB`, `readMB/writeMB`, `readEB/writeEB`, `readAB/writeAB`, `readTM/writeTM`, `readCT/writeCT`, `saveHexToFile(path, hex) -> bool`, `loadHexFromFile(path) -> string`
@@ -1518,6 +1526,7 @@ All variables and functions defined here are available in every REPL session and
 - **`S7Async`**: `reset()`, `beginReadArea(area, db, start, size, wordLen = WL_Byte) -> bool`, `beginReadDB(db, start, size) -> bool`, `beginFullUpload(blockType, num, maxSize = 65536) -> bool`, `beginDownload(num, hex) -> bool`, `isDone() -> bool`, `wait(timeoutMs = 5000) -> bool`, `lastOpError() -> int`, `resultHex() -> string`
 
 ### Servers, Gateways, Proxy, Persistence, Simulation & Replay
+
 - **`S7Server`**: `S7Server(PlcRuntime@, bindIp, port = 102)`, `start() -> bool`, `stop()`, `isRunning() -> bool`, `clientsCount() -> int`, `getCpuStatus() -> int`
 - **`OpcUaServer`** (when built with OPC support): `OpcUaServer(PlcRuntime@, port = 4840)`, `start() -> bool`, `stop()`, `isRunning() -> bool`, `clientsCount() -> int`, `getPort() -> uint16`
 - **`Gateway`**: `Gateway(PlcRuntime@)`, `start(ip, port = 8080)`, `stop()`, `isRunning() -> bool`, `broadcast()`, `broadcast(json)`, `setAutoBroadcast(bool)`, `autoBroadcast() -> bool`, `loadPolicy(path)`, `setTls(certPath, keyPath)`, `clearTls()`, `isTlsEnabled() -> bool`
@@ -1535,6 +1544,7 @@ All variables and functions defined here are available in every REPL session and
 - **`WalReplayer`**: `WalReplayer(archivePath)`, `WalReplayer(archivePath, PlcRuntime@)`, `speed(double)`, `speed() -> double`, `run() -> bool`
 
 ### Global Functions, Typedefs & Constants
+
 - **Siemens Typedefs**: `BOOL`, `SINT`, `USINT`, `BYTE`, `INT`, `UINT`, `WORD`, `DINT`, `UDINT`, `DWORD`, `LINT`, `ULINT`, `LWORD`, `REAL`, `LREAL`, `TIME`, `LTIME`, `DATE`, `TOD`, `LTOD`
 - **Constants**: `Area_DB`, `Area_MK`, `Area_PE`, `Area_PA`, `Area_I`, `Area_Q`, `Area_M`, `Area_TM`, `Area_CT`, `WL_Bit`, `WL_Byte`, `WL_Word`, `WL_DWord`, `Block_OB`, `Block_DB`, `Block_SDB`, `Block_FC`, `Block_SFC`, `Block_FB`, `Block_SFB`, `ConnType_PG`, `ConnType_OP`, `ConnType_BASIC`, `Param_RemotePort`, `Param_PingTimeout`, `Param_SendTimeout`, `Param_RecvTimeout`, `Param_WorkInterval`, `Param_SrcTSap`, `Param_PDURequest`, `Param_BSendTimeout`, `Param_BRecvTimeout`
 - **Globals**: `print(...)`, `prettyJson(json)`, `sleep(ms)`, `rand()`, `clear()`, `timing(bool)`, `help()`, `getEnv(name)`, `setInterval(cb, intervalMs) -> Timer@`, `setTimeout(cb, delayMs) -> Timer@`, `clearTimer(timer)`, `stopAllTimers()`, harness (`funcdef bool CondFn()`, `funcdef void TestFn()`, `assert(cond[, msg])`, `assertTrue`, `assertFalse`, `assertEq`, `assertNear`, `fail([msg])`, `exit(code = 0)`, `waitUntil(CondFn@, timeoutMs = 5000, pollMs = 20) -> bool`, `waitForShutdown()`, `runTest(name, TestFn@) -> bool`, `args()`, `argCount()`, `arg(idx)`), `get_dtl_now()`, `dtl()`, `dtl(iso)`, `now_ms()`, `now_time()`, `now_tod()`, `formatTime(ms)`, `formatDate(days)`, `formatTOD(ms)`, `dtlToTimeMs(ts)`, `dtlToTodMs(ts)`, `setPlcTime(...)`, `advancePlcTime(ms)`, `resetPlcTime()`, math (`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sqrt`, `pow`, `exp`, `log`, `log10`, `floor`, `ceil`, `abs`), filesystem (`writeFile`, `appendFile`, `readFile`, `readFileStr`, `exists`, `isfile`, `isdir`, `mkdir`, `remove`, `remove_all`, `abs`, `absStr`, `pwd`, `pwdStr`, `cd`, `ls`, `lsStr`)

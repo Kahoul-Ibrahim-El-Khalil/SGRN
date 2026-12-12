@@ -4,21 +4,95 @@ on:
   push:
     branches: [main, ci/bootstrap, datastore/hardening]
   pull_request:
+  schedule:
+    - cron: "27 3 * * 1"
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  # ── 1. Build and Test Matrix (Release, ASan+UBSan, TSan) ──────────────────────
+  # ── 0. Shared Dependency Prep (Docling FFI + Web SPAs built once) ────────────
+  prepare-deps:
+    name: Prepare Docling & Web Assets
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash -el {0}
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore Docling cache
+        id: docling-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            third_party/docling
+            ~/.local/share/sgrn/docling/models
+          key: docling-v3-${{ runner.os }}-${{ hashFiles('xmake/packages/sgrn_docling.lua') }}
+
+      - name: Install Rust toolchain (Docling FFI)
+        if: steps.docling-cache.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Build Docling FFI & download ONNX models
+        if: steps.docling-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          SRC="${RUNNER_TEMP}/docling.rs"
+          git clone --depth 1 https://github.com/docling-project/docling.rs.git "$SRC"
+          cargo build --release -p docling-ffi --manifest-path "$SRC/Cargo.toml" --target-dir "$SRC/target"
+          (cd "$SRC" && sh scripts/install/download_dependencies.sh)
+          mkdir -p third_party/docling/crates/docling-ffi/include
+          mkdir -p third_party/docling/target/release
+          mkdir -p ~/.local/share/sgrn/docling/models
+          cp "$SRC/Cargo.toml" third_party/docling/Cargo.toml
+          cp -a "$SRC/crates/docling-ffi/include/." third_party/docling/crates/docling-ffi/include/
+          cp "$SRC/target/release/libdocling_ffi.a" third_party/docling/target/release/libdocling_ffi.a
+          cp -a "$SRC/.models/." ~/.local/share/sgrn/docling/models/
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Build web SPAs once (gateway + datastore)
+        run: |
+          set -euo pipefail
+          (cd sgrn/web/gateway && bun install --frozen-lockfile && bun run build)
+          (cd sgrn/web/datastore && bun install --frozen-lockfile && VITE_BASE_PATH=/datastore bun run build)
+
+      - name: Upload built web SPAs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sgrn-web-assets
+          path: |
+            sgrn/web/gateway/dist
+            sgrn/web/datastore/build
+          if-no-files-found: error
+          retention-days: 1
+
+  # ── 1. Build and Test Matrix (Release + CodeQL c-cpp, ASan+UBSan, TSan) ──────
   build-and-test:
     name: Build & Test (${{ matrix.name }})
-    runs-on: ubuntu-24.04
+    needs: [prepare-deps]
+    # Ubuntu 26.04 is the newest hosted image and ships libdrogon-dev 1.9.11,
+    # the minimum distro Drogon SGRN supports (MIN_SYSTEM_DROGON in
+    # xmake/packages.lua). Older images (24.04 -> 1.8.7) build Drogon from source.
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -27,68 +101,97 @@ jobs:
             mode: "release"
             sanitizer: ""
             check_sec: true
+            codeql: true
           - name: "ASan + UBSan"
             mode: "debug"
             sanitizer: "asan,ubsan"
             check_sec: false
+            codeql: false
           - name: "TSan"
             mode: "debug"
             sanitizer: "tsan"
             check_sec: false
+            codeql: false
     defaults:
       run:
         shell: bash -el {0}
 
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download prebuilt web SPAs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sgrn-web-assets
+          path: .
+
+      - name: Restore Docling cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            third_party/docling
+            ~/.local/share/sgrn/docling/models
+          key: docling-v3-${{ runner.os }}-${{ hashFiles('xmake/packages/sgrn_docling.lua') }}
 
       - name: Install system build dependencies and Xmake
         run: |
+          export DEBIAN_FRONTEND=noninteractive
           sudo add-apt-repository -y ppa:xmake-io/xmake
-          sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y \
             build-essential cmake ninja-build pkg-config \
             autoconf automake libtool python3 bison flex \
             libreadline-dev libncurses-dev jq checksec \
             libssl-dev zlib1g-dev libzstd-dev libsqlite3-dev \
-            libc-ares-dev uuid-dev xmake
-
-      - name: Install Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install Rust toolchain (Docling FFI)
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Docling models and Rust build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            third_party/docling/.models
-            third_party/docling/target
-          key: docling-${{ runner.os }}-${{ hashFiles('xmake/packages/sgrn_docling.lua') }}
-          restore-keys: |
-            docling-${{ runner.os }}-
+            libc-ares-dev uuid-dev libpq-dev \
+            libdrogon-dev libtrantor-dev libjsoncpp-dev xmake
 
       - name: Restore Xmake package cache
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.xmake/packages
-          key: xmake-pkgs-v2-${{ runner.os }}-${{ hashFiles('deps-versions.lua', 'xmake/packages.lua', 'xmake/packages/*.lua') }}
+          key: xmake-pkgs-v3-${{ runner.os }}-${{ matrix.mode }}-${{ matrix.sanitizer || 'none' }}-${{ hashFiles('deps-versions.lua', 'xmake/packages.lua', 'xmake/packages/*.lua') }}
           restore-keys: |
-            xmake-pkgs-v2-${{ runner.os }}-
+            xmake-pkgs-v3-${{ runner.os }}-${{ matrix.mode }}-${{ matrix.sanitizer || 'none' }}-
 
       - name: Configure SGRN (xmake)
         run: |
+          set -o pipefail
           EXTRA_ARGS=""
           if [ -n "${{ matrix.sanitizer }}" ]; then
             EXTRA_ARGS="--sanitize=${{ matrix.sanitizer }}"
           fi
-          xmake f -p linux -m "${{ matrix.mode }}" --tests=y --torch=n --pch=n --auto_codegen=n \
-            --docling=y --docling_fetch=y --docling_download_models=y -y $EXTRA_ARGS
+          xmake f -p linux -m "${{ matrix.mode }}" --datastore=y --tests=y --torch=n --pch=n --web=n --auto_codegen=n \
+            --docling=y --docling_fetch=n --docling_build=n --docling_download_models=n -y $EXTRA_ARGS 2>&1 | tee configure.log
 
-      - name: Build SGRN (web SPAs, embedded assets, C++ targets)
+      - name: Verify system Drogon (libdrogon-dev) is used
+        run: |
+          if ! grep -q "using system Drogon" configure.log; then
+            echo "ERROR: CI is expected to link libdrogon-dev, but xmake fell back to a source Drogon build."
+            grep -i drogon configure.log || true
+            exit 1
+          fi
+
+      - name: Initialize CodeQL (C/C++)
+        if: matrix.codeql && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: c-cpp
+          build-mode: manual
+          config-file: ./.github/codeql/codeql-config.yml
+          dependency-caching: true
+
+      - name: Build SGRN (embedded assets and C++ targets)
         run: xmake -j"$(nproc)"
+
+      - name: Perform CodeQL Analysis (C/C++)
+        if: matrix.codeql && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: "/language:c-cpp"
 
       - name: Run unit tests
         run: xmake test -v
@@ -99,8 +202,37 @@ jobs:
           BINARY=".build/linux/x86_64/release/sgrn_datastore"
           if [ -f "$BINARY" ]; then
             checksec --file="$BINARY" --format=cli
-            checksec --file="$BINARY" --format=json | jq .
+            checksec --file="$BINARY" --format=json | jq . | tee checksec_report.json
           fi
+
+      - name: Upload checksec report
+        if: matrix.check_sec && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sgrn-checksec-report
+          path: checksec_report.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Stage hardened release binaries
+        if: matrix.check_sec && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p release-bin
+          for bin in sgrn_datastore datastore_shell gateway mbproxy s7shell sclc sgrn_dataset sgrn_replay sgrn_wal_dump sgrn_ml_eval; do
+            if [ -f ".build/linux/x86_64/release/$bin" ]; then
+              cp ".build/linux/x86_64/release/$bin" release-bin/
+            fi
+          done
+          ls -lh release-bin/
+
+      - name: Upload hardened release binaries
+        if: matrix.check_sec && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sgrn-linux-x86_64-release
+          path: release-bin/*
+          if-no-files-found: error
+          retention-days: 30
 
       - name: ASan deliberate out-of-bounds trap test
         if: matrix.sanitizer == 'asan,ubsan'
@@ -127,19 +259,32 @@ jobs:
     name: Static Analysis (cppcheck)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash -el {0}
 
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install static analysis tools
-        run: sudo apt-get update && sudo apt-get install -y cppcheck
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y cppcheck
+
+      - name: Check error boundaries and TS/C++ ErrorScope parity
+        run: |
+          bash scripts/lints/check_boundaries.sh
+          bash scripts/lints/check_error_scopes.sh
 
       - name: Run cppcheck
         run: |
+          set -o pipefail
           cppcheck --version
           cppcheck \
             --enable=warning,style,performance,portability \
@@ -152,24 +297,74 @@ jobs:
             -I sgrn/lib/datastore/include \
             sgrn/lib/datastore/src/ 2>&1 | tee cppcheck_report.txt
 
+      - name: Upload cppcheck report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sgrn-cppcheck-report
+          path: cppcheck_report.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
   # ── 3. CycloneDX SBOM Generation ─────────────────────────────────────────────
   cyclonedx-sbom:
     name: Generate CycloneDX SBOM
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
 
     steps:
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install syft / cyclonedx generator
-        uses: anchore/sbom-action/download-syft@v0.17.9
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 
       - name: Generate CycloneDX SBOM
         run: syft scan dir:. -o cyclonedx-json=sbom.cyclonedx.json
 
       - name: Upload SBOM Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sgrn-sbom-cyclonedx
           path: sbom.cyclonedx.json
+          retention-days: 30
+
+  # ── 4. GitHub Artifact Attestations (SLSA Provenance + SBOM) ─────────────────
+  attest-release:
+    name: Attest Build Provenance & SBOM
+    needs: [build-and-test, cyclonedx-sbom]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Download hardened release binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sgrn-linux-x86_64-release
+          path: dist
+
+      - name: Download CycloneDX SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sgrn-sbom-cyclonedx
+          path: sbom
+
+      - name: Attest SLSA Build Provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+
+      - name: Attest CycloneDX SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
+          sbom-path: sbom/sbom.cyclonedx.json

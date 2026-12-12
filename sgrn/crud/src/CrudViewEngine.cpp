@@ -6,6 +6,7 @@
 #include <drogon/HttpAppFramework.h>
 #include <drogon/orm/DbClient.h>
 #include <drogon/orm/Exception.h>
+#include <sgrn/drogon_compat.hpp>
 #include <trantor/utils/Logger.h>
 
 #include <algorithm>
@@ -20,7 +21,7 @@ namespace
 {
 
 drogon::orm::DbClientPtr tryGetDbClient() {
-    return drogon::app().hasDbClient("default") ? drogon::app().getDbClient() : nullptr;
+    return sgrn::drogon_compat::db_client_if_present("default");
 }
 
 void appendJsonEscapedString(std::string& out, std::string_view raw) {
@@ -361,7 +362,7 @@ drogon::Task<drogon::HttpResponsePtr> CrudViewEngine::executeList(
         if (!db) {
             co_return makeError("Database client is not initialized", drogon::k500InternalServerError, "Database");
         }
-        drogon::orm::Result r = co_await db->execSqlCoro<std::string>(sql.str(), params);
+        drogon::orm::Result r = co_await sgrn::drogon_compat::exec_sql_coro_vec(db, sql.str(), params);
         if (t_encoder != nullptr) {
             co_return t_encoder->encodeList(r);
         }
@@ -421,7 +422,7 @@ drogon::Task<drogon::HttpResponsePtr> CrudViewEngine::executeGet(
         if (!db) {
             co_return makeError("Database client is not initialized", drogon::k500InternalServerError, "Database");
         }
-        drogon::orm::Result r = co_await db->execSqlCoro<std::string>(sql.str(), params);
+        drogon::orm::Result r = co_await sgrn::drogon_compat::exec_sql_coro_vec(db, sql.str(), params);
 
         if (r.empty()) {
             co_return makeError("No matching record found", drogon::k404NotFound, "NotFound");
@@ -518,7 +519,7 @@ drogon::Task<drogon::HttpResponsePtr> CrudViewEngine::executeCreate(const CrudVi
         if (!db) {
             co_return makeError("Database client is not initialized", drogon::k500InternalServerError, "Database");
         }
-        drogon::orm::Result r = co_await db->execSqlCoro<std::string>(sql.str(), params);
+        drogon::orm::Result r = co_await sgrn::drogon_compat::exec_sql_coro_vec(db, sql.str(), params);
 
         if (r.empty()) {
             co_return makeError("Failed to insert record", drogon::k500InternalServerError, "Database");
@@ -635,7 +636,7 @@ drogon::Task<drogon::HttpResponsePtr> CrudViewEngine::executeUpdate(const CrudVi
         if (!db) {
             co_return makeError("Database client is not initialized", drogon::k500InternalServerError, "Database");
         }
-        drogon::orm::Result r = co_await db->execSqlCoro<std::string>(sql.str(), params);
+        drogon::orm::Result r = co_await sgrn::drogon_compat::exec_sql_coro_vec(db, sql.str(), params);
 
         if (r.empty()) {
             co_return makeError("No matching record found to update", drogon::k404NotFound, "NotFound");
@@ -691,7 +692,7 @@ drogon::Task<drogon::HttpResponsePtr> CrudViewEngine::executeDelete(
         if (!db) {
             co_return makeError("Database client is not initialized", drogon::k500InternalServerError, "Database");
         }
-        co_await db->execSqlCoro<std::string>(sql.str(), params);
+        co_await sgrn::drogon_compat::exec_sql_coro_vec(db, sql.str(), params);
 
         if (spec.policy.audit) {
             AuditLogger::logMutation(spec.table_name, "DELETE", tenant, id);

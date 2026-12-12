@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, DatabaseZap, FileText, Filter, Loader2, RefreshCw, Search as SearchIcon, Sparkles, X } from "lucide-react";
+import {
+    Check,
+    Copy,
+    DatabaseZap,
+    Download,
+    FileText,
+    Filter,
+    Loader2,
+    Package,
+    RefreshCw,
+    Search as SearchIcon,
+    Sparkles,
+    X,
+} from "lucide-react";
 import { PageLayout } from "@/components/PageLayout";
 import { useEvent } from "@/contexts/EventContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -14,6 +27,16 @@ import {
     type IndexingStatusCounts,
     type SearchHit,
 } from "@/backend/api/indexing";
+import {
+    BUNDLE_MAX_HITS,
+    collectAllHits,
+    downloadExtractedText,
+    downloadOriginal,
+    downloadResultsBundle,
+    type BundleOptions,
+    type BundleProgress,
+    type BundleQuery,
+} from "@/pages/search/exportBundle";
 
 function formatBytes(t_bytes: number): string {
     if (!Number.isFinite(t_bytes) || t_bytes <= 0) return "0 B";
@@ -78,6 +101,11 @@ export default function SearchPage() {
     const [loadingDoc, setLoadingDoc] = useState(false);
     const [showFilters, setShowFilters] = useState(false);
     const [copiedDoc, setCopiedDoc] = useState(false);
+    const [selected, setSelected] = useState<Map<number, SearchHit>>(new Map());
+    const [bundleOptions, setBundleOptions] = useState<BundleOptions>({ includeOriginals: true, includeText: true });
+    const [exportProgress, setExportProgress] = useState<BundleProgress | null>(null);
+    const [busyDownload, setBusyDownload] = useState<string | null>(null);
+    const exportAbort = useRef<AbortController | null>(null);
 
     const hasActiveFilters = Boolean(
         filters.organisation.trim() || filters.domain.trim() || filters.pathPrefix.trim() || filters.extension.trim(),
@@ -112,6 +140,7 @@ export default function SearchPage() {
                 return;
             }
             setSearching(true);
+            if (requestedOffset === 0) setSelected(new Map());
             const requestId = ++searchRequest.current;
             try {
                 const res = await searchDocuments({
@@ -218,6 +247,121 @@ export default function SearchPage() {
             showEvent("error", "Clipboard write failed");
         }
     }, [activeDoc, showEvent]);
+
+    const pageAllSelected = hits.length > 0 && hits.every((h) => selected.has(h.file_id));
+
+    const toggleSelected = useCallback((hit: SearchHit) => {
+        setSelected((prev) => {
+            const next = new Map(prev);
+            if (next.has(hit.file_id)) next.delete(hit.file_id);
+            else next.set(hit.file_id, hit);
+            return next;
+        });
+    }, []);
+
+    const toggleSelectPage = useCallback(() => {
+        setSelected((prev) => {
+            const next = new Map(prev);
+            const allSelected = hits.length > 0 && hits.every((h) => next.has(h.file_id));
+            for (const h of hits) {
+                if (allSelected) next.delete(h.file_id);
+                else next.set(h.file_id, h);
+            }
+            return next;
+        });
+    }, [hits]);
+
+    const handleDownloadOne = useCallback(
+        async (hit: SearchHit, kind: "original" | "text") => {
+            setBusyDownload(`${kind}:${hit.file_id}`);
+            try {
+                const res = kind === "original" ? await downloadOriginal(hit) : await downloadExtractedText(hit);
+                if (!res.ok) showEvent("error", res.error);
+            } finally {
+                setBusyDownload(null);
+            }
+        },
+        [showEvent],
+    );
+
+    const buildBundleQuery = useCallback(
+        (): BundleQuery => ({
+            query: filters.query.trim(),
+            mode: filters.mode,
+            organisation: canChooseOrganisation ? filters.organisation.trim() || undefined : undefined,
+            domain: filters.domain.trim() || undefined,
+            path_prefix: filters.pathPrefix.trim() || undefined,
+            extension: filters.extension.trim() || undefined,
+        }),
+        [filters, canChooseOrganisation],
+    );
+
+    const handleCancelExport = useCallback(() => exportAbort.current?.abort(), []);
+
+    const runBundle = useCallback(
+        async (source: "selected" | "page" | "all") => {
+            if (!bundleOptions.includeOriginals && !bundleOptions.includeText) {
+                showEvent("warning", "Choose originals, extracted text, or both.");
+                return;
+            }
+            const controller = new AbortController();
+            exportAbort.current = controller;
+            setExportProgress({ done: 0, total: 0 });
+            try {
+                const bundleQuery = buildBundleQuery();
+                let targets: SearchHit[];
+                let total = totalHits;
+
+                if (source === "selected") {
+                    targets = [...selected.values()];
+                } else if (source === "page") {
+                    targets = hits;
+                } else {
+                    const all = await collectAllHits(bundleQuery, BUNDLE_MAX_HITS, controller.signal);
+                    if (!all.ok) {
+                        showEvent("error", all.error);
+                        return;
+                    }
+                    targets = all.value.hits;
+                    total = all.value.total;
+                    if (total > targets.length) {
+                        showEvent("warning", `Exporting the first ${targets.length} of ${total} matches (limit ${BUNDLE_MAX_HITS}).`);
+                    }
+                }
+                if (targets.length === 0) {
+                    showEvent("warning", "Nothing to export.");
+                    return;
+                }
+
+                setExportProgress({ done: 0, total: targets.length });
+                const res = await downloadResultsBundle(
+                    targets,
+                    { ...bundleQuery, total_hits: total },
+                    bundleOptions,
+                    (p) => setExportProgress(p),
+                    controller.signal,
+                );
+                if (!res.ok) {
+                    showEvent(res.error === "Cancelled" ? "warning" : "error", res.error);
+                    return;
+                }
+                const { included, failed, truncated, filename, audited, reconciled } = res.value;
+                const note = [
+                    failed > 0 ? `${failed} failed (see manifest)` : "",
+                    truncated ? "size limit reached" : "",
+                    !audited ? "audit summary not recorded" : "",
+                    reconciled === false ? "audit totals differ from the server" : "",
+                ]
+                    .filter(Boolean)
+                    .join(", ");
+                showEvent(note ? "warning" : "success", `Saved ${filename}: ${included} files${note ? ` · ${note}` : ""}`);
+            } finally {
+                setExportProgress(null);
+                exportAbort.current = null;
+            }
+        },
+        [bundleOptions, buildBundleQuery, hits, selected, totalHits, showEvent],
+    );
 
     const pageStart = totalHits === 0 ? 0 : filters.offset + 1;
     const pageEnd = filters.offset + hits.length;
@@ -410,6 +554,68 @@ export default function SearchPage() {
                             <span className="search-score">MODE: {filters.mode === "fts" ? "FULL-TEXT" : "FUZZY TRIGRAM"}</span>
                         </div>
 
+                        {hits.length > 0 && (
+                            <div className="search-bundle-bar">
+                                <label className="search-bundle-check">
+                                    <input type="checkbox" checked={pageAllSelected} onChange={toggleSelectPage} />
+                                    <span>PAGE</span>
+                                </label>
+                                <label className="search-bundle-check">
+                                    <input
+                                        type="checkbox"
+                                        checked={bundleOptions.includeOriginals}
+                                        onChange={(e) => setBundleOptions((o) => ({ ...o, includeOriginals: e.target.checked }))}
+                                    />
+                                    <span>ORIGINALS</span>
+                                </label>
+                                <label className="search-bundle-check">
+                                    <input
+                                        type="checkbox"
+                                        checked={bundleOptions.includeText}
+                                        onChange={(e) => setBundleOptions((o) => ({ ...o, includeText: e.target.checked }))}
+                                    />
+                                    <span>TEXT</span>
+                                </label>
+
+                                {exportProgress ? (
+                                    <>
+                                        <span className="search-score">
+                                            <Loader2 className="search-spin" size={13} /> {exportProgress.done}/
+                                            {exportProgress.total || "…"}
+                                        </span>
+                                        <button type="button" className="btn-desktop" onClick={handleCancelExport}>
+                                            CANCEL
+                                        </button>
+                                    </>
+                                ) : (
+                                    <>
+                                        <button
+                                            type="button"
+                                            className="btn-desktop"
+                                            disabled={selected.size === 0}
+                                            onClick={() => void runBundle("selected")}
+                                        >
+                                            <Package size={14} />
+                                            <span>SELECTED ({selected.size})</span>
+                                        </button>
+                                        <button type="button" className="btn-desktop" onClick={() => void runBundle("page")}>
+                                            <Package size={14} />
+                                            <span>THIS PAGE</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="btn-desktop"
+                                            onClick={() => void runBundle("all")}
+                                            title={`All matches, up to ${BUNDLE_MAX_HITS}`}
+                                        >
+                                            <Package size={14} />
+                                            <span>ALL MATCHES</span>
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        )}
+
                         {hits.length === 0 ? (
                             <div className="search-empty">
                                 <div className="search-empty-title">No matching documents found</div>
@@ -429,6 +635,12 @@ export default function SearchPage() {
                                         >
                                             <div className="search-result-main">
                                                 <div className="search-result-meta">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={selected.has(hit.file_id)}
+                                                        onChange={() => toggleSelected(hit)}
+                                                        aria-label={`Select ${name}`}
+                                                    />
                                                     <FileText size={15} />
                                                     <span className="search-result-path">
                                                         <span className="search-result-dir">{dir}</span>
@@ -462,6 +674,34 @@ export default function SearchPage() {
                                                     disabled={loadingDoc}
                                                 >
                                                     {isActive ? "VIEWING" : "VIEW TEXT"}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="btn-desktop"
+                                                    onClick={() => void handleDownloadOne(hit, "text")}
+                                                    disabled={busyDownload === `text:${hit.file_id}`}
+                                                    title="Download the full extracted text (.txt)"
+                                                >
+                                                    {busyDownload === `text:${hit.file_id}` ? (
+                                                        <Loader2 className="search-spin" size={14} />
+                                                    ) : (
+                                                        <Download size={14} />
+                                                    )}
+                                                    <span>.TXT</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="btn-desktop"
+                                                    onClick={() => void handleDownloadOne(hit, "original")}
+                                                    disabled={busyDownload === `original:${hit.file_id}`}
+                                                    title="Download the original file"
+                                                >
+                                                    {busyDownload === `original:${hit.file_id}` ? (
+                                                        <Loader2 className="search-spin" size={14} />
+                                                    ) : (
+                                                        <Download size={14} />
+                                                    )}
+                                                    <span>ORIGINAL</span>
                                                 </button>
                                                 {canIndex && (
                                                     <button

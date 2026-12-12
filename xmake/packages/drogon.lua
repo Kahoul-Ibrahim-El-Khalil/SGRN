@@ -1,3 +1,16 @@
+-- Drop compiler-default include roots from package includedirs. Passing
+-- /usr/include as -isystem shadows libstdc++'s include directory and breaks
+-- <cmath>'s `#include_next <math.h>` (see the policy comment in xmake.lua).
+local function _without_system_incdirs(dirs)
+    local kept = {}
+    for _, dir in ipairs(dirs or {}) do
+        if path.normalize(dir) ~= "/usr/include" then
+            table.insert(kept, dir)
+        end
+    end
+    return kept
+end
+
 package("drogon")
     set_homepage("https://drogon.org")
     set_description("C++14/17/20 based HTTP Web Framework (static)")
@@ -15,6 +28,59 @@ package("drogon")
     -- order matters for static linking: drogon depends on trantor, so trantor must come after
     add_links("drogon", "trantor")
     add_syslinks("pthread", "dl")
+
+    -- Native Linux only: `xmake/packages.lua` selects {system = true} when the
+    -- installed Drogon is >= 1.9.11 (the minimum API level SGRN uses). Cross
+    -- builds (mingw/windows/arm64) and older distro packages do not pass
+    -- {system = true}, so they fall through to on_install and build the
+    -- target-arch static libraries below.
+    on_fetch("linux", function (package, opt)
+        if not opt.system then return end
+        import("lib.detect.find_package")
+
+        -- 1) pkg-config, when the distro ships drogon.pc
+        local pkg = find_package("pkgconfig::drogon")
+        if pkg and pkg.includedirs and pkg.linkdirs then
+            return {
+                includedirs = _without_system_incdirs(pkg.includedirs),
+                linkdirs    = pkg.linkdirs,
+                links       = {"drogon", "trantor"},
+                syslinks    = {"pthread", "dl"},
+                rpathdirs   = pkg.linkdirs,
+            }
+        end
+
+        -- 2) Manual prefix scan (Debian/Ubuntu multiarch + /usr/local installs).
+        for _, prefix in ipairs({"/usr/local", "/usr"}) do
+            local incdir = path.join(prefix, "include")
+            if os.isfile(path.join(incdir, "drogon", "drogon.h")) then
+                local libdirs = {
+                    path.join(prefix, "lib", "x86_64-linux-gnu"),
+                    path.join(prefix, "lib", "aarch64-linux-gnu"),
+                    path.join(prefix, "lib64"),
+                    path.join(prefix, "lib"),
+                }
+                for _, libdir in ipairs(libdirs) do
+                    local has_drogon = os.isfile(path.join(libdir, "libdrogon.so"))
+                                    or os.isfile(path.join(libdir, "libdrogon.a"))
+                    local has_trantor = os.isfile(path.join(libdir, "libtrantor.so"))
+                                     or os.isfile(path.join(libdir, "libtrantor.a"))
+                    if has_drogon and has_trantor then
+                        local result = {
+                            linkdirs    = {libdir},
+                            links       = {"drogon", "trantor"},
+                            syslinks    = {"pthread", "dl"},
+                            rpathdirs   = {libdir},
+                        }
+                        local incdirs = _without_system_incdirs({incdir})
+                        if #incdirs > 0 then result.includedirs = incdirs end
+                        return result
+                    end
+                end
+            end
+        end
+        -- Not found: xmake will report that the system package is missing.
+    end)
 
     on_install(function (package)
         -- Self-heal if a cached/shallow checkout missed the trantor submodule.

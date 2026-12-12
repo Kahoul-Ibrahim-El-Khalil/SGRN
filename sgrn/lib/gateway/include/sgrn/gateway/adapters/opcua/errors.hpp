@@ -3,8 +3,6 @@
 #include <open62541/types.h>
 
 #include <sgrn/common/ErrorClass.hpp>
-#include <sgrn/gateway/common/ErrorClass.hpp> // classify() for the PlcMemoryError overload below
-#include <sgrn/gateway/twin/PlcMemory.hpp>
 namespace sgrn::gateway::adapters
 {
 
@@ -110,23 +108,7 @@ inline UA_StatusCode toUAStatusCode(OpcUaAdapterError error) {
     return UA_STATUSCODE_BADINTERNALERROR;
 }
 
-inline UA_StatusCode toUAStatusCode(sgrn::gateway::twin::PlcMemoryError t_status) {
-    using sgrn::common::ErrorClass;
-    switch (sgrn::gateway::common::classify(t_status)) {
-        case ErrorClass::NotInitialized:
-            return UA_STATUSCODE_BADSERVERNOTCONNECTED;
-        case ErrorClass::NotFound:
-            return UA_STATUSCODE_BADNODEIDUNKNOWN;
-        case ErrorClass::OutOfRange:
-            return UA_STATUSCODE_BADOUTOFRANGE;
-        case ErrorClass::Internal:
-            return UA_STATUSCODE_BADINTERNALERROR;
-    }
-    return UA_STATUSCODE_BADINTERNALERROR;
-}
-
-/// ErrorClass -> UA status code (port-facing overload with the same grouping;
-/// anticipates the OPCUA memory-port follow-up).
+/// ErrorClass -> UA status code (port-facing overload).
 inline UA_StatusCode toUAStatusCode(sgrn::common::ErrorClass t_class) {
     using sgrn::common::ErrorClass;
     switch (t_class) {

@@ -2,11 +2,19 @@
 
 #include <sgrn/datastore/core/db.hpp>
 #include <sgrn/datastore/core/orm-glaze.hpp>
+#include <sgrn/datastore/crypto/key-store.hpp>
+#include <sgrn/datastore/plugins/aws/S3Client.hpp>
 #include <sgrn/datastore/utils/safe-access.hpp>
 #include <sgrn/debug.hpp>
+#include <sgrn/utils/compression.hpp>
+#include <sgrn/utils/crypto.hpp>
+#include <sgrn/utils/mime.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace sgrn::datastore::services::search
 {
@@ -136,7 +144,7 @@ static constexpr char kGetDocumentContentQuery[] =
     "       coalesce(dom.name, f.domain, u.domain, 'default') AS domain, f.domain_id, f.full_path, "
     "       f.user_id AS owner_user_id, f.automated_service_id AS owner_service_id, "
     "       d.mime_type, d.extension, c.format_hint, d.extractor_version, "
-    "       d.extracted_at::text AS extracted_at, left(b.content_text, 1048576) AS content_text "
+    "       d.extracted_at::text AS extracted_at, left(b.content_text, $2::int) AS content_text "
     "FROM indexing.documents d "
     "JOIN indexing.content c ON c.document_id = d.id "
     "JOIN indexing.content_blobs b ON b.content_sha512 = c.text_blob_sha512 "
@@ -145,6 +153,122 @@ static constexpr char kGetDocumentContentQuery[] =
     "LEFT JOIN core.automated_services a ON a.id = f.automated_service_id "
     "LEFT JOIN core.domains dom ON dom.id = f.domain_id "
     "WHERE d.file_id = $1 AND d.extraction_status = 'extracted'";
+
+// Text-length caps for getDocumentContent: the viewer previews 1 MiB, exports ask for everything.
+constexpr int32_t kPreviewTextChars = 1048576;
+constexpr int32_t kFullTextChars = 2147483647;
+
+// Everything is buffered in memory while reassembling a file, so direct downloads are capped.
+constexpr int64_t kMaxDirectDownloadBytes = 256LL * 1024 * 1024;
+
+struct DownloadMetaRow {
+    int64_t id{0};
+    std::string name;
+    std::string full_path;
+    bool is_encrypted{false};
+    std::optional<std::string> key_id;
+    std::string organisation;
+    std::string domain;
+    std::optional<int32_t> domain_id;
+    std::optional<int32_t> owner_user_id;
+    std::optional<int32_t> owner_service_id;
+    int64_t original_size{0};
+};
+
+struct DownloadPartRow {
+    std::string bucket;
+    std::string key;
+    bool is_compressed{false};
+    std::optional<std::string> compression_algorithm;
+    std::string sha512;
+    int64_t original_size{0};
+};
+
+// Same organisation/domain resolution as the search queries, so the ACL sees identical coordinates.
+static constexpr char kDownloadMetaQuery[] =
+    "SELECT f.id, f.name, f.full_path, f.is_encrypted, f.key_id, "
+    "       coalesce(dom.organisation, u.organisation, a.organisation) AS organisation, "
+    "       coalesce(dom.name, f.domain, u.domain, 'default') AS domain, "
+    "       f.domain_id, f.user_id AS owner_user_id, f.automated_service_id AS owner_service_id, "
+    "       coalesce((SELECT sum(o.original_size) FROM storage.file_objects fo "
+    "                 JOIN storage.objects o ON o.id = fo.object_id WHERE fo.file_id = f.id), 0)::bigint AS original_size "
+    "FROM storage.files f "
+    "LEFT JOIN core.users u ON u.id = f.user_id "
+    "LEFT JOIN core.automated_services a ON a.id = f.automated_service_id "
+    "LEFT JOIN core.domains dom ON dom.id = f.domain_id "
+    "WHERE f.id = $1";
+
+static constexpr char kDownloadPartsQuery[] = "SELECT o.bucket, o.key, o.is_compressed, o.compression_algorithm, o.sha512, o.original_size "
+                                              "FROM storage.file_objects fo JOIN storage.objects o ON o.id = fo.object_id "
+                                              "WHERE fo.file_id = $1 ORDER BY fo.part_index";
+
+// Mirrors the reassembly in IndexingService::indexFile: concatenate the parts,
+// decrypt when encrypted, then inflate the single zstd stream when compressed.
+// TODO: hoist into services/helpers/storage so the indexer and downloads share one copy.
+Result<std::string, BackendError> decryptWithKey(const std::string& t_cipher, const std::string& t_key_id) {
+    sgrn::datastore::crypto::SqliteKeyProvider* ks = sgrn::datastore::crypto::getKeyStore();
+    if (!ks) {
+        return BackendError(BackendErrorKind::Runtime, "Key store unavailable");
+    }
+
+    Result<sgrn::utils::crypto::KeyRecord> key = ks->get(t_key_id);
+    if (key.hasError()) {
+        return BackendError(BackendErrorKind::Runtime, "File encryption key unavailable");
+    }
+
+    std::span<const uint8_t> cipher_span(reinterpret_cast<const uint8_t*>(t_cipher.data()), t_cipher.size());
+    Result<std::vector<uint8_t>> dec = sgrn::utils::crypto::decryptBuffer(cipher_span, key.value().dek, t_key_id);
+    if (dec.hasError()) {
+        return BackendError(BackendErrorKind::Runtime, "Decryption failed");
+    }
+
+    const std::vector<uint8_t>& plain = dec.value();
+    return std::string(reinterpret_cast<const char*>(plain.data()), plain.size());
+}
+
+Task<Result<std::string, BackendError>> loadPlainBytes(
+    drogon::orm::DbClientPtr t_db, sgrn::datastore::plugins::aws::S3Client* t_s3, const DownloadMetaRow& t_meta) {
+    drogon::orm::Result parts_res = co_await t_db->execSqlCoro(kDownloadPartsQuery, t_meta.id);
+    CO_RETURN_ERROR_IF(parts_res.empty(), BackendError(BackendErrorKind::NotFound, "File has no stored objects"));
+    const std::vector<DownloadPartRow> parts = sgrn::orm::fromResult<DownloadPartRow, kDownloadPartsQuery>(parts_res);
+
+    std::string raw;
+    for (const DownloadPartRow& part : parts) {
+        Result<std::string, BackendError> obj = co_await t_s3->getObjectContent(part.bucket, part.key);
+        CO_RETURN_ERROR_IF(obj.hasError(), obj.error());
+        raw.append(*obj);
+    }
+
+    if (t_meta.is_encrypted) {
+        CO_RETURN_ERROR_IF(!t_meta.key_id.has_value(), BackendError(BackendErrorKind::Runtime, "Encrypted file has no key_id"));
+        Result<std::string, BackendError> dec = decryptWithKey(raw, *t_meta.key_id);
+        CO_RETURN_ERROR_IF(dec.hasError(), dec.error());
+        raw = std::move(dec.value());
+    }
+
+    if (parts.front().is_compressed) {
+        const std::string algo = parts.front().compression_algorithm.value_or("");
+        CO_RETURN_ERROR_IF(algo != "zstd", BackendError(BackendErrorKind::Runtime, "Unsupported compression algorithm: " + algo));
+        Result<std::string> inflated = sgrn::utils::compression::decompressStringZstd(raw, static_cast<size_t>(t_meta.original_size));
+        CO_RETURN_ERROR_IF(inflated.hasError(), BackendError(BackendErrorKind::Runtime, "Decompression failed: " + inflated.error()));
+        raw = std::move(inflated.value());
+    }
+
+    co_return raw;
+}
+
+struct ExportTotalsRow {
+    int64_t events{0};
+    int64_t bytes{0};
+};
+
+// Reads back the rows the search handler appended itself (details.bytes / details.export_id).
+static constexpr char kExportTotalsQuery[] = "SELECT count(*)::bigint AS events, "
+                                             "       coalesce(sum((details->>'bytes')::bigint), 0)::bigint AS bytes "
+                                             "FROM core.audit_logs "
+                                             "WHERE actor_type = $1 AND actor_id = $2 AND status = 'success' "
+                                             "  AND action IN ('search.file.downloaded', 'search.text.exported') "
+                                             "  AND details->>'export_id' = $3";
 
 struct HydratedSqlGrants {
     std::string admin_domain_ids_csv;
@@ -228,15 +352,18 @@ Task<Result<SearchResponse, BackendError>> SearchService::searchDocuments(const 
     }
 }
 
-Task<Result<IndexedDocumentContent, BackendError>> SearchService::getDocumentContent(const SearchActor& t_actor, int64_t t_file_id) {
+Task<Result<IndexedDocumentContent, BackendError>> SearchService::getDocumentContent(
+    const SearchActor& t_actor, int64_t t_file_id, bool t_full) {
     Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
 
     CO_IF_ERROR_PROPAGATE(db_res);
 
     drogon::orm::DbClientPtr db = db_res.value();
 
+    const int32_t char_limit = t_full ? kFullTextChars : kPreviewTextChars;
+
     try {
-        drogon::orm::Result rows = co_await db->execSqlCoro(kGetDocumentContentQuery, t_file_id);
+        drogon::orm::Result rows = co_await db->execSqlCoro(kGetDocumentContentQuery, t_file_id, char_limit);
         CO_RETURN_ERROR_IF(rows.empty(), BackendError(BackendErrorKind::NotFound, "Indexed document not found"));
 
         const DocumentContentCheckRow row = sgrn::orm::fromRow<DocumentContentCheckRow, kGetDocumentContentQuery>(rows[0]);
@@ -257,6 +384,65 @@ Task<Result<IndexedDocumentContent, BackendError>> SearchService::getDocumentCon
             .extracted_at = row.extracted_at,
             .content_text = row.content_text,
         };
+    } catch (const std::exception& ex) {
+        co_return BackendError(BackendErrorKind::Database, ex.what());
+    }
+}
+
+Task<Result<DownloadedFile, BackendError>> SearchService::downloadOriginal(const SearchActor& t_actor, int64_t t_file_id) {
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
+
+    CO_IF_ERROR_PROPAGATE(db_res);
+
+    drogon::orm::DbClientPtr db = db_res.value();
+
+    Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res =
+        sgrn::datastore::core::getPlugin<sgrn::datastore::plugins::aws::S3Client>();
+
+    CO_IF_ERROR_PROPAGATE(s3_res);
+
+    try {
+        drogon::orm::Result rows = co_await db->execSqlCoro(kDownloadMetaQuery, t_file_id);
+        CO_RETURN_ERROR_IF(rows.empty(), BackendError(BackendErrorKind::NotFound, "File not found"));
+
+        const DownloadMetaRow meta = sgrn::orm::fromRow<DownloadMetaRow, kDownloadMetaQuery>(rows[0]);
+        CO_RETURN_ERROR_IF(!t_actor.canAccessFile(meta.organisation, meta.domain, meta.domain_id, meta.full_path, meta.owner_user_id,
+                               meta.owner_service_id, /*t_for_indexing=*/false),
+            BackendError(BackendErrorKind::Auth, "Access Denied: insufficient permissions to download this file"));
+        CO_RETURN_ERROR_IF(meta.original_size > kMaxDirectDownloadBytes,
+            BackendError(BackendErrorKind::Validation, "File exceeds the direct download size limit"));
+
+        Result<std::string, BackendError> plain = co_await loadPlainBytes(db, s3_res.value(), meta);
+        CO_IF_ERROR_PROPAGATE(plain);
+
+        co_return DownloadedFile{
+            .file_id = meta.id,
+            .name = meta.name,
+            .mime_type = sgrn::utils::mime::inferMimeType(meta.name),
+            .bytes = std::move(plain.value()),
+            .organisation = meta.organisation,
+            .domain = meta.domain,
+            .full_path = meta.full_path,
+        };
+    } catch (const std::exception& ex) {
+        co_return BackendError(BackendErrorKind::Database, ex.what());
+    }
+}
+
+Task<Result<ExportAuditTotals, BackendError>> SearchService::summarizeExport(
+    const std::string& t_actor_type, int32_t t_actor_id, const std::string& t_export_id) {
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
+
+    CO_IF_ERROR_PROPAGATE(db_res);
+
+    drogon::orm::DbClientPtr db = db_res.value();
+
+    try {
+        drogon::orm::Result rows = co_await db->execSqlCoro(kExportTotalsQuery, t_actor_type, t_actor_id, t_export_id);
+        CO_RETURN_ERROR_IF(rows.empty(), BackendError(BackendErrorKind::Database, "Export totals query returned no row"));
+
+        const ExportTotalsRow row = sgrn::orm::fromRow<ExportTotalsRow, kExportTotalsQuery>(rows[0]);
+        co_return ExportAuditTotals{.events = row.events, .bytes = row.bytes};
     } catch (const std::exception& ex) {
         co_return BackendError(BackendErrorKind::Database, ex.what());
     }

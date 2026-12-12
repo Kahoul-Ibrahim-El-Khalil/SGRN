@@ -7,6 +7,7 @@
 
 #include <drogon/HttpAppFramework.h>
 #include <fmt/core.h>
+#include <sgrn/drogon_compat.hpp>
 #include <trantor/utils/Logger.h>
 
 namespace sgrn::datastore::audit
@@ -61,8 +62,8 @@ drogon::Task<bool> AuditLogger::logSerialized(drogon::orm::DbClientPtr tsp_db_cl
     std::optional<int32_t> t_actor_id, std::string t_actor_name, std::string t_action, std::string t_target_type, std::string t_target_id,
     std::string t_ip, std::string t_details_json, std::string t_status) {
     try {
-        if (!tsp_db_client && drogon::app().hasDbClient("default")) {
-            tsp_db_client = drogon::app().getDbClient();
+        if (!tsp_db_client) {
+            tsp_db_client = sgrn::drogon_compat::db_client_if_present("default");
         }
         if (!tsp_db_client) {
             co_return false;
@@ -98,8 +99,8 @@ drogon::Task<AuditVerificationResult> AuditLogger::verifyChain(drogon::orm::DbCl
     AuditVerificationResult result;
     result.is_valid = false;
 
-    if (!tsp_db_client && drogon::app().hasDbClient("default")) {
-        tsp_db_client = drogon::app().getDbClient();
+    if (!tsp_db_client) {
+        tsp_db_client = sgrn::drogon_compat::db_client_if_present("default");
     }
     if (!tsp_db_client) {
         result.failure_reason = "Database client is not available";
@@ -180,8 +181,8 @@ drogon::Task<AuditCheckpointResult> AuditLogger::createCheckpoint(
     AuditCheckpointResult result;
     result.success = false;
 
-    if (!tsp_db_client && drogon::app().hasDbClient("default")) {
-        tsp_db_client = drogon::app().getDbClient();
+    if (!tsp_db_client) {
+        tsp_db_client = sgrn::drogon_compat::db_client_if_present("default");
     }
     if (!tsp_db_client) {
         result.error = "Database client is not available";
@@ -264,7 +265,7 @@ bool AuditLogger::verifyEd25519(const std::string& message, const std::string& s
 }
 
 int verifyAuditTrail(const std::string& t_organisation) {
-    const drogon::orm::DbClientPtr db = drogon::app().hasDbClient("default") ? drogon::app().getDbClient() : nullptr;
+    const drogon::orm::DbClientPtr db = sgrn::drogon_compat::db_client_if_present("default");
     if (!db) {
         fmt::print(stderr, "error: Database client not initialized\n");
         return 1;

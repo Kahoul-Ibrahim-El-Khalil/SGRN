@@ -87,7 +87,7 @@ target("sgrn_scl")
               "scl/src/types/DbField.cpp", "scl/src/types/DbSchema.cpp",
               "scl/src/types/UdtDefinition.cpp", "scl/src/AsApiEmitter.cpp")
     add_includedirs("scl/include", {public = true})
-    add_deps("sgrn_core", "sgrn_utils", "sgrn_s7codec")
+    add_deps("sgrn_core", "sgrn_utils", "sgrn_s7codec", {public = true})
     add_packages("fmt", "open62541", {public = true})
     add_packages("xml_h")
 
@@ -137,7 +137,7 @@ target("sgrn_wrappers_opcua")
 target("sgrn_common")
     set_kind("headeronly")
     add_includedirs("common/include", {public = true})
-    add_deps("sgrn_core", "sgrn_utils", "sgrn_scl", "sgrn_s7codec")
+    add_deps("sgrn_core", "sgrn_utils", "sgrn_scl", "sgrn_s7codec", {public = true})
     add_packages("fmt", "unordered_dense", {public = true})
 
 target("sgrn_gateway_security")
@@ -168,7 +168,7 @@ target("sgrn_gateway_ports")
     set_kind("static")
     add_files("gateway/src/adapters/ports/TwinPorts.cpp")
     add_includedirs("gateway/include", {public = true})
-    add_deps("sgrn_common", "sgrn_gateway_twin", "sgrn_gateway_security")
+    add_deps("sgrn_common", "sgrn_gateway_twin", "sgrn_gateway_security", {public = true})
 
 target("sgrn_gateway_modbus")
     set_kind("static")
@@ -206,11 +206,21 @@ target("sgrn_gateway_opcua")
               "gateway/src/adapters/opcua/delta-push.cpp", "gateway/src/adapters/opcua/node-registration.cpp",
               "gateway/src/adapters/opcua/information-model.cpp", "gateway/src/adapters/opcua/encoders.cpp")
     add_includedirs("gateway/include", {public = true})
-    add_includedirs("scl/include")
     add_deps("sgrn_wrappers_opcua", "sgrn_common", "sgrn_gateway_twin", "sgrn_gateway_security",
              "sgrn_scl", {public = true})
     add_deps("sgrn_opcua_codec_table")
     add_packages("fmt")
+
+target("sgrn_gateway_database")
+    set_kind("$(kind)")
+    add_files("gateway/src/database/GatewayDatabase.cpp",
+              "gateway/src/database/EngineStateStore.cpp",
+              "gateway/src/database/PersistenceService.cpp")
+    add_includedirs("gateway/include", {public = true})
+    add_deps("sgrn_gateway_twin", "sgrn_scl", "sgrn_utils", "sgrn_common", {public = true})
+    add_packages("sqlite_modern_cpp", "sqlite3", "asio", {public = true})
+    add_packages("unordered_dense")
+    add_defines("ASIO_STANDALONE", {public = true})
 
 target("sgrn_gateway")
     set_kind("$(kind)")
@@ -225,15 +235,13 @@ target("sgrn_gateway")
               "gateway/src/adapters/websocket/WebSocketAdapter.cpp",
               "gateway/src/adapters/websocket/delta-push.cpp",
               "gateway/src/adapters/websocket/client-messages.cpp",
-              "gateway/src/database/GatewayDatabase.cpp", "gateway/src/database/EngineStateStore.cpp",
-              "gateway/src/database/PersistenceService.cpp", "gateway/src/gateway.cpp")
+              "gateway/src/gateway.cpp")
     add_includedirs("gateway/include", {public = true})
     add_includedirs("$(projectdir)/$(buildir)/gen/gateway/web",
-                    "$(projectdir)/$(buildir)/gen/gateway/doc",
-                    "scl/include")
-    add_deps("sgrn_utils", "sgrn_datastore_client", "sgrn_gateway_s7", "sgrn_gateway_twin",
-             "sgrn_gateway_opcua", "sgrn_gateway_ethernetip", "sgrn_gateway_modbus", "sgrn_scl",
-             "sgrn_common", "sgrn_gateway_ports", {public = true})
+                    "$(projectdir)/$(buildir)/gen/gateway/doc")
+    add_deps("sgrn_utils", "sgrn_datastore_client", "sgrn_gateway_database", "sgrn_gateway_s7",
+             "sgrn_gateway_twin", "sgrn_gateway_opcua", "sgrn_gateway_ethernetip", "sgrn_gateway_modbus",
+             "sgrn_scl", "sgrn_common", "sgrn_gateway_ports", {public = true})
     add_packages("crow", "asio", "sqlite_modern_cpp", "sqlite3", {public = true})
     add_packages("unordered_dense")
     add_defines("ASIO_STANDALONE", "CROW_ENABLE_SSL", {public = true})
@@ -251,7 +259,7 @@ target("sgrn_plcsim")
               "plcsim/src/runtime/PersistenceBridge.cpp", "plcsim/src/simulation/SimulationEngine.cpp",
               "plcsim/src/replay/WalReplayer.cpp", "plcsim/src/utils/PlcSimClock.cpp")
     add_includedirs("plcsim/include", {public = true})
-    add_deps("sgrn_gateway_twin", "sgrn_gateway", "sgrn_scl", "sgrn_utils")
+    add_deps("sgrn_gateway_database", "sgrn_gateway_twin", "sgrn_wrappers_s7", "sgrn_scl", "sgrn_utils", {public = true})
     add_packages("fmt")
 
 target("sgrn_s7shell")
@@ -285,9 +293,9 @@ target("sgrn_s7shell")
         add_defines("SGRN_HAS_OPC", {public = true})
         add_deps("sgrn_gateway_opcua")
     end
-    add_includedirs("s7shell", "s7shell/include", "gateway/include", {public = true})
-    add_includedirs("$(projectdir)", "scl/include", "$(projectdir)/$(buildir)/gen/s7shell/doc")
-    add_deps("sgrn_gateway", "sgrn_gateway_twin", "sgrn_gateway_s7", "sgrn_plcsim", "sgrn_scl", "sgrn_scripting")
+    add_includedirs("s7shell/include", {public = true})
+    add_includedirs("$(projectdir)/$(buildir)/gen/s7shell/doc")
+    add_deps("sgrn_gateway", "sgrn_gateway_twin", "sgrn_gateway_s7", "sgrn_plcsim", "sgrn_scl", "sgrn_scripting", {public = true})
     add_packages("angelscript", "ixwebsocket", "cxxopts", {public = true})
     add_packages("cpp-httplib")
     before_build(function (target)
@@ -435,7 +443,7 @@ sgrn_test("plc_memory_init_test", "gateway/tests/plc-memory-init-test.cpp",
 sgrn_test("dirty_wakeup_test", "gateway/tests/dirty-wakeup-test.cpp",
     {deps = {"sgrn_gateway_twin"}, inc = gw, defines = {"ASIO_STANDALONE"}})
 sgrn_test("persistence_binary_test", "gateway/tests/persistence-binary-test.cpp",
-    {deps = {"sgrn_gateway", "sgrn_gateway_twin"}, inc = gw, defines = {"ASIO_STANDALONE"}})
+    {deps = {"sgrn_gateway_database", "sgrn_gateway_twin"}, inc = gw, defines = {"ASIO_STANDALONE"}})
 sgrn_test("process_commands_order_test", "gateway/tests/process-commands-order-test.cpp",
     {deps = {"sgrn_gateway_twin"}, inc = gw, defines = {"ASIO_STANDALONE"}})
 sgrn_test("opcua_projection_test", "gateway/tests/opcua-projection-test.cpp",

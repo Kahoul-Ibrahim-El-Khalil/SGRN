@@ -36,10 +36,17 @@ export interface SystemConfigSaveResult {
     warnings: string[];
 }
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function lookupPath(t_root: unknown, t_dotted: string): unknown {
     let node: unknown = t_root;
     for (const part of t_dotted.split(".")) {
-        if (node === null || typeof node !== "object" || !(part in node)) {
+        if (
+            FORBIDDEN_KEYS.has(part) ||
+            node === null ||
+            typeof node !== "object" ||
+            !Object.prototype.hasOwnProperty.call(node, part)
+        ) {
             return undefined;
         }
         node = (node as Record<string, unknown>)[part];
@@ -49,10 +56,13 @@ function lookupPath(t_root: unknown, t_dotted: string): unknown {
 
 function assignPath(t_root: SystemConfigValues, t_dotted: string, t_value: unknown): void {
     const parts = t_dotted.split(".");
+    if (parts.some((p) => FORBIDDEN_KEYS.has(p))) {
+        return;
+    }
     let node = t_root;
     for (let i = 0; i < parts.length - 1; i++) {
         const key = parts[i];
-        const next = node[key];
+        const next = Object.prototype.hasOwnProperty.call(node, key) ? node[key] : undefined;
         if (next === null || typeof next !== "object") {
             node[key] = {};
         }

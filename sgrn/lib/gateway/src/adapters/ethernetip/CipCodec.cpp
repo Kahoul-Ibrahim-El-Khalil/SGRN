@@ -41,10 +41,10 @@ size_t CipCodec::computeCipSize(const DbField& t_field) {
             int capacity = (t_field.struct_size > 0 && t_field.count > 1) ? t_field.struct_size : t_field.count;
             if (capacity <= 0)
                 capacity = 254;
-            size = (4 + capacity) * limit; // 4 byte len + capacity
+            size = (size_t{4} + static_cast<size_t>(capacity)) * static_cast<size_t>(limit); // 4 byte len + capacity
         } else if (t_field.type == DataType::XString || t_field.type == DataType::XWString) {
             int capacity = t_field.count > 0 ? t_field.count : 1024;
-            size = (4 + capacity) * limit; // 4 byte len + capacity
+            size = (size_t{4} + static_cast<size_t>(capacity)) * static_cast<size_t>(limit); // 4 byte len + capacity
         } else {
             size_t elem_size = sgrn::scl::rawTypeSpanBytes(t_field.type, 1);
             if (t_field.type == DataType::Bool && limit > 1) {

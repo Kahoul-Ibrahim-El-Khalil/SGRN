@@ -16,6 +16,7 @@
 #include <sgrn/gateway/adapters/opcua/TypeTranslation.hpp>
 #include <sgrn/gateway/adapters/opcua/encoders.hpp>
 #include <sgrn/gateway/adapters/opcua/errors.hpp>
+#include <sgrn/gateway/common/ErrorClass.hpp>
 #include <sgrn/gateway/security/SecurityManager.hpp>
 #include <sgrn/gateway/twin/PlcCommandProcessor.hpp>
 #include <sgrn/gateway/twin/PlcMemory.hpp>
@@ -351,7 +352,7 @@ UA_StatusCode writeValue(UA_Server* tp_ua_server, const UA_NodeId* tp_session_id
     // now reaches the client as a real bad status instead of the previous
     // always-GOOD-once-encoded behavior.
     auto write_res = p_ctx->server->writeDbMemory(p_ctx->db_number, p_node->offset_, encoded.value().size(), encoded.value().data());
-    RETURN_IF(write_res.hasError(), toUAStatusCode(write_res.error()));
+    RETURN_IF(write_res.hasError(), toUAStatusCode(sgrn::gateway::common::classify(write_res.error())));
 
     return UA_STATUSCODE_GOOD;
 }

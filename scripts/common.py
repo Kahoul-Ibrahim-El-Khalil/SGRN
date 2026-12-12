@@ -74,7 +74,7 @@ def rmtree(path: Path):
     if not path.exists():
         return
     def removeReadonly(func, path, _):
-        os.chmod(path, 0o777)
+        os.chmod(path, 0o700)
         func(path)
     shutil.rmtree(path, onerror=removeReadonly)
 

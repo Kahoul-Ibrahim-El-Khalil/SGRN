@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Dict, Any, List
 
 try:
-    from jinja2 import Environment, FileSystemLoader
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
     HAS_JINJA2 = True
 except ImportError:
     HAS_JINJA2 = False
@@ -17,6 +17,7 @@ class CppCodeGenerator:
         if HAS_JINJA2:
             self.env = Environment(
                 loader=FileSystemLoader(str(templates_dir)),
+                autoescape=select_autoescape(["html", "htm", "xml"]),
                 trim_blocks=True,
                 lstrip_blocks=True
             )

@@ -21,7 +21,14 @@ export class GatewayClient {
 
   connect(): SgrnResult<void> {
     try {
-      this.socket = new WebSocket(this.url);
+      const parsed = new URL(this.url);
+      if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+        return {
+          error: `Unsupported WebSocket protocol: ${parsed.protocol}`,
+          scope: ErrorScope.Network,
+        };
+      }
+      this.socket = new WebSocket(parsed.toString());
 
       this.socket.onopen = () => {
         this.connected = true;
@@ -59,7 +66,10 @@ export class GatewayClient {
             }
           }
         } catch {
-          console.warn("Non-JSON message received:", event.data);
+          const safePreview = String(event.data)
+            .replace(/[\r\n\x00-\x1f\x7f]/g, " ")
+            .slice(0, 200);
+          console.warn("Non-JSON message received:", safePreview);
         }
       };
 

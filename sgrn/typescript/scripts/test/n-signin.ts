@@ -2,7 +2,7 @@
  * Proof of concept of the bug that I discovered in my own code, using bun and typescript as the basic language, a valid user will crash the
  * server, espcially by using concurrent requests from diffrent machines */
 export {};
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+// For self-signed local TLS certificates, pass NODE_EXTRA_CA_CERTS=/path/to/ca.pem.
 
 const AUTH_URL: string = "https://sgrn.com/sgrn/api/auth/signin";
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { link, location } from "svelte-spa-router";
+  import { link, router } from "svelte-spa-router";
 </script>
 
 <nav class="docs-sidebar">
@@ -8,7 +8,7 @@
     href="/docs"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs" || $location === "/docs/"}
+    class:active={router.location === "/docs" || router.location === "/docs/"}
     >Introduction</a
   >
 
@@ -17,7 +17,7 @@
     href="/docs/arch"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs/arch"}>Architecture &amp; Data Flow</a
+    class:active={router.location === "/docs/arch"}>Architecture &amp; Data Flow</a
   >
 
   <div class="sidebar-section-label">Protocol Reference</div>
@@ -25,37 +25,37 @@
     href="/docs/rest"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs/rest"}>REST / HTTP</a
+    class:active={router.location === "/docs/rest"}>REST / HTTP</a
   >
   <a
     href="/docs/websocket"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs/websocket"}>WebSocket</a
+    class:active={router.location === "/docs/websocket"}>WebSocket</a
   >
   <a
     href="/docs/opcua"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs/opcua"}>OPC-UA</a
+    class:active={router.location === "/docs/opcua"}>OPC-UA</a
   >
   <a
     href="/docs/modbus"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs/modbus"}>Modbus</a
+    class:active={router.location === "/docs/modbus"}>Modbus</a
   >
   <a
     href="/docs/eip"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs/eip"}>EtherNet/IP</a
+    class:active={router.location === "/docs/eip"}>EtherNet/IP</a
   >
   <a
     href="/docs/s7"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs/s7"}>Raw S7</a
+    class:active={router.location === "/docs/s7"}>Raw S7</a
   >
 
   <div class="sidebar-section-label">Reference</div>
@@ -63,19 +63,19 @@
     href="/docs/config"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs/config"}>Config Reference</a
+    class:active={router.location === "/docs/config"}>Config Reference</a
   >
   <a
     href="/docs/persistence"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs/persistence"}>Persistence</a
+    class:active={router.location === "/docs/persistence"}>Persistence</a
   >
   <a
     href="/docs/security"
     use:link
     class="sidebar-link"
-    class:active={$location === "/docs/security"}>Security</a
+    class:active={router.location === "/docs/security"}>Security</a
   >
 </nav>
 

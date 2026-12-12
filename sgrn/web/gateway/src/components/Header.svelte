@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { link, location } from "svelte-spa-router";
+  import { link, router } from "svelte-spa-router";
   import { theme } from "../lib/theme";
   import {
     packets,
@@ -44,7 +44,7 @@
       href="/"
       use:link
       class="nav-link"
-      class:active={$location === "/" || $location.startsWith("/dashboard")}
+      class:active={router.location === "/" || router.location.startsWith("/dashboard")}
       >Dashboard</a
     >
     {#if variant === "gateway"}
@@ -52,19 +52,19 @@
         href="/projections"
         use:link
         class="nav-link"
-        class:active={$location === "/projections"}>Projections</a
+        class:active={router.location === "/projections"}>Projections</a
       >
       <a
         href="/policy"
         use:link
         class="nav-link"
-        class:active={$location === "/policy"}>Policy</a
+        class:active={router.location === "/policy"}>Policy</a
       >
       <a
         href="/docs"
         use:link
         class="nav-link"
-        class:active={$location.startsWith("/docs")}>Docs</a
+        class:active={router.location.startsWith("/docs")}>Docs</a
       >
     {/if}
   </nav>

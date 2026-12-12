@@ -4,6 +4,7 @@
 #include <sgrn/gateway/adapters/http.hpp>
 #include <sgrn/gateway/adapters/http/errors.hpp>
 #include <sgrn/gateway/adapters/http/path.hpp>
+#include <sgrn/gateway/common/ErrorClass.hpp>
 #include <sgrn/gateway/common/JsonLeafVisitor.hpp>
 #include <sgrn/gateway/twin/PlcCommandProcessor.hpp>
 #include <sgrn/gateway/twin/PlcMemory.hpp>
@@ -669,7 +670,7 @@ void HttpAdapter::handlePostStructArrayElement(const http::HttpRequest& request,
     auto array_result = memory.getFieldValue(db_num, field_path);
 
     if (array_result.hasError()) {
-        response.status = http::toHttpStatus(array_result.error());
+        response.status = http::toHttpStatus(sgrn::gateway::common::classify(array_result.error()));
 
         response.set_content(fmt::format(R"({{"error":"Array field '{}' not found"}})", field_path), "application/json");
 
@@ -741,7 +742,7 @@ void HttpAdapter::handlePostStructArrayElement(const http::HttpRequest& request,
     auto write_result = memory.updateFieldWithTimestamp(db_num, field_path, new_array_json, timestamp);
 
     if (write_result.hasError()) {
-        response.status = http::toHttpStatus(write_result.error());
+        response.status = http::toHttpStatus(sgrn::gateway::common::classify(write_result.error()));
 
         response.set_content(
             fmt::format(R"({{"error":"Failed to write array field '{}': {}"}})", field_path, toString(write_result.error())),
@@ -802,7 +803,7 @@ void HttpAdapter::handlePostScalarArrayElement(const http::HttpRequest& request,
     auto array_result = memory.getFieldValue(db_num, field_path);
 
     if (array_result.hasError()) {
-        response.status = http::toHttpStatus(array_result.error());
+        response.status = http::toHttpStatus(sgrn::gateway::common::classify(array_result.error()));
 
         response.set_content(fmt::format(R"({{"error":"Array field '{}' not found"}})", field_path), "application/json");
 
@@ -837,7 +838,7 @@ void HttpAdapter::handlePostScalarArrayElement(const http::HttpRequest& request,
     auto write_result = memory.updateFieldWithTimestamp(db_num, field_path, update->serialized_array, timestamp);
 
     if (write_result.hasError()) {
-        response.status = http::toHttpStatus(write_result.error());
+        response.status = http::toHttpStatus(sgrn::gateway::common::classify(write_result.error()));
 
         response.set_content(
             fmt::format(R"({{"error":"Failed to write array field '{}': {}"}})", field_path, toString(write_result.error())),

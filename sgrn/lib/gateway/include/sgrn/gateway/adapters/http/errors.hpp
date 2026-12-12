@@ -1,8 +1,6 @@
 #pragma once
 
 #include <sgrn/common/ErrorClass.hpp>
-#include <sgrn/gateway/common/ErrorClass.hpp> // classify() for the PlcMemoryError overload below
-#include <sgrn/gateway/twin/PlcMemory.hpp>
 #include <sgrn/scl/types.hpp>
 
 namespace sgrn::gateway::adapters::http
@@ -65,10 +63,10 @@ inline const char* toString(HttpAdapterError t_err) {
 //   - NULL_BUFFER / INVALID_BIT_INDEX are internal-class (500)
 // -----------------------------------------------------------------------------
 
-/// PlcMemoryError -> HTTP status code.
-constexpr int toHttpStatus(sgrn::gateway::twin::PlcMemoryError t_status) {
+/// ErrorClass -> HTTP status code.
+constexpr int toHttpStatus(sgrn::common::ErrorClass t_class) {
     using sgrn::common::ErrorClass;
-    switch (sgrn::gateway::common::classify(t_status)) {
+    switch (t_class) {
         case ErrorClass::NotInitialized:
             return 503;
         case ErrorClass::NotFound:

@@ -1,0 +1,8 @@
+# Default repository owner
+* @Kahoul-Ibrahim-El-Khalil
+
+# Workflows, security configuration, and build supply chain require explicit owner review
+/.github/ @Kahoul-Ibrahim-El-Khalil
+/xmake/ @Kahoul-Ibrahim-El-Khalil
+/deps-versions.lua @Kahoul-Ibrahim-El-Khalil
+/xmake.lua @Kahoul-Ibrahim-El-Khalil
