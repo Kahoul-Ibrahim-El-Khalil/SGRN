@@ -23,6 +23,7 @@ S7_PORT=1502 GW_PORT=8443 EDGE_DURATION_MS=30000 \
 ```
 
 While running, interact live via HTTP or the Web Dashboard (`http://127.0.0.1:8080/`):
+
 ```bash
 # Inspect live reactor state
 curl http://127.0.0.1:8080/data/ReactorDB
@@ -40,6 +41,7 @@ curl -X POST http://127.0.0.1:8080/data/OperatorCmd \
 **File:** [edge_iot_telemetry.as](../../sgrn/lib/s7shell/simulations/edge_iot_telemetry.as)
 
 Shows `s7shell` acting as an autonomous IoT runtime cleanly decoupled from the `gateway` daemon:
+
 - Defines `TankFarm` inline and allocates hysteresis intake/drain pump dynamics at 5 Hz (`setInterval`).
 - Records `.bin.zst` WAL chunks via `Persistence`.
 - Probes its own local REST API (HTTP or HTTPS) every second using `HttpClient`.
@@ -63,6 +65,7 @@ WEBHOOK_URL=https://hooks.example.com WEBHOOK_TOKEN=secret \
 **File:** [raw_io_safety_interlock.as](../../sgrn/lib/s7shell/simulations/raw_io_safety_interlock.as)
 
 Demonstrates how raw byte/bit operations (`S7Area`, `DataBlock`) and typed SCL structs share one `PlcMemory`:
+
 - Writes multi-radix integers (`0xA55A`, `0b00000011`, `0b10101010`) and explicit byte arrays (`{0xFA, 0x17}`) with automatic overflow checking.
 - Reads back slices via `inputs.get(0, 2).hex()` and renders live formatted hex tables with `db10.dump(0, 12).toString()` and `outputs.get(0, 4).dump().toString()`.
 
@@ -77,6 +80,7 @@ s7shell sgrn/lib/s7shell/simulations/raw_io_safety_interlock.as
 **File:** [multi_rate_orchestrator.as](../../sgrn/lib/s7shell/simulations/multi_rate_orchestrator.as)
 
 Uses the shared factory schema [schema.scl](../../sgrn/lib/s7shell/simulations/schema.scl) with multiple independent timers:
+
 - 25 Hz (`setInterval(..., 40)`): updates `DbTelemetry.Motor1`, `Motor2`, and `Pump1` strongly-typed `UdtMotorState` proxies.
 - 1 Hz (`setInterval(..., 1000)`): prints summary telemetry and calls `Gateway.broadcast()`.
 - Fault scheduling via `setTimeout(@injectBearingFault, 3000)` and `setTimeout(@clearFault, 6500)`.
@@ -131,7 +135,7 @@ Keep these rules in mind when putting SCL and AngelScript logic in one file (see
 
    PlcRuntime@ g_rt = PlcRuntime(kSchema);
    ```
-   *(Passing the variable avoids the pre-scanner's `PlcRuntime(...)` regex hitting `)` inside inline SCL text, and keeping the declaration on a single line lets the pre-scanner bind `Mixer` directly to `g_rt`.)*
+   _(Passing the variable avoids the pre-scanner's `PlcRuntime(...)` regex hitting `)` inside inline SCL text, and keeping the declaration on a single line lets the pre-scanner bind `Mixer` directly to `g_rt`.)_
 2. **Avoid `//` comments inside the inline SCL heredoc** (`/* ... */` or `(* ... *)` SCL comments are safer) so comment stripping during pre-scan never alters the extracted SCL string.
 3. **Always stop background timers before exit** with `stopAllTimers()` (and note `s7shell` also calls `stopTimersForEngine` before discarding `"main"`).
 

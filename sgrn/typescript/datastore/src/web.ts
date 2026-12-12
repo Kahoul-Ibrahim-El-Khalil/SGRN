@@ -208,4 +208,6 @@ export const StorageBackendApiEndpoints = {
   INDEXING_DOCUMENT: "/api/v1/indexing/document",
   SEARCH: "/api/v1/search",
   SEARCH_DOCUMENT: "/api/v1/search/document",
+  SEARCH_DOCUMENT_FILE: "/api/v1/search/document/file",
+  SEARCH_EXPORT_AUDIT: "/api/v1/search/export/audit",
 } as const;

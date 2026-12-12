@@ -16,7 +16,9 @@ package("readline")
         local result = {}
         -- 1. Check system /usr/include/readline/readline.h
         if os.isfile("/usr/include/readline/readline.h") then
-            result.includedirs = {"/usr/include"}
+            -- Do not advertise /usr/include: it is already a default compiler
+            -- search directory, and xmake would turn it into -isystem, breaking
+            -- <cmath>'s `#include_next <math.h>` on GCC/Clang.
             result.links = {"readline", "history"}
             result.syslinks = {"tinfo"}
             result.linkdirs = {"/usr/lib", "/usr/lib/x86_64-linux-gnu"}

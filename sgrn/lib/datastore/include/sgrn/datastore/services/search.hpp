@@ -64,6 +64,24 @@ struct IndexedDocumentContent {
     std::string content_text;
 };
 
+/// Original file bytes (decrypted and decompressed) for a permitted search hit.
+struct DownloadedFile {
+    int64_t file_id{0};
+    std::string name;
+    std::string mime_type;
+    std::string bytes;
+    // Owner coordinates, so the handler can append the audit row to the data owner's chain.
+    std::string organisation;
+    std::string domain;
+    std::string full_path;
+};
+
+/// Totals of the per-file audit rows that share one export id (see summarizeExport).
+struct ExportAuditTotals {
+    int64_t events{0};
+    int64_t bytes{0};
+};
+
 class SearchService {
 public:
     SearchService() = default;
@@ -72,8 +90,21 @@ public:
     /// full-text or trigram search over indexed documents.
     drogon::Task<Result<SearchResponse, BackendError>> searchDocuments(const SearchActor& t_actor, const SearchQuery& t_query);
 
-    /// Fetch the full extracted text and metadata for a single permitted document.
-    drogon::Task<Result<IndexedDocumentContent, BackendError>> getDocumentContent(const SearchActor& t_actor, int64_t t_file_id);
+    /// Fetch the extracted text and metadata for a single permitted document.
+    /// The text is truncated to 1 MiB unless `t_full` is set (used by exports).
+    drogon::Task<Result<IndexedDocumentContent, BackendError>> getDocumentContent(
+        const SearchActor& t_actor, int64_t t_file_id, bool t_full = false);
+
+    /// Reassemble the original file bytes of a permitted document. Access is
+    /// decided by the same search ACL as getDocumentContent (read + search
+    /// capability), so a search hit can never expose bytes Drive would refuse.
+    drogon::Task<Result<DownloadedFile, BackendError>> downloadOriginal(const SearchActor& t_actor, int64_t t_file_id);
+
+    /// Count and sum the successful per-file download / text-export audit rows
+    /// one actor recorded under `t_export_id`. Lets the export summary row carry
+    /// server-verified numbers next to what the browser reports.
+    drogon::Task<Result<ExportAuditTotals, BackendError>> summarizeExport(
+        const std::string& t_actor_type, int32_t t_actor_id, const std::string& t_export_id);
 };
 
 } // namespace sgrn::datastore::services::search

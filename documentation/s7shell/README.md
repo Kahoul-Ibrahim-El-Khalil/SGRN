@@ -6,13 +6,14 @@
 
 ## Documentation Index
 
-| Document | Scope |
-| --- | --- |
-| [Use Cases](./use-cases.md) | 16 end-to-end engineering, simulation, connectivity, and edge-IoT workflows |
-| [Runnable Examples](./examples.md) | Annotated guides to `sgrn/lib/s7shell/simulations/*.as` and CLI/REPL patterns |
+| Document                                     | Scope                                                                                |
+| -------------------------------------------- | ------------------------------------------------------------------------------------ |
+| [Use Cases](./use-cases.md)                  | 16 end-to-end engineering, simulation, connectivity, and edge-IoT workflows          |
+| [Runnable Examples](./examples.md)           | Annotated guides to `sgrn/lib/s7shell/simulations/*.as` and CLI/REPL patterns        |
 | [Complete API Reference](./api-reference.md) | Every AngelScript object, method signature, callback, global, constant, and CLI flag |
 
 Related source docs:
+
 - [Library Reference & Embedded CLI Docs (`--help`)](../../sgrn/lib/s7shell/README.md)
 - [Simulations & Synthetic ML Pipeline](../../sgrn/lib/s7shell/simulations/README.md)
 - [Component Boundary Guide (`gateway` vs `s7shell`)](../MODULES.md)

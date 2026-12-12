@@ -21,6 +21,7 @@ s7shell [ip] [-r rack] [-s slot] [-p port] [--schema path] [-e expr] [script.as.
 ## Virtual Runtime & Connection Types
 
 ### `PlcRuntime`
+
 - Constructors: `PlcRuntime()`, `PlcRuntime(string schemaPathOrInlineScl)`
 - Schema & Tags: `loadSclSchema(pathOrScl)`, `loadJsonSchema(path)`, `loadRegistry(path)`, `registerDb(num, size, name = "")`, `registerUdt(name, size)`, `addUdtField(udtName, name, typeStr, offset, count = 1)`, `defineTag(name, type, addr) -> bool`, `hasDirtyTags() -> bool`, `tagList() -> string`, `tagList(table) -> string`, `tagTables() -> string`, `tagInfo(name) -> string`
 - Access & Sync: `db(uint16) -> DataBlock@`, `area(int area, uint16 db = 0) -> S7Area@`, `area(string spec) -> S7Area@`, `address(string addr, int size = 0) -> S7Area@`, `hasDirty(uint16 db) -> bool`, `sync()`, `syncDb(uint16 db)`, `dirtySnapshot() -> string`
@@ -28,6 +29,7 @@ s7shell [ip] [-r rack] [-s slot] [-p port] [--schema path] [-e expr] [script.as.
 - Introspection: `DBS()`, `UDTS()`, plus dynamically registered `<DbName>` typed properties.
 
 ### `S7Client`
+
 - Constructors: `S7Client(ip, rack, slot, port = 102)`, `S7Client(ip, rack, slot, port, schemaPathOrScl)`, `S7Client(ip, rack, slot, port, PlcRuntime@)`
 - Connection: `runtime() -> PlcRuntime@`, `disconnect()`, `isConnected() -> bool`, `reconnect()`, `reconnectOk() -> bool`, `reconnectWithRetry(maxAttempts = 3, delayMs = 500) -> bool`, `ping() -> bool`, `setConnectionType(type)`, `connectionType() -> int`, `setPort(uint16)`, `port() -> uint16`
 - Diagnostics & Status: `lastError() -> string`, `lastErrorCode() -> int`, `execTime() -> int`, `lastOpOk() -> bool`, `clearLastError()`
@@ -35,17 +37,20 @@ s7shell [ip] [-r rack] [-s slot] [-p port] [--schema path] [-e expr] [script.as.
 - Facades: `diagnostics() -> S7Diagnostics@`, `control() -> S7PlcControl@`, `memory() -> S7Memory@`, `blocks() -> S7Blocks@`, `asyncIo() -> S7Async@`, `connection() -> S7Connection@`
 
 ### `DataBlock`
+
 - Network & Sync: `get() -> DataBlock@`, `get(offset, size = 0) -> HexTable@`, `put()`, `put(path, val)`, `put(offset, uint64 val)`, `put(offset, array<uint8>@ bytes)`, `put(path, val, maxAttempts, delayMs = 500) -> bool`, `getWithRetry(maxAttempts = 3, delayMs = 500) -> bool`, `push() -> bool`
 - Low-Level & Hex: `writeBit(byteOffset, bitIndex, val)`, `dump() -> HexTable@`, `dump(offset, size = 0) -> HexTable@`, `hex() -> string`, `toJson() -> string`, `path(name) -> S7PathBatch@`, `field(name) -> FieldProxy@`
 - Scalar Shortcuts: `val(path) -> string`, `getReal(path) -> double`, `getInt(path) -> int`, `getBool(path) -> bool`, `set(path, double|int|bool|string)`
 - Diagnostics: `dbNumber() -> uint16`, `lastOpOk() -> bool`, `lastOpError() -> string`, `lastRequestTime() -> string`, `lastResponseTime() -> string`
 
 ### `S7Area`
+
 - Fluent Area & Address Views: `address(addr, size = 0) -> S7Area@`, `get() -> S7Area@`, `get(offset, size = 0) -> S7Area@`
 - Overflow-Safe Writes: `put(uint64 val)`, `put(offset, uint64 val)`, `put(array<uint8>@ bytes)`, `put(offset, array<uint8>@ bytes)`
 - Inspection: `dump() -> HexTable@`, `dump(offset, size = 0) -> HexTable@`, `hex() -> string`, `toString() -> string`, `lastOpOk() -> bool`, `lastOpError() -> string`
 
 ### `FieldProxy`, `TagTable`, `S7PathBatch`, `HexTable`, `S7SchemaStore`, `DTL`
+
 - **`FieldProxy`**: `get() -> string`, `set(string|double|int|bool)`, `toString() -> string`
 - **`TagTable`**: `get() -> TagTable@`, `get(name) -> string`, `getReal(name) -> double`, `getInt(name) -> int`, `getBool(name) -> bool`, `put()`, `put(name, string|double|int|bool)`, retry variants, `path(name) -> S7PathBatch@`, `toJson() -> string`, diagnostics methods
 - **`S7PathBatch`**: `path(name) -> S7PathBatch@`, `put(path, string|double|int|bool)`, `get(path) -> string`, `read() -> S7PathBatch@`, `toJson() -> string`
@@ -69,7 +74,7 @@ s7shell [ip] [-r rack] [-s slot] [-p port] [--schema path] [-e expr] [script.as.
 ## Northbound Servers, Gateways, Proxy, HTTP, Datastore, Timers & Simulation
 
 - **`S7Server`**: `S7Server(PlcRuntime@, bindIp, port = 102)`, `start() -> bool`, `stop()`, `isRunning() -> bool`, `clientsCount() -> int`, `getCpuStatus() -> int`
-- **`OpcUaServer`** *(when built with OPC)*: `OpcUaServer(PlcRuntime@, port = 4840)`, `start() -> bool`, `stop()`, `isRunning() -> bool`, `clientsCount() -> int`, `getPort() -> uint16`
+- **`OpcUaServer`** _(when built with OPC)_: `OpcUaServer(PlcRuntime@, port = 4840)`, `start() -> bool`, `stop()`, `isRunning() -> bool`, `clientsCount() -> int`, `getPort() -> uint16`
 - **`Gateway`**: `Gateway(PlcRuntime@)`, `start(ip, port = 8080)`, `stop()`, `isRunning() -> bool`, `broadcast()`, `broadcast(json)`, `setAutoBroadcast(bool)`, `autoBroadcast() -> bool`, `loadPolicy(path)`, `setTls(certPath, keyPath)`, `clearTls()`, `isTlsEnabled() -> bool`
 - **`HttpServer`**: `HttpServer(PlcRuntime@)`, `start(ip, port = 8080)`, `stop()`, `isRunning() -> bool`, `loadPolicy(path)`, `setTls(certPath, keyPath)`, `clearTls()`, `isTlsEnabled() -> bool`
 - **`WebSocketServer`**: `WebSocketServer(PlcRuntime@)`, `start(ip, port = 9001)`, `stop()`, `isRunning() -> bool`, `broadcast()`, `broadcast(json)`, `setAutoBroadcast(bool)`, `autoBroadcast() -> bool`, `loadPolicy(path)`, `setTls(certPath, keyPath)`, `clearTls()`, `isTlsEnabled() -> bool`

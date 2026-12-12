@@ -1,0 +1,126 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "27 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    permissions:
+      security-events: write
+      packages: read
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+            runner: ubuntu-latest
+            timeout: 30
+          - language: python
+            build-mode: none
+            runner: ubuntu-latest
+            timeout: 30
+          - language: javascript-typescript
+            build-mode: none
+            runner: ubuntu-latest
+            timeout: 30
+          - language: c-cpp
+            build-mode: manual
+            runner: ubuntu-26.04
+            timeout: 90
+    defaults:
+      run:
+        shell: bash -el {0}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install system build dependencies and Xmake (C/C++)
+        if: matrix.language == 'c-cpp'
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo add-apt-repository -y ppa:xmake-io/xmake
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y \
+            build-essential cmake ninja-build pkg-config \
+            autoconf automake libtool python3 bison flex \
+            libreadline-dev libncurses-dev jq \
+            libssl-dev zlib1g-dev libzstd-dev libsqlite3-dev \
+            libc-ares-dev uuid-dev libpq-dev \
+            libdrogon-dev libtrantor-dev libjsoncpp-dev xmake
+
+      - name: Install Bun (C/C++ web asset build)
+        if: matrix.language == 'c-cpp'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Install Rust toolchain (Docling FFI)
+        if: matrix.language == 'c-cpp'
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Docling Rust build artifacts
+        if: matrix.language == 'c-cpp'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/docling/target
+          key: codeql-docling-${{ runner.os }}-${{ hashFiles('xmake/packages/sgrn_docling.lua') }}
+          restore-keys: |
+            codeql-docling-${{ runner.os }}-
+
+      - name: Restore Xmake package cache
+        if: matrix.language == 'c-cpp'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.xmake/packages
+          key: xmake-pkgs-v2-${{ runner.os }}-${{ hashFiles('deps-versions.lua', 'xmake/packages.lua', 'xmake/packages/*.lua') }}
+          restore-keys: |
+            xmake-pkgs-v2-${{ runner.os }}-
+
+      - name: Configure SGRN (xmake)
+        if: matrix.language == 'c-cpp'
+        run: |
+          set -o pipefail
+          xmake f -p linux -m release --datastore=y --tests=n --torch=n --pch=n --auto_codegen=n \
+            --docling=y --docling_fetch=y --docling_download_models=n -y 2>&1 | tee configure.log
+          if ! grep -q "using system Drogon" configure.log; then
+            echo "ERROR: CodeQL C/C++ build expected system Drogon (libdrogon-dev)."
+            grep -i drogon configure.log || true
+            exit 1
+          fi
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          config-file: ./.github/codeql/codeql-config.yml
+          dependency-caching: true
+
+      - name: Build C/C++ targets for CodeQL tracing
+        if: matrix.build-mode == 'manual'
+        run: xmake -j"$(nproc)"
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: "/language:${{ matrix.language }}"

@@ -135,7 +135,10 @@ SGRN uses **[xmake](https://xmake.io/)** with automatic dependency resolution (`
 - **xmake** (`>= 2.8.5`) and a **C++23** compiler (`gcc >= 13` or `clang`)
 - **Rust/Cargo** (stable; xmake builds the Docling FFI automatically)
 - **Python 3**, **`zstd`** CLI (for VFS asset compression), and **[Bun](https://bun.sh/)** (for web dashboards; skip with `--web=n`)
-- **System libraries for native Linux datastore**: `libpq-dev`, `libssl-dev`, `zlib1g-dev`, `libsqlite3-dev`, `uuid-dev`, `libzstd-dev`
+- **Toolchain / build helpers**: `git`, `cmake`, `ninja-build`, `pkg-config`, `autoconf`, `automake`, `libtool`, `bison`, `flex`, `perl` (a full `build-essential` set plus these is recommended)
+- **System libraries for native Linux datastore**: `libpq-dev`, `libdrogon-dev` (>= **1.9.11**, pulls `libtrantor-dev`), `libjsoncpp-dev` (headers for the jsoncpp that system Drogon links against), `libssl-dev`, `zlib1g-dev`, `libsqlite3-dev`, `uuid-dev`, `libzstd-dev`, `libc-ares-dev`
+
+> On native Linux, Drogon is linked from the system (`libdrogon-dev`) when it is >= 1.9.11; otherwise (for example Debian 13/Trixie 1.9.0 or Ubuntu 24.04 1.8.7) it is built from source automatically. Cross builds always compile Drogon from source.
 
 ### Build
 

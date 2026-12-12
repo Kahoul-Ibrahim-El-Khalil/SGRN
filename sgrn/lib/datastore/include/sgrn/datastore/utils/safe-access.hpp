@@ -5,6 +5,7 @@
 #include <drogon/orm/DbClient.h>
 #include <sgrn/Result.hpp>
 #include <sgrn/debug.hpp>
+#include <sgrn/drogon_compat.hpp>
 
 #ifdef DEBUG_CORE_DATABASE
 #define DB_DEBUG_LOG(msg, ...) SGRN_DEBUG("CoreDB", msg __VA_OPT__(, ) __VA_ARGS__)
@@ -20,11 +21,7 @@ namespace sgrn::datastore::core
  * @brief Safely retrieve the default database client.
  */
 inline Result<drogon::orm::DbClientPtr, BackendError> getDbClient() {
-    if (!drogon::app().hasDbClient("default")) {
-        DB_ERROR_LOG("Database client is not initialized or unavailable");
-        RETURN_ERROR(BackendError(BackendErrorKind::Database, "Database client is not initialized or unavailable"));
-    }
-    auto db = drogon::app().getDbClient();
+    auto db = sgrn::drogon_compat::db_client_if_present("default");
     if (!db) {
         DB_ERROR_LOG("Database client is not initialized or unavailable");
         RETURN_ERROR(BackendError(BackendErrorKind::Database, "Database client is not initialized or unavailable"));

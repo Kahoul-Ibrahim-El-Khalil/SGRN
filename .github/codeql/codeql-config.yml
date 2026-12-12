@@ -1,0 +1,16 @@
+name: "SGRN CodeQL Security Config"
+
+disable-default-queries: true
+
+queries:
+  - uses: security-extended
+
+paths-ignore:
+  - "**/.build/**"
+  - "**/build/**"
+  - "**/.dist/**"
+  - "**/dist/**"
+  - "**/.prefix/**"
+  - "**/node_modules/**"
+  - "**/__pycache__/**"
+  - "third_party/**"

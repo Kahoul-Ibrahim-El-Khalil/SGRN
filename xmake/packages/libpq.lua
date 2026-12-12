@@ -123,6 +123,15 @@ package("libpq")
             return find_file("lib" .. name .. ".so", dirs)
                 or find_file("lib" .. name .. ".so.*", dirs)
         end
+        -- /usr/include is a compiler-default search root; never advertise it
+        -- as a package include dir (avoids -isystem and the <cmath>/math.h
+        -- #include_next failure). postgresql headers normally live in
+        -- /usr/include/postgresql, which is kept.
+        local function _includedirs_for(dir)
+            if not dir or path.normalize(dir) == "/usr/include" then return {} end
+            return {dir}
+        end
+
         local syslinks = {"ssl", "crypto", "zstd"}
         local sysflags = {}
         for _, name in ipairs({"ldap", "gssapi_krb5", "curl"}) do
@@ -145,7 +154,7 @@ package("libpq")
                 if extra then table.insert(archives, extra) end
             end
             return {
-                includedirs = {incdir},
+                includedirs = _includedirs_for(incdir),
                 syslinks    = syslinks,
                 ldflags     = table.join({"-Wl,--start-group"}, archives,
                                          {"-Wl,--end-group"}, sysflags),
@@ -155,7 +164,7 @@ package("libpq")
         local libpq_so = find_file("libpq.so", libdirs)
         if libpq_so and incdir then
             return {
-                includedirs = {incdir},
+                includedirs = _includedirs_for(incdir),
                 syslinks    = syslinks,
                 ldflags     = table.join({libpq_so, "-Wl,-rpath," .. path.directory(libpq_so)}, sysflags),
             }

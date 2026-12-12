@@ -27,6 +27,14 @@ if is_plat("linux") then
     end
 end
 
+-- Never pass package include directories as `-isystem`. Several distro
+-- packages (readline, libuuid, drogon, libpq, ...) resolve to the standard
+-- `/usr/include` root. `-isystem /usr/include` is searched *before* libstdc++'s
+-- own include directory, so `#include_next <math.h>` in <cmath> skips the real
+-- math.h and fails with "fatal error: math.h: No such file or directory".
+-- Plain `-I` keeps system headers usable while still finding package headers.
+set_policy("package.include_external_headers", false)
+
 set_languages("cxx23", "c11")
 set_defaultmode("release")
 add_rules("mode.release", "mode.debug")

@@ -33,13 +33,24 @@ This document explains SGRN's **xmake** build system, dependency management, cro
 - **Python 3** (for ORM/CRUD codegen and asset generation)
 - **[Bun](https://bun.sh/)** (builds the React/Svelte web dashboards; pass `--web=n` to reuse existing `dist`/`build` outputs)
 - **Rust/Cargo** (stable toolchain; builds the Docling FFI library automatically)
-- **System dev packages (native Linux — used as prebuilt C libraries by `xmake/packages.lua`)**:
+- **System dev packages (native Linux — used as prebuilt libraries by `xmake/packages.lua`)**:
   ```bash
   # Debian / Ubuntu
-  sudo apt install build-essential cmake ninja-build pkg-config \
+  sudo apt install build-essential cmake ninja-build pkg-config git \
+    autoconf automake libtool bison flex \
     libssl-dev zlib1g-dev libzstd-dev libsqlite3-dev libc-ares-dev uuid-dev \
-    libreadline-dev zstd python3
+    libpq-dev libdrogon-dev libtrantor-dev libjsoncpp-dev \
+    libreadline-dev libncurses-dev zstd python3 perl
   ```
+  `libdrogon-dev` (>= **1.9.11**) and `libpq-dev` are needed for the datastore
+  backend; `libdrogon-dev` pulls in `libtrantor-dev`. `libjsoncpp-dev` is
+  required alongside it because jsoncpp is part of Drogon's public API: when
+  the system Drogon is linked, xmake links the matching system jsoncpp instead
+  of building a pinned copy from source. Ubuntu 26.04+ ships a
+  suitable Drogon (1.9.11); Ubuntu 24.04 ships 1.8.7 and Debian 13/Trixie ships
+  1.9.0, both of which are too old — on those releases `xmake` automatically
+  builds Drogon from source instead (see §4). `perl` is required when OpenSSL is
+  built from source for cross targets.
 - **Cross-compilation toolchains (optional)**:
   - Windows x64: `x86_64-w64-mingw32-gcc` / `x86_64-w64-mingw32-g++` (`mingw-w64`)
   - Linux ARM64: `aarch64-linux-gnu-gcc` / `aarch64-linux-gnu-g++` (`g++-aarch64-linux-gnu`)
@@ -59,6 +70,12 @@ On a target machine running `sgrn_datastore`:
 All third-party dependencies are resolved and cached automatically by `xmake` on first configure (`xmake/packages.lua`). Docling is enabled by default: xmake clones `docling.rs` into `third_party/docling`, builds its FFI library with Cargo, and downloads the ONNX models when they are missing. The checkout is Git-ignored. The default release is self-contained with static Docling linkage; use `--docling_static=n` only when intentionally packaging `lib/libdocling_ffi.so` beside the binary.
 
 ### Native Linux (Static Release — Default)
+
+On native Linux, `xmake` links the system Drogon (`libdrogon-dev`) when the
+installed version is **>= 1.9.11**. If no system Drogon is found, or the
+installed one is older (e.g. Debian 13/Trixie 1.9.0, Ubuntu 24.04 1.8.7), Drogon
+is built from source automatically. Cross builds always build Drogon from
+source.
 
 ```bash
 xmake f -p linux -m release -y
@@ -140,7 +157,9 @@ xmake crud-generate    # Regenerate CRUD handlers from YAML manifests
 Dependencies are pinned in `deps-versions.lua` and declared in `xmake/packages.lua`:
 
 - C++ and version-pinned packages (`fmt`, `jsoncpp`, `cxxopts`, `unordered_dense`, `glaze`, `crow`, `asio`, `cpp-httplib`, `ixwebsocket`) come from `xmake-repo` with `{shared = false}`.
-- Standard C system libraries (`openssl`, `zlib`, `zstd`, `sqlite3`, `c-ares`, `libuuid`) use prebuilt system `-dev` packages on native Linux (falling back to `xmake-repo` if absent), and automatically switch to target-arch static source builds (`system = false`) when cross-compiling.
+- Native Linux uses system packages for `openssl`, `zlib`, `sqlite3` and `libuuid` (their `-dev` packages are required — there is no automatic fallback to `xmake-repo` when they are missing). `zstd` and `c-ares` are always built from source on native because distro versions are older than the releases pinned in `deps-versions.lua`.
+- Drogon and libpq are special-cased: `libpq` comes from the system on native Linux, while Drogon uses the system `libdrogon-dev` only when it is **>= 1.9.11** and otherwise builds from source. This decision is made at configure time in `xmake/packages.lua`.
+- Cross-compilation (`mingw`/`windows`/`cross`) always builds target-arch static libraries from source, because xmake does not support system packages in cross mode.
 - Custom/niche packages (`snap7`, `angelscript`, `opener`, `sqlite_modern_cpp`, `open62541`, `drogon`, `libmodbus`, `xml_h`, `reproc`, `libpq`, `readline`, `sgrn_torch`) live in `xmake/packages/*.lua`.
 - S3 operations use the built-in `NativeS3Client` (Drogon `HttpClient` + OpenSSL SigV4) — `aws-sdk-cpp` is no longer used.
 
