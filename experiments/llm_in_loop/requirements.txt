@@ -10,7 +10,7 @@ langchain-core>=0.3.0
 openai>=1.30.0
 
 # Environment management
-python-dotenv>=1.0.0
+python-dotenv>=1.2.4
 
 # WebSocket client (for llm_client.py)
 websockets>=12.0
