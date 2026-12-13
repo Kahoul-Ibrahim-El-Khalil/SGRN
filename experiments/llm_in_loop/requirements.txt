@@ -7,7 +7,7 @@ langchain-openai>=0.2.0
 langchain-core>=0.3.0
 
 # OpenAI client (for direct API calls in llm_client.py)
-openai>=1.30.0
+openai>=3.66.0
 
 # Environment management
 python-dotenv>=1.0.0
