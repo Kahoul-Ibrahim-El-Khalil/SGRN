@@ -13,7 +13,7 @@ openai>=1.30.0
 python-dotenv>=1.0.0
 
 # WebSocket client (for llm_client.py)
-websockets>=12.0
+websockets>=17.4
 
 # SGRN Python package (install in dev mode: pip install -e ../../sgrn/python)
 # sgrn-python @ file://../../sgrn/python
