@@ -4,7 +4,7 @@
 # Core LLM integration
 langchain>=0.3.0
 langchain-openai>=0.2.0
-langchain-core>=0.3.0
+langchain-core>=1.9.5
 
 # OpenAI client (for direct API calls in llm_client.py)
 openai>=1.30.0
