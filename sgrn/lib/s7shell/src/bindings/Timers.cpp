@@ -136,6 +136,9 @@ private:
             ~WorkerGuard() {
                 if (ctx)
                     ctx->Release();
+                // Release AngelScript's per-thread TLS state on this worker
+                // thread before it exits (the TLS key has no destructor).
+                asThreadCleanup();
                 if (reg) {
                     reg->active_workers.fetch_sub(1, std::memory_order_acq_rel);
                     reg->workers_cv.notify_all();

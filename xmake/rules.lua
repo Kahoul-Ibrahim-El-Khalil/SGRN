@@ -130,8 +130,10 @@ rule("sgrn.base")
             target:add("defines", "_WIN32_WINNT=0x0A00", "WIN32_LEAN_AND_MEAN", "NOMINMAX", {public = true})
         end
         if is_plat("mingw") then
-            target:add("defines", "_WIN32_WINNT=0x0A00", "WIN32_LEAN_AND_MEAN", "NOMINMAX", "_UCRT", {public = true})
-            target:add("syslinks", "ucrt")
+            -- Let the MinGW toolchain select its CRT (msvcrt or ucrt) via its
+            -- own headers/specs. Forcing _UCRT here breaks the ABI of the
+            -- Ubuntu mingw-w64 win32/msvcrt toolchain (e.g. mbstate_t).
+            target:add("defines", "_WIN32_WINNT=0x0A00", "WIN32_LEAN_AND_MEAN", "NOMINMAX", {public = true})
         end
         if target:kind() == "shared" then
             target:add("defines", "SGRN_BUILDING_SHARED")

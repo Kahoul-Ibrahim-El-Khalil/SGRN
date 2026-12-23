@@ -31,6 +31,10 @@ create unique index if not exists uq_indexing_jobs_file_pending on indexing.jobs
 -- the GIN tsvector index for full-text tsquery search.
 create extension if not exists pg_trgm;
 create extension if not exists unaccent;
+-- Optional semantic layer. The datastore owns vectors and ACL metadata, while
+-- the chunk bodies remain in Garage. Install the pgvector package before
+-- applying this schema (the deployment guide documents the prerequisite).
+create extension if not exists vector;
 
 -- ----------------------------------------------------------------------------
 -- 1. documents table — one row per indexed file, tenant-scoped
@@ -72,6 +76,18 @@ create table if not exists indexing.documents (
     extractor_version           text,                      -- which version produced this result
     extracted_at                timestamptz,               -- when extraction completed
 
+    -- Semantic indexing is a separate, asynchronous derived artifact.  Keep
+    -- its provenance on the document so a search result can say exactly what
+    -- happened instead of treating extracted text as semantic readiness.
+    semantic_status             text not null default 'pending'
+        check (semantic_status in ('pending', 'indexed', 'failed', 'not_requested')),
+    semantic_error              text,
+    semantic_indexer_version    text,
+    semantic_chunker            text,
+    semantic_embedding_model    text,
+    semantic_chunk_count        integer not null default 0,
+    semantic_indexed_at         timestamptz,
+
     -- Optional structural summary: parsed headings, TOC, embedded image count,
     -- table positions, etc.  JSONB so the schema is extensible.
     structure                   jsonb not null default '{}',
@@ -94,6 +110,18 @@ create table if not exists indexing.documents (
 do $$ begin
   alter table indexing.documents alter column organisation drop not null;
 exception when others then null; end $$;
+
+-- Converge databases created before semantic provenance was introduced.
+alter table indexing.documents add column if not exists semantic_status text not null default 'pending';
+alter table indexing.documents add column if not exists semantic_error text;
+alter table indexing.documents add column if not exists semantic_indexer_version text;
+alter table indexing.documents add column if not exists semantic_chunker text;
+alter table indexing.documents add column if not exists semantic_embedding_model text;
+alter table indexing.documents add column if not exists semantic_chunk_count integer not null default 0;
+alter table indexing.documents add column if not exists semantic_indexed_at timestamptz;
+alter table indexing.documents drop constraint if exists documents_semantic_status_check;
+alter table indexing.documents add constraint documents_semantic_status_check
+    check (semantic_status in ('pending', 'indexed', 'failed', 'not_requested'));
 
 -- Helpful indexes for lifecycle & file lookups
 create index if not exists idx_doc_status_idx
@@ -194,6 +222,50 @@ create index if not exists idx_content_trgm_gin
     on indexing.content using gin (content_text gin_trgm_ops);
 
 -- ----------------------------------------------------------------------------
+-- 3b. Semantic chunks — vectors in PostgreSQL, bodies in Garage
+-- ----------------------------------------------------------------------------
+-- One packed, compressed Garage object may contain all chunks for a document
+-- version. object_key identifies that object; chunk_index identifies the
+-- member inside it. No chunk body is duplicated in PostgreSQL.
+create table if not exists indexing.semantic_chunks (
+    id              bigint generated always as identity primary key,
+    document_id     bigint not null references indexing.documents(id) on delete cascade,
+    file_id         bigint not null references storage.files(id) on delete cascade,
+    chunk_index     integer not null,
+    object_id       bigint not null references storage.objects(id) on delete restrict,
+    object_bucket   text not null,
+    object_key      text not null,
+    content_hash    text not null,
+    embedding_model text not null,
+    embedding       vector(1024) not null,
+    created_at      timestamptz not null default now(),
+    unique(document_id, chunk_index, content_hash, embedding_model)
+);
+
+create index if not exists idx_semantic_chunks_file on indexing.semantic_chunks(file_id);
+create index if not exists idx_semantic_chunks_document on indexing.semantic_chunks(document_id);
+-- The index is valid for the configured embedding dimension. If a deployment
+-- changes embedding models/dimensions, it must rebuild this index.
+create index if not exists idx_semantic_chunks_embedding_hnsw
+    on indexing.semantic_chunks using hnsw (embedding vector_cosine_ops);
+
+-- Semantic chunk objects participate in the same lifetime rules as extracted
+-- content blobs. They must not be collected while a chunk row references them.
+create or replace function storage.delete_object_if_unreferenced (p_object_id bigint)
+returns void language plpgsql as $$
+begin
+  if p_object_id is null then return; end if;
+  if not exists (select 1 from storage.file_objects where object_id = p_object_id)
+     and not exists (select 1 from storage.version_objects where object_id = p_object_id)
+     and not exists (select 1 from storage.file_deltas where object_id = p_object_id)
+     and not exists (select 1 from indexing.content_blobs where object_id = p_object_id)
+     and not exists (select 1 from indexing.semantic_chunks where object_id = p_object_id) then
+    delete from storage.objects where id = p_object_id;
+  end if;
+end;
+$$;
+
+-- ----------------------------------------------------------------------------
 -- 4. Index cost meters (text + index weight) and extracted-text blob cleanup
 --
 -- Three size layers already exist for files (see storage.get_file_sizes):
@@ -238,7 +310,48 @@ begin
   end if;
   v_ratio := round(pg_indexes_size('indexing.content_blobs'::regclass)::numeric / v_text, 4);
   update indexing.cost_model set gin_ratio = v_ratio, refreshed_at = now();
+  perform indexing.reprice_all_documents();
   return v_ratio;
+end;
+$$;
+
+-- Reprice every extracted document after gin_ratio changes.  The document
+-- update trigger refreshes owner totals and applies the normal quota gates;
+-- if the new ratio would put a tenant over quota, the whole transaction is
+-- rejected and the previous model remains in place.
+create or replace function indexing.reprice_all_documents () returns void language plpgsql as $$
+begin
+  update indexing.documents d
+  set index_virtual_bytes = cst.virtual_bytes,
+      index_real_bytes = cst.real_bytes
+  from indexing.content c
+  cross join lateral indexing.blob_index_cost(c.text_blob_sha512) cst
+  where c.document_id = d.id
+    and d.extraction_status = 'extracted';
+end;
+$$;
+
+-- Repair denormalized meters from the source documents.  This is idempotent
+-- and is intended for deployment checks or scheduled reconciliation jobs.
+create or replace function indexing.reconcile_index_usage () returns void language plpgsql as $$
+begin
+  update core.users u
+  set total_index_virtual_size = coalesce((select sum(d.index_virtual_bytes)
+      from indexing.documents d where d.owner_user_id = u.id and d.extraction_status = 'extracted'), 0),
+      total_index_real_size = coalesce((select sum(d.index_real_bytes)
+      from indexing.documents d where d.owner_user_id = u.id and d.extraction_status = 'extracted'), 0);
+
+  update core.automated_services a
+  set total_index_virtual_size = coalesce((select sum(d.index_virtual_bytes)
+      from indexing.documents d where d.owner_service_id = a.id and d.extraction_status = 'extracted'), 0),
+      total_index_real_size = coalesce((select sum(d.index_real_bytes)
+      from indexing.documents d where d.owner_service_id = a.id and d.extraction_status = 'extracted'), 0);
+
+  update core.organisations o
+  set total_index_virtual_size = coalesce((select sum(d.index_virtual_bytes)
+      from indexing.documents d where d.organisation = o.name and d.extraction_status = 'extracted'), 0),
+      total_index_real_size = coalesce((select sum(d.index_real_bytes)
+      from indexing.documents d where d.organisation = o.name and d.extraction_status = 'extracted'), 0);
 end;
 $$;
 
@@ -295,8 +408,58 @@ $$;
 
 drop trigger if exists trg_document_index_cost on indexing.documents;
 create trigger trg_document_index_cost
-before update of extraction_status on indexing.documents
+before insert or update of extraction_status on indexing.documents
 for each row execute function indexing.fill_document_index_cost ();
+
+-- Content is written asynchronously after the document row is created.  Keep
+-- the document meter synchronized when that association changes, rather than
+-- relying on a later extraction-status transition.
+create or replace function indexing.refresh_document_index_cost (p_document_id bigint)
+returns void language sql as $$
+  update indexing.documents d
+  set index_virtual_bytes = case when d.extraction_status = 'extracted'
+                                 then coalesce(cst.virtual_bytes, 0) else 0 end,
+      index_real_bytes = case when d.extraction_status = 'extracted'
+                              then coalesce(cst.real_bytes, 0) else 0 end
+  from lateral (
+      select virtual_bytes, real_bytes
+      from indexing.blob_index_cost((select c.text_blob_sha512
+                                     from indexing.content c
+                                     where c.document_id = p_document_id))
+  ) cst
+  where d.id = p_document_id;
+$$;
+
+create or replace function indexing.refresh_documents_for_blob () returns trigger language plpgsql as $$
+begin
+  update indexing.documents d
+  set index_virtual_bytes = cst.virtual_bytes,
+      index_real_bytes = cst.real_bytes
+  from indexing.content c
+  cross join lateral indexing.blob_index_cost(new.content_sha512) cst
+  where c.document_id = d.id
+    and c.text_blob_sha512 = new.content_sha512
+    and d.extraction_status = 'extracted';
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_refresh_documents_for_blob on indexing.content_blobs;
+create trigger trg_refresh_documents_for_blob
+after insert or update of content_text, content_tsv, object_id, text_bytes, tsv_bytes
+on indexing.content_blobs for each row execute function indexing.refresh_documents_for_blob();
+
+create or replace function indexing.refresh_document_for_content () returns trigger language plpgsql as $$
+begin
+  perform indexing.refresh_document_index_cost(new.document_id);
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_refresh_document_for_content on indexing.content;
+create trigger trg_refresh_document_for_content
+after insert or update of text_blob_sha512, content_text
+on indexing.content for each row execute function indexing.refresh_document_for_content();
 
 create index if not exists idx_doc_owner_user_extracted
     on indexing.documents (owner_user_id) where extraction_status = 'extracted';
@@ -388,7 +551,7 @@ begin
 
   if new.owner_user_id is not null then
     select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0), storage_limit
-      into v_usage, v_limit from core.users where id = new.owner_user_id;
+      into v_usage, v_limit from core.users where id = new.owner_user_id for update;
     if v_limit is not null and coalesce(v_usage, 0) > v_limit then
       raise exception 'Actor storage quota exceeded'
         using errcode = '55P03',
@@ -396,7 +559,7 @@ begin
     end if;
   elsif new.owner_service_id is not null then
     select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0), storage_limit
-      into v_usage, v_limit from core.automated_services where id = new.owner_service_id;
+      into v_usage, v_limit from core.automated_services where id = new.owner_service_id for update;
     if v_limit is not null and coalesce(v_usage, 0) > v_limit then
       raise exception 'Actor storage quota exceeded'
         using errcode = '55P03',
@@ -406,7 +569,7 @@ begin
 
   if new.organisation is not null then
     select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0), storage_limit
-      into v_usage, v_limit from core.organisations where name = new.organisation;
+      into v_usage, v_limit from core.organisations where name = new.organisation for update;
     if v_limit is not null and coalesce(v_usage, 0) > v_limit then
       raise exception 'Organisation storage quota exceeded'
         using errcode = '55P03',
@@ -416,7 +579,7 @@ begin
   end if;
 
   if new.domain_id is not null then
-    select storage_limit into v_limit from core.domains where id = new.domain_id;
+    select storage_limit into v_limit from core.domains where id = new.domain_id for update;
     if v_limit is not null then
       select u.virtual_size + coalesce((select i.virtual_size from indexing.domain_index_usage(new.domain_id) i), 0)
         into v_usage from storage.domain_usage(new.domain_id) u;

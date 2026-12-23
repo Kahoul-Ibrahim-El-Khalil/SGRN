@@ -249,7 +249,7 @@ END_DATA_BLOCK
     assert(col.enum_map.size() == 1 && col.enum_map.count(1) && col.enum_map.at(1) == "Duplicate");
 
     // 7. s7codec::isInRange validation against the alias's underlying C++ type
-    assert(s7codec::isInRange<int16_t>(20000) == false);
+    assert(s7codec::isInRange<int16_t>(40000) == false);
     assert(s7codec::isInRange<int16_t>(200) == true);
     assert(s7codec::isInRange<uint16_t>(100000) == false);
     assert(s7codec::isInRange<uint16_t>(5000) == true);

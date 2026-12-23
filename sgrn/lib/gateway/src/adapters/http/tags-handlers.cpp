@@ -59,7 +59,7 @@ std::string jsonQuote(const std::string& t_raw) {
 
 void HttpAdapter::handleGetTags(const http::HttpRequest& t_req, http::HttpResponse& t_res) {
     if (!isAuthorizedField(t_req, std::nullopt, "", false)) {
-        t_res.status = 403;
+        t_res.status = authFailureStatus(t_req);
         t_res.set_content(R"({"error":"Forbidden"})", "application/json");
         return;
     }
@@ -108,7 +108,7 @@ void HttpAdapter::handleGetTag(const http::HttpRequest& t_req, http::HttpRespons
     }
     // Tags live outside DB ACLs: the default policy applies.
     if (!isAuthorizedField(t_req, std::nullopt, name, false)) {
-        t_res.status = 403;
+        t_res.status = authFailureStatus(t_req);
         t_res.set_content(R"({"error":"Forbidden"})", "application/json");
         return;
     }
@@ -141,7 +141,7 @@ void HttpAdapter::handleWriteTag(const http::HttpRequest& t_req, http::HttpRespo
         return;
     }
     if (!isAuthorizedField(t_req, std::nullopt, name, true)) {
-        t_res.status = 403;
+        t_res.status = authFailureStatus(t_req);
         t_res.set_content(R"({"error":"Forbidden"})", "application/json");
         return;
     }
@@ -158,6 +158,7 @@ void HttpAdapter::handleWriteTag(const http::HttpRequest& t_req, http::HttpRespo
         t_res.set_content(fmt::format(R"({{"error":{}}})", jsonQuote(res.error())), "application/json");
         return;
     }
+    logWriteIdentity(t_req, fmt::format("/tags/{}", name));
     t_res.set_content(fmt::format(R"({{"ok":true,"name":{}}})", jsonQuote(name)), "application/json");
 }
 

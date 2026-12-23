@@ -31,14 +31,14 @@
 #include <orm/models/core/Users.h>
 
 #ifdef DEBUG_ADMIN_HANDLER
-#define ADMIN_DEBUG_LOG(msg, ...) SGRN_DEBUG("AdminHandler", msg __VA_OPT__(, ) __VA_ARGS__)
+#define ADMIN_DEBUG_LOG(...) SGRN_DEBUG("AdminHandler", __VA_ARGS__)
 #else
 #define ADMIN_DEBUG_LOG(...) ((void)0)
 #endif
 
-#define ADMIN_INFO_LOG(msg, ...) SGRN_INFO("AdminHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ADMIN_WARN_LOG(msg, ...) SGRN_WARN("AdminHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ADMIN_ERROR_LOG(msg, ...) SGRN_ERROR("AdminHandler", msg __VA_OPT__(, ) __VA_ARGS__)
+#define ADMIN_INFO_LOG(...) SGRN_INFO("AdminHandler", __VA_ARGS__)
+#define ADMIN_WARN_LOG(...) SGRN_WARN("AdminHandler", __VA_ARGS__)
+#define ADMIN_ERROR_LOG(...) SGRN_ERROR("AdminHandler", __VA_ARGS__)
 
 namespace sgrn::datastore::handlers::admin::detail
 {

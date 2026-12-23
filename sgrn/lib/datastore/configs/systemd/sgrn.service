@@ -1,17 +1,14 @@
 [Unit]
 Description=SGRN Platform (All Services)
 After=network.target postgresql.service
-Wants=SGRN-garage.service SGRN-datastore.service
+Wants=SGRN-garage.service SGRN-datastore.service SGRN-platform.service SGRN-prompt.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 
-ExecStart=/bin/systemctl start SGRN-garage.service
-ExecStart=/bin/systemctl start SGRN-datastore.service
-
-ExecStop=/bin/systemctl stop SGRN-datastore.service
-ExecStop=/bin/systemctl stop SGRN-garage.service
+ExecStart=${SGRN_BIN_DIR}/sgrn start
+ExecStop=${SGRN_BIN_DIR}/sgrn stop
 
 [Install]
 WantedBy=default.target

@@ -52,10 +52,10 @@ TOKEN=$(curl -s -X POST http://localhost:5001/api/v1/auth/user/signin \
   -d '{"email":"alice@example.com","password":"secret"}' | jq -r '.token')
 
 # 2. Upload a file to your personal workspace
-curl -X POST "http://localhost:5001/api/v1/storage/files?path=/documents/report.pdf&scope=personal" \
+curl -X POST "http://localhost:5001/api/v1/storage/files?scope=personal" \
   -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/octet-stream" \
-  --data-binary @./report.pdf
+  -F 'path=/documents/report.pdf' \
+  -F 'file=@./report.pdf'
 ```
 
 ## Next Steps

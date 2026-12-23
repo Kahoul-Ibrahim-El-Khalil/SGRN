@@ -44,8 +44,8 @@
       href="/"
       use:link
       class="nav-link"
-      class:active={router.location === "/" || router.location.startsWith("/dashboard")}
-      >Dashboard</a
+      class:active={router.location === "/" ||
+        router.location.startsWith("/dashboard")}>Dashboard</a
     >
     {#if variant === "gateway"}
       <a

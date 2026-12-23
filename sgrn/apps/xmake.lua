@@ -13,6 +13,46 @@ local function sgrn_app(name)
         end
 end
 
+-- Native outward-facing lifecycle/deployment controller. Runtime products
+-- remain separate services managed through their generated systemd units.
+sgrn_app("sgrn")
+    add_files("sgrn/main.cpp")
+    add_deps("sgrn_utils", "sgrn_platform_dashboard", "sgrn_prompt_dashboard")
+    add_includedirs("$(buildir)/gen/sgrn/python", "$(buildir)/gen/platform/dashboard", "$(buildir)/gen/prompt/dashboard")
+    before_build(function ()
+        import("sgrn.assets")
+        assets.python_runtime()
+    end)
+    -- The build tree already has a .build/.../sgrn directory for project
+    -- products, so the top-level executable cannot be emitted at that path.
+    set_targetdir("$(buildir)/bin")
+
+-- Native public platform listener. Control handlers remain on a private
+-- localhost worker while the API implementation is migrated to C++.
+sgrn_app("sgrn_platform")
+    add_files("platform/main.cpp")
+    add_deps("sgrn_utils")
+    add_packages("drogon")
+
+-- ── standalone web products ────────────────────────────────────────────────
+-- This target builds the Python prompt service's React artifact. It is not a
+-- C++ binary and is deliberately not embedded into the datastore or gateway.
+target("sgrn_prompt_dashboard")
+    set_kind("phony")
+    if get_config("prompt_dashboard") ~= false then
+        before_build(function ()
+            import("sgrn.assets")
+            assets.prompt_dashboard()
+        end)
+    end
+
+target("sgrn_platform_dashboard")
+    set_kind("phony")
+    before_build(function ()
+        import("sgrn.assets")
+        assets.platform_dashboard()
+    end)
+
 -- ── gateway group ───────────────────────────────────────────────────────────
 sgrn_app("gateway")
     add_files("gateway/main.cpp")
@@ -104,6 +144,13 @@ if has_config("datastore") then
         set_values("sgrn.pch", "net")
         before_build(function (target)
             import("sgrn.assets")
+            -- The prompt service remains a separate Python process, but its
+            -- dashboard is part of the datastore deployment artifact. This
+            -- makes `xmake build sgrn_datastore` sufficient for a full Linux
+            -- deployment without embedding the dashboard into C++.
+            if get_config("prompt_dashboard") ~= false then
+                assets.prompt_dashboard()
+            end
             local outdir = assets.datastore_dashboard()
             local header = outdir and path.join(outdir, "web_assets.hpp") or nil
             local bin = target:targetfile()

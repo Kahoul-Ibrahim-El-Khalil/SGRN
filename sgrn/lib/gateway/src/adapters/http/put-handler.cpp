@@ -65,7 +65,7 @@ void HttpAdapter::handlePut(const http::HttpRequest& t_req, http::HttpResponse& 
 
             const std::string& client_ip = t_req.remote_ip;
             if (!isAuthorized(t_req, db_num)) {
-                t_res.status = 403;
+                t_res.status = authFailureStatus(t_req);
                 t_res.set_content(
                     fmt::format(R"({{"error":"IP {} is not authorised to write DB{}"}})", client_ip, db_num), "application/json");
                 return;
@@ -124,6 +124,7 @@ void HttpAdapter::handlePut(const http::HttpRequest& t_req, http::HttpResponse& 
         root.addMember("results", results_copy, root_alloc);
 
         t_res.status = 200;
+        logWriteIdentity(t_req, fmt::format("/data/put_batch({} items)", written_count));
         t_res.set_content(sgrn::utils::json::serializeCompact(root), "application/json");
         return;
     }
@@ -161,7 +162,7 @@ void HttpAdapter::handlePut(const http::HttpRequest& t_req, http::HttpResponse& 
     // ── 2. IP / DB ACL ────────────────────────────────────────────────────
     const std::string& client_ip = t_req.remote_ip;
     if (!isAuthorized(t_req, db_num)) {
-        t_res.status = 403;
+        t_res.status = authFailureStatus(t_req);
         t_res.set_content(fmt::format(R"({{"error":"IP {} is not authorised to write DB{}"}})", client_ip, db_num), "application/json");
         return;
     }
@@ -211,6 +212,7 @@ void HttpAdapter::handlePut(const http::HttpRequest& t_req, http::HttpResponse& 
     }
 
     // ── 5. Respond with written bytes summary ─────────────────────────────
+    logWriteIdentity(t_req, fmt::format("DB{} offset={} size={}", db_num, t_offset, t_size));
     t_res.status = 200;
     t_res.set_content(buildRawWriteResponse(db_num, t_offset, t_size, payload.data()), "application/json");
 }

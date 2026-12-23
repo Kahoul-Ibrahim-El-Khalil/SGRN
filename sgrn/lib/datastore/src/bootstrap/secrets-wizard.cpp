@@ -136,7 +136,7 @@ std::string resolveSecretValue(std::string_view t_key, bool t_non_interactive) {
     }
 }
 
-// Hash the admin password with bcrypt ($2b$, cost 10) before staging so no
+// Hash the admin password with bcrypt ($2b$, cost 12) before staging so no
 // plaintext credential ever touches disk. core.hash_password() preserves values
 // already prefixed with `$2a$` or `$2b$`.
 std::string hashBcryptPassword(const std::string& t_password) {
@@ -148,7 +148,7 @@ std::string hashBcryptPassword(const std::string& t_password) {
     }
 
     char salt[CRYPT_GENSALT_OUTPUT_SIZE] = {};
-    const char* setting = crypt_gensalt_rn("$2b$", 10, reinterpret_cast<const char*>(entropy), sizeof(entropy), salt, sizeof(salt));
+    const char* setting = crypt_gensalt_rn("$2b$", 12, reinterpret_cast<const char*>(entropy), sizeof(entropy), salt, sizeof(salt));
     OPENSSL_cleanse(entropy, sizeof(entropy));
     if (!setting) {
         OPENSSL_cleanse(salt, sizeof(salt));

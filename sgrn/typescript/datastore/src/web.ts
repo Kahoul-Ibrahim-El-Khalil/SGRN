@@ -21,7 +21,19 @@ export async function authenticatedFetch(
   t_options: BrowserApiOptions = {},
 ): Promise<Response> {
   const options = { ...defaultOptions, ...t_options };
-  const token = sessionStorage.getItem(options.tokenStorageKey);
+  // SGRN dashboards share one browser session. Prefer the active tab token,
+  // then the persisted token, and finally the platform session cookie so a
+  // dashboard opened from /sgrn/ does not ask the operator to sign in again.
+  const storedToken =
+    sessionStorage.getItem(options.tokenStorageKey) ||
+    localStorage.getItem(options.tokenStorageKey);
+  const cookieToken = document.cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("SGRN_SESSION="))
+    ?.slice("SGRN_SESSION=".length);
+  const token =
+    storedToken || (cookieToken ? decodeURIComponent(cookieToken) : null);
   const headers = new Headers(t_http_options.headers || {});
 
   if (token) {
@@ -209,5 +221,6 @@ export const StorageBackendApiEndpoints = {
   SEARCH: "/api/v1/search",
   SEARCH_DOCUMENT: "/api/v1/search/document",
   SEARCH_DOCUMENT_FILE: "/api/v1/search/document/file",
+  SEARCH_CHUNK: "/api/v1/search/chunk",
   SEARCH_EXPORT_AUDIT: "/api/v1/search/export/audit",
 } as const;

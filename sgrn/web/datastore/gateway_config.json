@@ -12,8 +12,8 @@
         "sync_with_sgrn": true,
         "server_url": "https://localhost:8443",
         "credentials": {
-            "token": "12345678",
-            "secret": "12345678"
+            "token": "${SGRN_DATASTORE_SYNC_TOKEN}",
+            "secret": "${SGRN_DATASTORE_SYNC_SECRET}"
         },
         "upload_options": {
             "max_retries": 3,

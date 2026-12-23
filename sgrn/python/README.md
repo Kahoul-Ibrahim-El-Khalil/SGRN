@@ -26,6 +26,8 @@ This is the full reference the package docstring points at.
   - `ml/pipeline.py` — End-to-end training (`fitManifoldPipeline`) and evaluation (`evaluateManifoldSequence`).
   - `ml/dataset.py` — Binary WAL (`.bin.zst`) and JSONL streaming replay readers.
   - `ml/diagnostics.py` & `ml/trainer.py` — PCA monitoring, feature attribution, and AutoML helpers.
+- `prompt/` — Optional standalone FastAPI prompting service package; see
+  [the prompt product](prompt/README.md).
 
 ## Install / use
 

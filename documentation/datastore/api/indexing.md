@@ -15,6 +15,12 @@ related_route: /search
 
 # Indexing & Search API
 
+The dashboard presents indexing as one document-readiness workflow. Lexical
+extraction creates the full-text and fuzzy indexes; the semantic worker then
+creates vector chunks. A document is **READY** only when extraction is
+`extracted` and `semantic_status` is `indexed`. `PARTIAL` means lexical search
+is available while semantic indexing is still pending or unavailable.
+
 ## Indexing Endpoints
 
 Protected by `UserAuthFilter` + `IndexingAuthFilter` (except `/api/v1/admin/indexing/events`, which requires `OrgAdminFilter`):
@@ -39,3 +45,9 @@ Protected by `UserAuthFilter` + `SearchAuthFilter` and filtered by `indexing.ind
 | `GET`  | `/api/v1/search`          | Search indexed documents via query parameters (`q`, `mode=fts\|trigram`, `domain`, `path_prefix`, `extension`, `limit`, `offset`) |
 | `POST` | `/api/v1/search`          | Same search contract using a JSON request body                                                                                    |
 | `GET`  | `/api/v1/search/document` | Fetch extracted text content and metadata for `file_id`                                                                           |
+
+The prompt service exposes permission-aware semantic retrieval at
+`/v1/knowledge/search`. The dashboard's **HYBRID** mode runs ACL-filtered
+full-text, fuzzy, and semantic retrieval together, merges duplicate files,
+and labels results with the contributing retrieval method. The explicit
+`fts`, `trigram`, and semantic interfaces remain available for integrations.

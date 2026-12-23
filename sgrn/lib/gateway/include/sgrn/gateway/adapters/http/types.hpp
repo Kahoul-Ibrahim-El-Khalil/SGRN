@@ -14,8 +14,10 @@
 // against (has_param/get_param_value, has_header/get_header_value,
 // set_content/set_header) to keep the migration diff reviewable.
 
+#include <sgrn/common/IdentityPort.hpp>
 #include <crow.h>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +40,9 @@ struct HttpRequest {
     /// Query parameters: first value wins (mirrors old has_param/get_param_value).
     std::map<std::string, std::string> query;
 
+    /// Per-request cached identity lookup (populated lazily by HttpAdapter).
+    mutable std::optional<sgrn::common::IdentityLookup> resolved_identity;
+
     bool has_header(const std::string& t_name) const;
     /// Returns "" when the header is absent (mirrors httplib semantics).
     std::string get_header_value(const std::string& t_name) const;
@@ -46,6 +51,8 @@ struct HttpRequest {
     std::string get_param_value(const std::string& t_name) const;
     /// Header names in wire order (for SecurityManager::authorizeHttp).
     std::vector<std::string> headerNames() const;
+    /// Extract Bearer token from `Authorization` header (empty if absent/malformed).
+    std::string bearerToken() const;
 };
 
 struct HttpResponse {

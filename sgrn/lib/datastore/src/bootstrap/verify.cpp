@@ -258,6 +258,14 @@ int verifyInstall(const std::string& t_base_dir, bool t_allow_insecure) {
     // 2. deployed units match staged templates (byte-level drift check).
     const fs::path systemd_dst_path = "/etc/systemd/system";
     for (const std::string& unit : staged_units) {
+        if (unit == "SGRN-prompt.service" && !fs::exists(fs::path(t_base_dir) / "venv" / "prompt" / "bin" / "sgrn-prompt")) {
+            report.pass("SGRN-prompt.service staged but optional prompt runtime is not installed");
+            continue;
+        }
+        if (unit == "SGRN-platform.service" && !fs::exists(fs::path(t_base_dir) / "venv" / "platform" / "bin" / "sgrn-platform")) {
+            report.pass("SGRN-platform.service staged but optional platform runtime is not installed");
+            continue;
+        }
         fs::path live = systemd_dst_path / unit;
         if (!fs::exists(live)) {
             report.fail(fmt::format("{} staged but NOT deployed — sudo sgrn_datastore --config-systemd", unit));

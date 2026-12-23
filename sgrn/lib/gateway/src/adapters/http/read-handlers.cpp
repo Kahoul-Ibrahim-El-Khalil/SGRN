@@ -106,7 +106,7 @@ void HttpAdapter::handleGetData(const http::HttpRequest& t_req, http::HttpRespon
 
     if (path.empty()) {
         if (!isAuthorizedField(t_req, std::nullopt, "", false)) {
-            t_res.status = 403;
+            t_res.status = authFailureStatus(t_req);
             t_res.set_content(R"({"error":"Forbidden: Not authorised to read full twin"})", "application/json");
             return;
         }
@@ -126,7 +126,7 @@ void HttpAdapter::handleGetData(const http::HttpRequest& t_req, http::HttpRespon
     // ACL Check
     std::optional<uint16_t> db_num = schema ? std::optional<uint16_t>(schema->db_number) : std::nullopt;
     if (!isAuthorizedField(t_req, db_num, field_path, false)) {
-        t_res.status = 403;
+        t_res.status = authFailureStatus(t_req);
         t_res.set_content(fmt::format(R"({{"error":"Forbidden: IP {} is not authorised to read path '{}'"}})", t_req.remote_ip, path),
             "application/json");
         return;

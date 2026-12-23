@@ -16,6 +16,8 @@ create extension if not exists pgcrypto;
 \i views/init.sql
 \i functions/init.sql
 \i seeding.sql
+-- These files are development/test fixtures. Their bodies are guarded by
+-- SGRN_DEV_INSTALL and are inert for a normal production install.
 \i seed_test_automated_service.sql
 \i seed_dev_service.sql
 

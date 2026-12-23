@@ -78,6 +78,29 @@ def classifyFaultOnset(faultOnset: Optional[Any]) -> Tuple[str, Any]:
     return ("none", None)
 
 
+def _timeToEpochMs(value: Any) -> int:
+    """Convert an ISO string / datetime / pandas Timestamp to UTC epoch ms."""
+    import datetime as _dt
+
+    if HAS_PANDAS:
+        try:
+            return int(pd.to_datetime(value).value // 1_000_000)
+        except Exception:
+            pass
+    if isinstance(value, _dt.datetime):
+        dt = value
+    elif isinstance(value, _dt.date):
+        dt = _dt.datetime(value.year, value.month, value.day)
+    elif isinstance(value, str):
+        text = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+        dt = _dt.datetime.fromisoformat(text)
+    else:
+        raise ValueError(f"Cannot interpret timestamp {value!r}")
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(_dt.timezone.utc).replace(tzinfo=None)
+    return int((dt - _dt.datetime(1970, 1, 1)).total_seconds() * 1000)
+
+
 def faultCutoffRow(faultOnset: Optional[Any], nTotal: int, tsArr: List[int]) -> int:
     """First row index at/after the fault onset for streaming data.
 
@@ -90,7 +113,7 @@ def faultCutoffRow(faultOnset: Optional[Any], nTotal: int, tsArr: List[int]) -> 
         return min(nTotal, value)
     if kind == "time" and tsArr:
         try:
-            cutoff_ms = int(pd.to_datetime(value).value // 1_000_000) if HAS_PANDAS else int(value)
+            cutoff_ms = _timeToEpochMs(value)
         except Exception:
             return nTotal
         for i, t in enumerate(tsArr):

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -29,7 +30,7 @@ constexpr const char ENV_HOME[] = "HOME";
 // Path helpers
 // ---------------------------------------------------------------------------
 
-inline std::string expandUserPath(std::string t_path) {
+inline std::string expandUserPath(const std::string& t_path) {
     if (t_path == STR_HOME_ALIAS || t_path.rfind(HOME_PREFIX, 0) == 0) {
         const char* p_home = std::getenv(ENV_HOME);
         if (!p_home || *p_home == '\0') {
@@ -77,7 +78,7 @@ inline bool writeStringToFile(const std::filesystem::path& t_path, const std::st
 
     RETURN_IF(!ofs.is_open(), false);
 
-    ofs << t_content.c_str();
+    ofs << t_content;
     return true;
 }
 
@@ -165,14 +166,21 @@ inline std::string readTextFile(const std::filesystem::path& t_path) {
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
 }
 
-/// Returns the directory containing the currently running binary via /proc/self/exe.
-/// Returns an empty string when it cannot be resolved (non-Linux, confined environments).
+/// Returns the directory containing the currently running binary.
+/// Returns an empty string when it cannot be resolved (e.g. confined environments).
 inline std::string currentExeDir() {
+#if defined(_WIN32)
+    char* exe_path = nullptr;
+    if (_get_pgmptr(&exe_path) != 0 || exe_path == nullptr || *exe_path == '\0')
+        return {};
+    return std::filesystem::path(exe_path).parent_path().string();
+#else
     char exe_buf[4096] = {};
     ssize_t exe_len = ::readlink("/proc/self/exe", exe_buf, sizeof(exe_buf) - 1);
     if (exe_len <= 0)
         return {};
     return std::filesystem::path(std::string(exe_buf, static_cast<size_t>(exe_len))).parent_path().string();
+#endif
 }
 
 /// Shell-like lookup of t_program inside a ':'-separated directory list.

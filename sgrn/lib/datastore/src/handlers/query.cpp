@@ -11,10 +11,10 @@
 #include <orm/models/core/Organisations.h>
 
 #ifdef DEBUG_QUERY_HANDLER
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("QueryHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("QueryHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("QueryHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("QueryHandler", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("QueryHandler", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("QueryHandler", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("QueryHandler", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("QueryHandler", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)
@@ -97,6 +97,16 @@ Task<HttpResponsePtr> QueryApiHandler::handleQueryUserInfo(HttpRequestPtr tsp_ht
     std::optional<int64_t> user_id_opt = getIntParam(tsp_http_req, "userId");
     if (user_id_opt.has_value() == false || user_id_opt.value() == 0) {
         co_return sgrn::createTypedResponse(BackendErrorResponse{QueryApiError::InvalidUserId});
+    }
+
+    int32_t caller_id = 0;
+    if (tsp_http_req->attributes()->find("auth_context")) {
+        caller_id = tsp_http_req->attributes()->get<sgrn::datastore::filters::AuthContext>("auth_context").user.id;
+    } else if (tsp_http_req->attributes()->find("session_claims")) {
+        caller_id = tsp_http_req->attributes()->get<sgrn::datastore::auth::SessionClaims>("session_claims").user.id;
+    }
+    if (caller_id <= 0 || user_id_opt.value() != caller_id) {
+        co_return sgrn::createTypedResponse(BackendErrorResponse{"You may only access your own user profile", k403Forbidden});
     }
 
     constexpr char query_user_info[] = "SELECT * FROM core.user_details WHERE id = $1";

@@ -8,8 +8,8 @@
 #include <sgrn/drogon_compat.hpp>
 
 #ifdef DEBUG_CORE_DATABASE
-#define DB_DEBUG_LOG(msg, ...) SGRN_DEBUG("CoreDB", msg __VA_OPT__(, ) __VA_ARGS__)
-#define DB_ERROR_LOG(msg, ...) SGRN_ERROR("CoreDB", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DB_DEBUG_LOG(...) SGRN_DEBUG("CoreDB", __VA_ARGS__)
+#define DB_ERROR_LOG(...) SGRN_ERROR("CoreDB", __VA_ARGS__)
 #else
 #define DB_DEBUG_LOG(...) ((void)0)
 #define DB_ERROR_LOG(...) ((void)0)

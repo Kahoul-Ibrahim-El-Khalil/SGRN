@@ -190,6 +190,8 @@ private:
             co_return BackendError(BackendErrorKind::Runtime, "S3 worker pool not initialized");
         }
 
+        // co_return above guarantees sp_pool_copy is non-null; cppcheck does not model co_return control flow.
+        // cppcheck-suppress nullPointerRedundantCheck
         auto* p_pool = sp_pool_copy->get();
         co_return co_await sgrn::utils::runInPool(p_pool,
             [client_ = std::move(sp_client_copy), pool_guard_ = std::move(sp_pool_copy),

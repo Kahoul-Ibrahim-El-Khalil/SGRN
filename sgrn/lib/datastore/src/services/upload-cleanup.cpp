@@ -113,6 +113,7 @@ drogon::Task<void> migrateLegacyBlobKeys(drogon::orm::DbClientPtr t_db) {
     if (moved > 0) {
         SGRN_INFO("UploadCleanup", "Migrated {} extracted-text blob(s) to hash-only keys", moved);
     }
+    co_return;
 }
 
 // Reclaims extracted-text objects that the old blob GC leaked: legacy-keyed
@@ -148,6 +149,7 @@ drogon::Task<void> reapLeakedBlobObjects(drogon::orm::DbClientPtr t_db) {
     if (reclaimed > 0) {
         SGRN_INFO("UploadCleanup", "Reclaimed {} leaked extracted-text object(s)", reclaimed);
     }
+    co_return;
 }
 
 // Blob housekeeping that must never break the rest of the purge cycle (for
@@ -253,6 +255,7 @@ drogon::Task<void> runScheduledOrphanGc(const drogon::orm::DbClientPtr& db) {
             SGRN_INFO("OrphanGC", "Scheduled purge deleted {} orphaned object(s) from bucket '{}'", del_res.value().deleted.size(), bucket);
         }
     }
+    co_return;
 }
 } // namespace
 

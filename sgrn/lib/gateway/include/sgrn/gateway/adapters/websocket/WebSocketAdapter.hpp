@@ -4,12 +4,14 @@
 // All PLC data flows exclusively through TelemetryBroker (pub/sub).
 // This keeps the networking layer decoupled from the PLC/memory layer.
 #include <sgrn/Result.hpp>
+#include <sgrn/common/IdentityPort.hpp>
 #include <sgrn/gateway/adapters/northbound/NorthboundServer.hpp>
 #include <sgrn/gateway/security/SecurityManager.hpp>
 #include <sgrn/gateway/twin/LeafDictionary.hpp>
 #include <sgrn/scl/schema/PlcSchemaStore.hpp>
 #include <ankerl/unordered_dense.h>
 #include <atomic>
+#include <chrono>
 #include <crow.h>
 #include <functional>
 #include <map>
@@ -148,6 +150,23 @@ public:
         dict_ = &t_dict;
     }
 
+    /// Periodic revalidation interval (seconds) for long-lived authenticated WS sessions.
+    void setRevalidateIntervalSeconds(uint32_t t_seconds) {
+        revalidate_interval_s_ = t_seconds;
+    }
+
+    /// Optional callback to record write-path identity events into GatewayDatabase.
+    using WriteLogFn = std::function<void(const std::string& t_ip, const std::string& t_details)>;
+    void setWriteLogCallback(WriteLogFn t_cb) {
+        write_log_cb_ = std::move(t_cb);
+    }
+
+    /// Immediately close any active WebSocket session bound to a revoked Bearer token.
+    void evictToken(const std::string& t_token);
+
+    /// Revalidate long-lived authenticated WebSocket sessions against the identity provider.
+    void revalidateSessions();
+
     /**
      * @brief Push an arbitrary JSON snapshot to every connected client
      *        immediately. Non-blocking.
@@ -165,6 +184,9 @@ private:
         std::string ip;
         std::string origin;
         std::vector<std::string> headers;
+        std::string bearer_token;
+        sgrn::common::IdentityLookup identity;
+        std::chrono::steady_clock::time_point last_validated{std::chrono::steady_clock::now()};
         std::set<std::string> subscriptions;
         std::vector<BinarySubscription> binary_subscriptions;
         bool dictionary_mode{false}; ///< when true, send flat id-keyed payloads
@@ -209,6 +231,9 @@ private:
     // Sends while holding clients_mutex_ (see THREADING MODEL above).
     void sendText(crow::websocket::connection& t_conn, const std::string& t_payload);
     void sendBinary(crow::websocket::connection& t_conn, const void* tp_data, size_t t_size);
+    bool ensureClientSessionValid(crow::websocket::connection& t_conn);
+    void logWriteIdentity(const std::string& t_ip, const sgrn::common::IdentityLookup& t_ident, const std::string& t_target) const;
+    void scheduleRevalidationTick();
 
     // Standalone listener, used only by start(). The unified gateway path
     // registers routes on an external app instead (registerRoutes()).
@@ -249,6 +274,10 @@ private:
 
     std::string tls_cert_path_;
     std::string tls_key_path_;
+    uint32_t revalidate_interval_s_{30};
+    std::atomic<bool> timer_started_{false};
+    std::shared_ptr<std::atomic<bool>> alive_flag_{std::make_shared<std::atomic<bool>>(true)};
+    WriteLogFn write_log_cb_;
 };
 
 } // namespace sgrn::gateway::adapters::websocket

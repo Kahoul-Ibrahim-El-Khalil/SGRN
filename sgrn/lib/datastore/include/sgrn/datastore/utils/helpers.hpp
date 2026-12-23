@@ -84,6 +84,23 @@ inline std::optional<std::string> getSgrnToken(const drogon::HttpRequestPtr& tsp
     return getBearerToken(tsp_http_req);
 }
 
+inline bool isValidUuidToken(std::string_view t_token) noexcept {
+    if (t_token.length() != 36)
+        return false;
+    for (size_t i = 0; i < 36; ++i) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (t_token[i] != '-')
+                return false;
+        } else {
+            const char c = t_token[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 template <typename T>
 inline std::optional<T> extractParameterNumericalValue(const drogon::HttpRequestPtr& tsp_http_req, const std::string& t_parameter_name) {
     static_assert(std::is_integral_v<T>, "T must be an integral type");

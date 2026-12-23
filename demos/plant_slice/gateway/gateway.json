@@ -1,0 +1,17 @@
+{
+  "schema": "../../../sgrn/lib/gateway/simulations/gas_processing/schema.scl",
+  "state_dir": "./out/gateway-state",
+  "security_policy": "strict",
+  "security_script": "./security.as",
+  "identity": {
+    "provider": "datastore",
+    "datastore_url": "${SGRN_GATEWAY_DATASTORE_URL}",
+    "unreachable_policy": "deny",
+    "webhook_secret": "${SGRN_GATEWAY_WEBHOOK_SECRET}"
+  },
+  "northbound": {
+    "http": { "ip": "127.0.0.1", "port": 8000 },
+    "websocket": { "ip": "127.0.0.1", "port": 8000 }
+  },
+  "persistence": { "enabled": false }
+}

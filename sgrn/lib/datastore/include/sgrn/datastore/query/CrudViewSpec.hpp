@@ -51,17 +51,17 @@ struct BoundField {
 };
 
 struct PrimaryKey {
-    std::string_view name;
-    FieldType type;
+    std::string_view name{};
+    FieldType type{FieldType::Int};
 };
 
 struct CrudViewSpec {
-    std::string_view read_relation; // what SELECT reads from (may be a view)
-    std::string_view write_table;   // what INSERT/UPDATE/DELETE hit (the real table)
-    std::string_view tenant_column; // bound server-side only, never client-settable
-    PrimaryKey pk;
-    std::span<const Field> fields; // whitelist — nothing outside this is reachable
-    std::string_view default_order;
+    std::string_view read_relation{}; // what SELECT reads from (may be a view)
+    std::string_view write_table{};   // what INSERT/UPDATE/DELETE hit (the real table)
+    std::string_view tenant_column{}; // bound server-side only, never client-settable
+    PrimaryKey pk{};
+    std::span<const Field> fields{}; // whitelist — nothing outside this is reachable
+    std::string_view default_order{};
     std::size_t max_limit = 500;
 };
 

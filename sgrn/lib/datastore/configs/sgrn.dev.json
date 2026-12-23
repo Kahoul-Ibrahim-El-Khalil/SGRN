@@ -57,7 +57,7 @@
       "timeout": 86400,
       "cookie_name": "SGRN-COOKIE",
       "same_site": "lax",
-      "cookie_key": "dev-insecure-key-do-not-use-in-production-replace-me!!",
+      "cookie_key": "${COOKIE_KEY}",
       "max_age": 86400
     },
     "client_max_body_size": 2147483648,
@@ -74,6 +74,11 @@
     "jwt_secret": "${JWT_SECRET}",
     "security": {
       "system_admin_emails": ["admin@sgrn.local"]
+    },
+    "auth_protection": {
+      "max_failures": 5,
+      "lockout_minutes": 15,
+      "exponential_backoff": true
     },
     "rate_limiting": {
       "enabled": false

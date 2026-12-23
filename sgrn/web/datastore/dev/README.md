@@ -50,11 +50,11 @@ psql -h 127.0.0.1 -U postgres -d sgrn_dev
 
 These accounts exist in every fresh `sgrn_dev` database:
 
-| Email                 | Password           | Role  | Source         |
-| --------------------- | ------------------ | ----- | -------------- |
-| `admin@local.com`     | `adminroot`        | admin | `seeding.sql`  |
-| `dev@local.com`       | `devpassword`      | user  | `dev/seed.sql` |
-| `dev-admin@local.com` | `devadminpassword` | admin | `dev/seed.sql` |
+| Email                                                                           | Password | Role | Source |
+| ------------------------------------------------------------------------------- | -------- | ---- | ------ |
+| The local-only seed files contain the development accounts and credentials.     |
+| They are intentionally not repeated in documentation and `dev/seed.sql` refuses |
+| to run outside the `sgrn_dev` database.                                         |
 
 The dev service (used for automated/API access) is seeded by `seed_dev_service.sql`:
 

@@ -6,10 +6,10 @@
 #include <trantor/utils/Logger.h>
 
 #ifdef DEBUG_PLUGIN_THREADPOOL
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("ThreadPool", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("ThreadPool", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("ThreadPool", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("ThreadPool", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("ThreadPool", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("ThreadPool", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("ThreadPool", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("ThreadPool", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)

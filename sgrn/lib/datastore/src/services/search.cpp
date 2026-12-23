@@ -10,10 +10,16 @@
 #include <sgrn/utils/crypto.hpp>
 #include <sgrn/utils/mime.hpp>
 
+#include <json/json.h>
+
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <fstream>
+#include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace sgrn::datastore::services::search
@@ -40,6 +46,31 @@ struct DocumentContentCheckRow {
     std::string content_text;
 };
 
+struct SemanticChunkMetaRow {
+    int64_t chunk_id{0};
+    int64_t file_id{0};
+    int32_t chunk_index{0};
+    std::string bucket;
+    std::string object_key;
+    std::string organisation;
+    std::string domain;
+    std::optional<int32_t> domain_id;
+    std::string full_path;
+    std::optional<int32_t> owner_user_id;
+    std::optional<int32_t> owner_service_id;
+};
+
+static constexpr char kGetSemanticChunksMetaQuery[] =
+    "SELECT sc.id AS chunk_id, sc.file_id, sc.chunk_index, sc.object_bucket AS bucket, sc.object_key, "
+    "       coalesce(dom.organisation, u.organisation, a.organisation) AS organisation, "
+    "       coalesce(dom.name, f.domain, u.domain, 'default') AS domain, f.domain_id, f.full_path, "
+    "       f.user_id AS owner_user_id, f.automated_service_id AS owner_service_id "
+    "FROM indexing.semantic_chunks sc JOIN storage.files f ON f.id = sc.file_id "
+    "LEFT JOIN core.users u ON u.id = f.user_id "
+    "LEFT JOIN core.automated_services a ON a.id = f.automated_service_id "
+    "LEFT JOIN core.domains dom ON dom.id = f.domain_id "
+    "WHERE sc.id = ANY($1::bigint[]) ORDER BY sc.id";
+
 // Full-text search (`content_tsv @@ websearch_to_tsquery`).
 // Shares the 6-branch ACL predicate with kSearchTrigramQuery:
 //   $8 (admin_level): >=3 platform, >=2 org, 1 domain-admin ($13 CSV domain IDs),
@@ -49,12 +80,13 @@ struct DocumentContentCheckRow {
 static constexpr char kSearchFtsQuery[] =
     "WITH q AS (SELECT websearch_to_tsquery('simple', unaccent($2::text)) AS tsq) "
     "SELECT d.id AS document_id, d.file_id, d.organisation, d.domain, d.full_path, "
-    "       d.mime_type, d.extension, d.original_size, "
+    "       d.mime_type, d.extension, d.original_size, 0::bigint AS chunk_id, 0::int AS chunk_index, "
     "       ts_rank_cd(b.content_tsv, q.tsq)::float8 AS rank, "
     "       ts_headline('simple', b.content_text, q.tsq, 'StartSel=«,StopSel=»,MaxFragments=2,MaxWords=30,MinWords=10') AS "
     "snippet, "
-    "       d.extracted_at::text AS extracted_at, "
-    "       count(*) OVER()::bigint AS total_hits "
+    "       d.extracted_at::text AS extracted_at, count(*) OVER()::bigint AS total_hits, "
+    "       'full_text'::text AS retrieval_method, d.extractor_version, d.semantic_status, "
+    "       d.semantic_embedding_model, d.semantic_chunk_count, d.semantic_indexed_at::text AS semantic_indexed_at "
     "FROM indexing.documents d "
     "JOIN indexing.content c ON c.document_id = d.id "
     "JOIN indexing.content_blobs b ON b.content_sha512 = c.text_blob_sha512 "
@@ -97,11 +129,12 @@ static constexpr char kSearchFtsQuery[] =
 // Explicit ::int / ::bigint casts keep binary bind widths unambiguous (e.g. LIMIT/OFFSET).
 static constexpr char kSearchTrigramQuery[] =
     "SELECT d.id AS document_id, d.file_id, d.organisation, d.domain, d.full_path, "
-    "       d.mime_type, d.extension, d.original_size, "
+    "       d.mime_type, d.extension, d.original_size, 0::bigint AS chunk_id, 0::int AS chunk_index, "
     "       similarity(left(b.content_text, 65536), $2)::float8 AS rank, "
     "       left(b.content_text, 280) AS snippet, "
-    "       d.extracted_at::text AS extracted_at, "
-    "       count(*) OVER()::bigint AS total_hits "
+    "       d.extracted_at::text AS extracted_at, count(*) OVER()::bigint AS total_hits, "
+    "       'fuzzy_trigram'::text AS retrieval_method, d.extractor_version, d.semantic_status, "
+    "       d.semantic_embedding_model, d.semantic_chunk_count, d.semantic_indexed_at::text AS semantic_indexed_at "
     "FROM indexing.documents d "
     "JOIN indexing.content c ON c.document_id = d.id "
     "JOIN indexing.content_blobs b ON b.content_sha512 = c.text_blob_sha512 "
@@ -138,6 +171,42 @@ static constexpr char kSearchTrigramQuery[] =
     "ORDER BY rank DESC, d.extracted_at DESC "
     "LIMIT $16::int OFFSET $17::int";
 
+// Semantic search deliberately repeats the same ACL predicate as FTS/trigram.
+// The embedding is supplied by the embedding worker; the datastore never
+// calls an LLM or embedding provider inside the request path.
+static constexpr char kSearchSemanticQuery[] =
+    "SELECT d.id AS document_id, d.file_id, d.organisation, d.domain, d.full_path, "
+    "       d.mime_type, d.extension, d.original_size, sc.id AS chunk_id, sc.chunk_index, "
+    "       (1 - (sc.embedding <=> $2::vector))::float8 AS rank, "
+    "       ''::text AS snippet, d.extracted_at::text AS extracted_at, count(*) OVER()::bigint AS total_hits, "
+    "       'semantic_vector'::text AS retrieval_method, d.extractor_version, d.semantic_status, "
+    "       sc.embedding_model AS semantic_embedding_model, d.semantic_chunk_count, "
+    "       d.semantic_indexed_at::text AS semantic_indexed_at "
+    "FROM indexing.semantic_chunks sc "
+    "JOIN indexing.documents d ON d.id = sc.document_id "
+    "JOIN storage.files f ON f.id = d.file_id "
+    "WHERE ($1::text = '' OR d.organisation = $1::text) "
+    "  AND d.organisation = coalesce((SELECT dom.organisation FROM core.domains dom WHERE dom.id = f.domain_id), (SELECT u.organisation "
+    "FROM core.users u WHERE u.id = f.user_id), (SELECT a.organisation FROM core.automated_services a WHERE a.id = "
+    "f.automated_service_id)) "
+    "  AND d.domain = coalesce((SELECT dom.name FROM core.domains dom WHERE dom.id = f.domain_id), f.domain, (SELECT u.domain FROM "
+    "core.users u WHERE u.id = f.user_id), 'default') "
+    "  AND d.extraction_status = 'extracted' "
+    "  AND ($3::text = '' OR d.domain = $3::text) "
+    "  AND ($4::bigint = 0 OR f.directory_id = $4::bigint) "
+    "  AND ($5::text = '' OR d.full_path = $5::text OR starts_with(d.full_path, rtrim($5::text, '/') || '/')) "
+    "  AND ($6::bigint = 0 OR d.file_id = $6::bigint) "
+    "  AND ($7::text = '' OR lower(coalesce(d.extension, '')) = lower($7::text)) "
+    "  AND ($8::int >= 3 OR ($8::int >= 2 AND d.organisation = $9::text) "
+    "       OR ($8::int = 1 AND d.organisation = $9::text AND f.domain_id = ANY(string_to_array(nullif($13::text, ''), ',')::int[])) "
+    "       OR (d.organisation = $9::text AND f.user_id = $10::int AND f.domain IS NULL AND $11::boolean = true) "
+    "       OR (d.organisation = $9::text AND $12::int > 0 AND f.automated_service_id = $12::int) "
+    "       OR (d.organisation = $9::text AND f.domain IS NOT NULL AND exists (SELECT 1 FROM unnest(string_to_array(nullif($14::text, ''), "
+    "E'\\n'), string_to_array(nullif($15::text, ''), E'\\n')) AS g(dom, sub) WHERE g.dom = d.domain AND (g.sub = '/' OR d.full_path = "
+    "g.sub OR starts_with(d.full_path, rtrim(g.sub, '/') || '/'))))) "
+    "ORDER BY sc.embedding <=> $2::vector "
+    "LIMIT $16::int OFFSET $17::int";
+
 static constexpr char kGetDocumentContentQuery[] =
     "SELECT d.id AS document_id, d.file_id, "
     "       coalesce(u.organisation, a.organisation, dom.organisation) AS organisation, "
@@ -153,6 +222,17 @@ static constexpr char kGetDocumentContentQuery[] =
     "LEFT JOIN core.automated_services a ON a.id = f.automated_service_id "
     "LEFT JOIN core.domains dom ON dom.id = f.domain_id "
     "WHERE d.file_id = $1 AND d.extraction_status = 'extracted'";
+
+static constexpr char kGetSemanticChunkMetaQuery[] =
+    "SELECT sc.id AS chunk_id, sc.file_id, sc.chunk_index, sc.object_bucket AS bucket, sc.object_key, "
+    "       coalesce(dom.organisation, u.organisation, a.organisation) AS organisation, "
+    "       coalesce(dom.name, f.domain, u.domain, 'default') AS domain, f.domain_id, f.full_path, "
+    "       f.user_id AS owner_user_id, f.automated_service_id AS owner_service_id "
+    "FROM indexing.semantic_chunks sc JOIN storage.files f ON f.id = sc.file_id "
+    "LEFT JOIN core.users u ON u.id = f.user_id "
+    "LEFT JOIN core.automated_services a ON a.id = f.automated_service_id "
+    "LEFT JOIN core.domains dom ON dom.id = f.domain_id "
+    "WHERE sc.id = $1";
 
 // Text-length caps for getDocumentContent: the viewer previews 1 MiB, exports ask for everything.
 constexpr int32_t kPreviewTextChars = 1048576;
@@ -314,7 +394,20 @@ Task<Result<SearchResponse, BackendError>> SearchService::searchDocuments(const 
 
     const int32_t limit = std::clamp(t_query.limit, 1, 100);
     const int32_t offset = std::max(t_query.offset, 0);
-    const std::string mode = (t_query.mode == "trigram") ? "trigram" : "fts";
+    const bool semantic = t_query.mode == "semantic" || t_query.mode == "hybrid";
+    if (semantic) {
+        const char* enabled_file = std::getenv("SGRN_SEMANTIC_ENABLED_FILE");
+        if (enabled_file && *enabled_file) {
+            std::ifstream state(enabled_file);
+            std::string value;
+            std::getline(state, value);
+            if (value == "0")
+                co_return BackendError(BackendErrorKind::Runtime, "semantic search is disabled by the platform operator");
+        }
+    }
+    if (semantic && (!t_query.embedding.has_value() || t_query.embedding->empty()))
+        co_return BackendError(BackendErrorKind::Validation, "semantic search requires an embedding");
+    const std::string mode = semantic ? t_query.mode : ((t_query.mode == "trigram") ? "trigram" : "fts");
 
     const int32_t adm = effectiveAdminLevel(t_actor);
     const std::string org_filter = (adm >= 3) ? t_query.organisation.value_or("") : t_actor.organisation;
@@ -331,7 +424,12 @@ Task<Result<SearchResponse, BackendError>> SearchService::searchDocuments(const 
         resp.query = t_query.query;
         resp.mode = mode;
 
-        if (mode == "trigram") {
+        if (mode == "semantic" || mode == "hybrid") {
+            drogon::orm::Result rows = co_await db->execSqlCoro(kSearchSemanticQuery, org_filter, *t_query.embedding, domain_filter,
+                dir_filter, path_filter, file_filter, ext_filter, adm, t_actor.organisation, t_actor.user_id, t_actor.can_read_personal,
+                svc_id, grants.admin_domain_ids_csv, grants.domains_nl, grants.subpaths_nl, limit, offset);
+            resp.hits = sgrn::orm::fromResult<SearchHit, kSearchSemanticQuery>(rows);
+        } else if (mode == "trigram") {
             drogon::orm::Result rows = co_await db->execSqlCoro(kSearchTrigramQuery, org_filter, t_query.query, domain_filter, dir_filter,
                 path_filter, file_filter, ext_filter, adm, t_actor.organisation, t_actor.user_id, t_actor.can_read_personal, svc_id,
                 grants.admin_domain_ids_csv, grants.domains_nl, grants.subpaths_nl, limit, offset);
@@ -384,6 +482,94 @@ Task<Result<IndexedDocumentContent, BackendError>> SearchService::getDocumentCon
             .extracted_at = row.extracted_at,
             .content_text = row.content_text,
         };
+    } catch (const std::exception& ex) {
+        co_return BackendError(BackendErrorKind::Database, ex.what());
+    }
+}
+
+Task<Result<SemanticChunkContent, BackendError>> SearchService::getSemanticChunk(const SearchActor& t_actor, int64_t t_chunk_id) {
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
+    CO_IF_ERROR_PROPAGATE(db_res);
+    Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res =
+        sgrn::datastore::core::getPlugin<sgrn::datastore::plugins::aws::S3Client>();
+    CO_IF_ERROR_PROPAGATE(s3_res);
+
+    try {
+        drogon::orm::Result rows = co_await db_res.value()->execSqlCoro(kGetSemanticChunkMetaQuery, t_chunk_id);
+        CO_RETURN_ERROR_IF(rows.empty(), BackendError(BackendErrorKind::NotFound, "Semantic chunk not found"));
+        const SemanticChunkMetaRow meta = sgrn::orm::fromRow<SemanticChunkMetaRow, kGetSemanticChunkMetaQuery>(rows[0]);
+        CO_RETURN_ERROR_IF(!t_actor.canAccessFile(meta.organisation, meta.domain, meta.domain_id, meta.full_path, meta.owner_user_id,
+                               meta.owner_service_id, /*t_for_indexing=*/false),
+            BackendError(BackendErrorKind::Auth, "Access Denied: insufficient permissions to read this semantic chunk"));
+
+        Result<std::string, BackendError> object = co_await s3_res.value()->getObjectContent(meta.bucket, meta.object_key);
+        CO_IF_ERROR_PROPAGATE(object);
+        Json::CharReaderBuilder builder;
+        Json::Value root;
+        std::string errors;
+        std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+        CO_RETURN_ERROR_IF(!reader->parse(object->data(), object->data() + object->size(), &root, &errors),
+            BackendError(BackendErrorKind::Runtime, "Semantic chunk object is invalid JSON"));
+        const Json::Value& chunks = root["chunks"];
+        CO_RETURN_ERROR_IF(!chunks.isArray() || meta.chunk_index < 0 || static_cast<Json::ArrayIndex>(meta.chunk_index) >= chunks.size(),
+            BackendError(BackendErrorKind::Runtime, "Semantic chunk object does not contain the requested chunk"));
+        const Json::Value& chunk = chunks[static_cast<Json::ArrayIndex>(meta.chunk_index)];
+        co_return SemanticChunkContent{meta.chunk_id, meta.file_id, meta.chunk_index, meta.full_path, chunk["text"].asString()};
+    } catch (const std::exception& ex) {
+        co_return BackendError(BackendErrorKind::Database, ex.what());
+    }
+}
+
+Task<Result<std::vector<SemanticChunkContent>, BackendError>> SearchService::getSemanticChunks(
+    const SearchActor& t_actor, const std::vector<int64_t>& t_chunk_ids) {
+    Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
+    CO_IF_ERROR_PROPAGATE(db_res);
+    Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res =
+        sgrn::datastore::core::getPlugin<sgrn::datastore::plugins::aws::S3Client>();
+    CO_IF_ERROR_PROPAGATE(s3_res);
+
+    std::string ids = "{";
+    for (size_t i = 0; i < t_chunk_ids.size(); ++i) {
+        if (i)
+            ids += ',';
+        ids += std::to_string(t_chunk_ids[i]);
+    }
+    ids += '}';
+
+    try {
+        drogon::orm::Result rows = co_await db_res.value()->execSqlCoro(kGetSemanticChunksMetaQuery, ids);
+        const std::vector<SemanticChunkMetaRow> metadata = sgrn::orm::fromResult<SemanticChunkMetaRow, kGetSemanticChunksMetaQuery>(rows);
+        std::unordered_map<std::string, Json::Value> object_cache;
+        std::vector<SemanticChunkContent> result;
+        result.reserve(metadata.size());
+        for (const auto& meta : metadata) {
+            // A concurrent ACL change can revoke one hit after vector search.
+            // Omit that chunk from the batch rather than failing or exposing
+            // neighboring permitted chunks.
+            if (!t_actor.canAccessFile(meta.organisation, meta.domain, meta.domain_id, meta.full_path, meta.owner_user_id,
+                    meta.owner_service_id, /*t_for_indexing=*/false))
+                continue;
+            const std::string object_id = meta.bucket + "\n" + meta.object_key;
+            auto cached = object_cache.find(object_id);
+            if (cached == object_cache.end()) {
+                Result<std::string, BackendError> object = co_await s3_res.value()->getObjectContent(meta.bucket, meta.object_key);
+                CO_IF_ERROR_PROPAGATE(object);
+                Json::CharReaderBuilder builder;
+                Json::Value root;
+                std::string errors;
+                std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
+                CO_RETURN_ERROR_IF(!reader->parse(object->data(), object->data() + object->size(), &root, &errors),
+                    BackendError(BackendErrorKind::Runtime, "Semantic chunk object is invalid JSON"));
+                cached = object_cache.emplace(object_id, std::move(root)).first;
+            }
+            const Json::Value& chunks = cached->second["chunks"];
+            CO_RETURN_ERROR_IF(
+                !chunks.isArray() || meta.chunk_index < 0 || static_cast<Json::ArrayIndex>(meta.chunk_index) >= chunks.size(),
+                BackendError(BackendErrorKind::Runtime, "Semantic chunk object does not contain the requested chunk"));
+            result.push_back(SemanticChunkContent{meta.chunk_id, meta.file_id, meta.chunk_index, meta.full_path,
+                chunks[static_cast<Json::ArrayIndex>(meta.chunk_index)]["text"].asString()});
+        }
+        co_return result;
     } catch (const std::exception& ex) {
         co_return BackendError(BackendErrorKind::Database, ex.what());
     }

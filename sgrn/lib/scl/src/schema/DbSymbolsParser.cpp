@@ -1263,6 +1263,9 @@ private:
                 expectPunctuation(")", "Expected ')' after #RANGE");
             } else if (matchKeyword("#ENUM")) {
                 expectPunctuation("(", "Expected '(' after #ENUM");
+                // A field-level #ENUM overrides any enum map inherited from a
+                // scalar alias; replace it instead of merging into it.
+                f.enum_map.clear();
                 parseEnumMemberList(f.enum_map, "=", "#ENUM");
                 expectPunctuation(")", "Expected ')' after #ENUM");
             } else if (matchKeyword("#EVENT_TRIGGER")) {

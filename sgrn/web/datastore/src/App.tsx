@@ -80,7 +80,10 @@ function App() {
                     <Suspense fallback={<PageLoader />}>
                         <Routes>
                             {/* Public Routes */}
-                            <Route path="/" element={<Navigate to="/signin" replace />} />
+                            {/* The platform front already authenticated the user. Opening the
+                                datastore namespace should land on Drive; ProtectedRoute still
+                                sends genuinely anonymous visitors to signin. */}
+                            <Route path="/" element={<Navigate to="/drive" replace />} />
                             <Route path="/signin" element={<SignInPage />} />
 
                             <Route

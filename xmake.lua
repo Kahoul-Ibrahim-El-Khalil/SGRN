@@ -17,8 +17,28 @@ add_moduledirs("xmake/modules")
 -- Lock in GNU compilers on Linux (prevents Conda/Micromamba MinGW leakage)
 if is_plat("linux") then
     set_toolchains("gcc")
-    set_toolset("cc", "gcc")
-    set_toolset("cxx", "g++")
+
+    -- Use ccache as the compiler launcher when it is installed.  Keep the
+    -- real GCC toolchain visible to xmake by passing it as the wrapped
+    -- compiler; this also keeps linking on the normal g++ path.
+    local ccache = os.getenv("CCACHE")
+    if not ccache or ccache == "" then
+        for _, candidate in ipairs({"/usr/bin/ccache", "/usr/local/bin/ccache"}) do
+            if os.isfile(candidate) then
+                ccache = candidate
+                break
+            end
+        end
+    end
+    if ccache then
+        set_toolset("cc", ccache .. " gcc")
+        set_toolset("cxx", ccache .. " g++")
+        -- Avoid stacking xmake's object cache on top of ccache.
+        set_policy("build.ccache", false)
+    else
+        set_toolset("cc", "gcc")
+        set_toolset("cxx", "g++")
+    end
     add_ldflags("-B/usr/bin/", {force = true})
     add_shflags("-B/usr/bin/", {force = true})
     if is_arch("x86_64") then

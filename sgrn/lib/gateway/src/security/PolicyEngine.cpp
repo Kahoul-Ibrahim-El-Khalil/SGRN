@@ -2,10 +2,14 @@
 
 #include <fmt/core.h>
 #include <sgrn/utils/strings.hpp>
+#include <cstddef>
+#include <fstream>
+#include <mutex>
 #include <scriptarray/scriptarray.h>
 #include <scriptbuilder/scriptbuilder.h>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 #include <sgrn/utils/network.hpp>
 #include <algorithm>
@@ -15,6 +19,140 @@
 
 namespace sgrn::gateway::security
 {
+
+namespace
+{
+struct ScriptUserView {
+    int32_t id{0};
+    std::string organisation;
+    std::string domain;
+    int32_t admin_level{0};
+    std::string actor_type;
+    std::string email;
+    bool authenticated{false};
+    bool is_platform_admin{false};
+};
+
+struct ScriptRequestView {
+    std::string protocol;
+    std::string client_ip;
+    int32_t db_number{-1};
+    std::string field_path;
+    bool is_write{false};
+    std::string origin;
+};
+
+const char* protocolName(Protocol t_p) {
+    switch (t_p) {
+        case Protocol::S7:
+            return "S7";
+        case Protocol::HTTP:
+            return "HTTP";
+        case Protocol::WebSocket:
+            return "WebSocket";
+        case Protocol::Modbus:
+            return "Modbus";
+        case Protocol::OpcUA:
+            return "OPC-UA";
+        case Protocol::EthernetIP:
+            return "EtherNet/IP";
+    }
+    return "Unknown";
+}
+
+void populateScriptViews(const RequestContext& t_ctx, ScriptUserView& t_user, ScriptRequestView& t_req) {
+    if (t_ctx.identity && t_ctx.identity->authenticated) {
+        t_user.id = t_ctx.identity->id;
+        t_user.organisation = t_ctx.identity->organisation;
+        t_user.domain = t_ctx.identity->domain;
+        t_user.admin_level = t_ctx.identity->admin_level;
+        t_user.actor_type = t_ctx.identity->actor_type;
+        t_user.email = t_ctx.identity->email;
+        t_user.authenticated = true;
+        t_user.is_platform_admin = t_ctx.identity->is_platform_admin;
+    } else {
+        t_user.id = 0;
+        t_user.organisation.clear();
+        t_user.domain.clear();
+        t_user.admin_level = 0;
+        t_user.actor_type.clear();
+        t_user.email.clear();
+        t_user.authenticated = false;
+        t_user.is_platform_admin = false;
+    }
+
+    t_req.protocol = protocolName(t_ctx.protocol);
+    t_req.client_ip.assign(t_ctx.client_ip);
+    t_req.db_number = t_ctx.db_number.has_value() ? static_cast<int32_t>(*t_ctx.db_number) : -1;
+    t_req.field_path.assign(t_ctx.field_path);
+    t_req.is_write = t_ctx.is_write;
+    t_req.origin.assign(t_ctx.http_origin);
+}
+
+void registerIdentityTypes(asIScriptEngine* tp_engine, ScriptUserView* tp_user, ScriptRequestView* tp_req) {
+    tp_engine->RegisterObjectType("UserContext", 0, asOBJ_REF | asOBJ_NOCOUNT);
+    tp_engine->RegisterObjectProperty("UserContext", "const int id", offsetof(ScriptUserView, id));
+    tp_engine->RegisterObjectProperty("UserContext", "const string organisation", offsetof(ScriptUserView, organisation));
+    tp_engine->RegisterObjectProperty("UserContext", "const string domain", offsetof(ScriptUserView, domain));
+    tp_engine->RegisterObjectProperty("UserContext", "const int admin_level", offsetof(ScriptUserView, admin_level));
+    tp_engine->RegisterObjectProperty("UserContext", "const string actor_type", offsetof(ScriptUserView, actor_type));
+    tp_engine->RegisterObjectProperty("UserContext", "const string email", offsetof(ScriptUserView, email));
+    tp_engine->RegisterObjectProperty("UserContext", "const bool authenticated", offsetof(ScriptUserView, authenticated));
+    tp_engine->RegisterObjectProperty("UserContext", "const bool is_platform_admin", offsetof(ScriptUserView, is_platform_admin));
+
+    tp_engine->RegisterObjectType("PolicyRequest", 0, asOBJ_REF | asOBJ_NOCOUNT);
+    tp_engine->RegisterObjectProperty("PolicyRequest", "const string protocol", offsetof(ScriptRequestView, protocol));
+    tp_engine->RegisterObjectProperty("PolicyRequest", "const string client_ip", offsetof(ScriptRequestView, client_ip));
+    tp_engine->RegisterObjectProperty("PolicyRequest", "const int db_number", offsetof(ScriptRequestView, db_number));
+    tp_engine->RegisterObjectProperty("PolicyRequest", "const string field_path", offsetof(ScriptRequestView, field_path));
+    tp_engine->RegisterObjectProperty("PolicyRequest", "const bool is_write", offsetof(ScriptRequestView, is_write));
+    tp_engine->RegisterObjectProperty("PolicyRequest", "const string origin", offsetof(ScriptRequestView, origin));
+
+    if (tp_user) {
+        tp_engine->RegisterGlobalProperty("const UserContext user", tp_user);
+    }
+    if (tp_req) {
+        tp_engine->RegisterGlobalProperty("const PolicyRequest req", tp_req);
+    }
+}
+} // namespace
+
+struct PolicyEngine::CompiledPolicy {
+    RuleTable table;
+    std::unique_ptr<sgrn::scripting::ScriptHost> host;
+    asIScriptFunction* authorize_fn{nullptr};
+    int authorize_arity{0};
+    std::unordered_map<std::string, asIScriptFunction*> predicates;
+    mutable ScriptUserView user_view;
+    mutable ScriptRequestView req_view;
+    mutable std::mutex eval_mu;
+
+    bool callBoolFn(asIScriptFunction* tp_fn, int t_arity, const RequestContext& t_ctx) const {
+        if (!host || !host->getEngine() || !tp_fn) {
+            return false;
+        }
+        std::lock_guard<std::mutex> lk(eval_mu);
+        populateScriptViews(t_ctx, user_view, req_view);
+        asIScriptContext* p_ctx = host->getEngine()->CreateContext();
+        if (!p_ctx) {
+            return false;
+        }
+        p_ctx->Prepare(tp_fn);
+        if (t_arity >= 1) {
+            p_ctx->SetArgObject(0, &user_view);
+        }
+        if (t_arity >= 2) {
+            p_ctx->SetArgObject(1, &req_view);
+        }
+        const int rc = p_ctx->Execute();
+        const bool ok = (rc == asEXECUTION_FINISHED) && (p_ctx->GetReturnByte() != 0);
+        if (rc == asEXECUTION_EXCEPTION) {
+            fmt::print(stderr, "[policy] Exception in AS policy rule: {}\n", p_ctx->GetExceptionString());
+        }
+        p_ctx->Release();
+        return ok;
+    }
+};
 
 // ── RuleTable ────────────────────────────────────────────────────────────────
 
@@ -36,6 +174,20 @@ void RuleTable::addRule(Rule t_r) {
     if (!t_r.allow_session_names.empty())
         spec += 4;
     spec += static_cast<int>(t_r.field_rules.size()) * 20; // field rules are very specific
+    if (t_r.require_auth)
+        spec += 2;
+    if (t_r.require_user_id.has_value())
+        spec += 15;
+    if (!t_r.allow_organisations.empty())
+        spec += 8;
+    if (!t_r.allow_domains.empty())
+        spec += 8;
+    if (t_r.min_admin_level.has_value())
+        spec += 6;
+    if (!t_r.allow_actor_types.empty())
+        spec += 5;
+    if (!t_r.as_predicate.empty())
+        spec += 12;
     t_r.specificity = spec;
 
     // Insert in descending specificity order (stable: same-spec keeps insertion order)
@@ -51,7 +203,12 @@ void RuleTable::clear() {
     }
 }
 
-bool RuleTable::authorize(const RequestContext& t_ctx) const {
+bool RuleTable::authorize(const RequestContext& t_ctx, const PredicateEvalFn& t_eval) const {
+    if (t_ctx.identity_status == sgrn::common::IdentityStatus::Invalid ||
+        t_ctx.identity_status == sgrn::common::IdentityStatus::Unavailable) {
+        return false;
+    }
+
     const auto& bucket = rules_by_protocol_[static_cast<size_t>(t_ctx.protocol)];
     if (bucket.empty())
         return !configured_protocols_.count(t_ctx.protocol);
@@ -59,6 +216,7 @@ bool RuleTable::authorize(const RequestContext& t_ctx) const {
     // Parsed lazily: many deployments have no CIDR-restricted rules, and the
     // parse is pure overhead for them.
     std::optional<sgrn::utils::network::NetworkResult<uint32_t>> client_ipv4;
+    const bool has_identity = (t_ctx.identity != nullptr && t_ctx.identity->authenticated);
 
     for (const auto& rule : bucket) {
         // IP/CIDR
@@ -100,6 +258,24 @@ bool RuleTable::authorize(const RequestContext& t_ctx) const {
                                                      t_ctx.opc_session_name) == rule.allow_session_names.end())
             continue;
 
+        // Identity predicates (Phase 1 Unified Identity)
+        if (rule.require_auth && !has_identity)
+            continue;
+        if (rule.require_user_id.has_value() && (!has_identity || t_ctx.identity->id != *rule.require_user_id))
+            continue;
+        if (!rule.allow_organisations.empty() &&
+            (!has_identity || std::find(rule.allow_organisations.begin(), rule.allow_organisations.end(), t_ctx.identity->organisation) ==
+                                  rule.allow_organisations.end()))
+            continue;
+        if (!rule.allow_domains.empty() && (!has_identity || std::find(rule.allow_domains.begin(), rule.allow_domains.end(),
+                                                                 t_ctx.identity->domain) == rule.allow_domains.end()))
+            continue;
+        if (rule.min_admin_level.has_value() && (!has_identity || t_ctx.identity->admin_level < *rule.min_admin_level))
+            continue;
+        if (!rule.allow_actor_types.empty() && (!has_identity || std::find(rule.allow_actor_types.begin(), rule.allow_actor_types.end(),
+                                                                     t_ctx.identity->actor_type) == rule.allow_actor_types.end()))
+            continue;
+
         // Field rules (Part 2)
         if (!rule.field_rules.empty()) {
             if (t_ctx.field_path.empty()) {
@@ -112,6 +288,12 @@ bool RuleTable::authorize(const RequestContext& t_ctx) const {
             });
             if (!field_ok)
                 continue; // no matching field rule found or operation not allowed
+        }
+
+        // Optional per-request AngelScript predicate (.when("fn"))
+        if (!rule.as_predicate.empty()) {
+            if (!t_eval || !t_eval(rule.as_predicate, t_ctx))
+                continue;
         }
 
         return rule.allow; // first match wins
@@ -235,6 +417,53 @@ PolicyBuilder* PolicyBuilder::denyFieldWriteArray(CScriptArray* tp_patterns) {
     return this;
 }
 
+PolicyBuilder* PolicyBuilder::requireAuth() {
+    pending_.require_auth = true;
+    addRef();
+    return this;
+}
+
+PolicyBuilder* PolicyBuilder::allowUserId(int t_user_id) {
+    pending_.require_user_id = static_cast<int32_t>(t_user_id);
+    pending_.require_auth = true;
+    addRef();
+    return this;
+}
+
+PolicyBuilder* PolicyBuilder::allowOrg(const std::string& t_org) {
+    pending_.allow_organisations.push_back(t_org);
+    pending_.require_auth = true;
+    addRef();
+    return this;
+}
+
+PolicyBuilder* PolicyBuilder::allowDomain(const std::string& t_domain) {
+    pending_.allow_domains.push_back(t_domain);
+    pending_.require_auth = true;
+    addRef();
+    return this;
+}
+
+PolicyBuilder* PolicyBuilder::minAdminLevel(int t_level) {
+    pending_.min_admin_level = static_cast<int32_t>(t_level);
+    pending_.require_auth = true;
+    addRef();
+    return this;
+}
+
+PolicyBuilder* PolicyBuilder::allowActorType(const std::string& t_actor_type) {
+    pending_.allow_actor_types.push_back(t_actor_type);
+    pending_.require_auth = true;
+    addRef();
+    return this;
+}
+
+PolicyBuilder* PolicyBuilder::when(const std::string& t_fn_name) {
+    pending_.as_predicate = t_fn_name;
+    addRef();
+    return this;
+}
+
 void PolicyBuilder::commit(bool t_allow_action) {
     pending_.allow = t_allow_action;
     table_->addRule(pending_);
@@ -319,6 +548,21 @@ void registerPolicyBindings(sgrn::scripting::ScriptHost& t_host, RuleTable* tp_s
         "PolicyBuilder", "PolicyBuilder@ denyFieldWrite(const string &in)", asMETHOD(PolicyBuilder, denyFieldWrite), asCALL_THISCALL);
     p_engine->RegisterObjectMethod(
         "PolicyBuilder", "PolicyBuilder@ denyFieldWrite(array<string>@)", asMETHOD(PolicyBuilder, denyFieldWriteArray), asCALL_THISCALL);
+    p_engine->RegisterObjectMethod("PolicyBuilder", "PolicyBuilder@ requireAuth()", asMETHOD(PolicyBuilder, requireAuth), asCALL_THISCALL);
+    p_engine->RegisterObjectMethod(
+        "PolicyBuilder", "PolicyBuilder@ allowUserId(int)", asMETHOD(PolicyBuilder, allowUserId), asCALL_THISCALL);
+    p_engine->RegisterObjectMethod(
+        "PolicyBuilder", "PolicyBuilder@ allowOrg(const string &in)", asMETHOD(PolicyBuilder, allowOrg), asCALL_THISCALL);
+    p_engine->RegisterObjectMethod(
+        "PolicyBuilder", "PolicyBuilder@ allowOrganisation(const string &in)", asMETHOD(PolicyBuilder, allowOrg), asCALL_THISCALL);
+    p_engine->RegisterObjectMethod(
+        "PolicyBuilder", "PolicyBuilder@ allowDomain(const string &in)", asMETHOD(PolicyBuilder, allowDomain), asCALL_THISCALL);
+    p_engine->RegisterObjectMethod(
+        "PolicyBuilder", "PolicyBuilder@ minAdminLevel(int)", asMETHOD(PolicyBuilder, minAdminLevel), asCALL_THISCALL);
+    p_engine->RegisterObjectMethod(
+        "PolicyBuilder", "PolicyBuilder@ allowActorType(const string &in)", asMETHOD(PolicyBuilder, allowActorType), asCALL_THISCALL);
+    p_engine->RegisterObjectMethod(
+        "PolicyBuilder", "PolicyBuilder@ when(const string &in)", asMETHOD(PolicyBuilder, when), asCALL_THISCALL);
     p_engine->RegisterObjectMethod("PolicyBuilder", "void allow()", asFUNCTION(pb_allow), asCALL_CDECL_OBJFIRST);
     p_engine->RegisterObjectMethod("PolicyBuilder", "void deny()", asFUNCTION(pb_deny), asCALL_CDECL_OBJFIRST);
 
@@ -334,62 +578,132 @@ void registerPolicyBindings(sgrn::scripting::ScriptHost& t_host, RuleTable* tp_s
 // ── PolicyEngine ──────────────────────────────────────────────────────────────
 
 PolicyEngine::PolicyEngine()
-    : active_table_(std::make_shared<RuleTable>()) {
+    : active_policy_(std::make_shared<CompiledPolicy>()) {
 }
 
 sgrn::Result<void> PolicyEngine::loadScript(const std::string& t_path) {
-    // Staging: compile + execute script into a fresh table.
-    // On any failure, active_table_ stays unchanged (hot-reload safety).
-    auto staging = std::make_shared<RuleTable>();
+    std::ifstream ifs(t_path);
+    RETURN_ERROR_IF(!ifs.is_open(), fmt::format("Cannot open policy script '{}'", t_path));
+    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    return loadScriptFromString(content, t_path);
+}
 
-    sgrn::scripting::ScriptHost t_host;
-    RETURN_ERROR_IF(!t_host.getEngine(), "Failed to initialize AngelScript engine");
-    registerPolicyBindings(t_host, staging.get());
+sgrn::Result<void> PolicyEngine::loadScriptFromString(const std::string& t_code, const std::string& t_section) {
+    // Staging: compile + execute script into a fresh CompiledPolicy.
+    // On any failure, active_policy_ stays unchanged (hot-reload safety).
+    auto staging = std::make_shared<CompiledPolicy>();
+    staging->host = std::make_unique<sgrn::scripting::ScriptHost>();
+    asIScriptEngine* p_engine = staging->host->getEngine();
+    RETURN_ERROR_IF(!p_engine, "Failed to initialize AngelScript engine");
 
-    if (auto t_r = t_host.loadFile(t_path); t_r.hasError())
-        return t_r;
+    registerIdentityTypes(p_engine, &staging->user_view, &staging->req_view);
+    registerPolicyBindings(*staging->host, &staging->table);
 
-    asIScriptModule* p_mod = t_host.getEngine()->GetModule("main");
+    CScriptBuilder builder;
+    RETURN_ERROR_IF(builder.StartNewModule(p_engine, "main") < 0, "Failed to create AngelScript module for policy");
+    RETURN_ERROR_IF(builder.AddSectionFromMemory(t_section.c_str(), t_code.c_str()) < 0, "Failed to add policy script section");
+    RETURN_ERROR_IF(builder.BuildModule() < 0, fmt::format("Policy script compilation failed for '{}'", t_section));
+
+    asIScriptModule* p_mod = p_engine->GetModule("main");
     RETURN_ERROR_IF(!p_mod, "No compiled module");
 
-    // Script must export void setup()
+    // Check optional per-request authorize(...) callback signatures.
+    if (asIScriptFunction* fn = p_mod->GetFunctionByDecl("bool authorize(const UserContext &in, const PolicyRequest &in)")) {
+        staging->authorize_fn = fn;
+        staging->authorize_arity = 2;
+    } else if (asIScriptFunction* fn1 = p_mod->GetFunctionByDecl("bool authorize(const UserContext &in)")) {
+        staging->authorize_fn = fn1;
+        staging->authorize_arity = 1;
+    } else if (asIScriptFunction* fn0 = p_mod->GetFunctionByDecl("bool authorize()")) {
+        staging->authorize_fn = fn0;
+        staging->authorize_arity = 0;
+    }
+
+    // Script must export void setup() (or void main()), or bool authorize(...)
     asIScriptFunction* p_fn = p_mod->GetFunctionByDecl("void setup()");
     if (!p_fn)
         p_fn = p_mod->GetFunctionByDecl("void main()");
-    RETURN_ERROR_IF(!p_fn, "security.as must define 'void setup()' (or 'void main()')");
+    RETURN_ERROR_IF(!p_fn && !staging->authorize_fn, "security.as must define 'void setup()' (or 'void main()' or 'bool authorize(...)')");
 
-    asIScriptContext* p_ctx = t_host.getEngine()->CreateContext();
-    p_ctx->Prepare(p_fn);
-    int rc = p_ctx->Execute();
-    if (rc == asEXECUTION_EXCEPTION) {
-        std::string err = fmt::format("[policy] Exception in setup(): {}", p_ctx->GetExceptionString());
+    if (p_fn) {
+        asIScriptContext* p_ctx = p_engine->CreateContext();
+        p_ctx->Prepare(p_fn);
+        const int rc = p_ctx->Execute();
+        if (rc == asEXECUTION_EXCEPTION) {
+            std::string err = fmt::format("[policy] Exception in setup(): {}", p_ctx->GetExceptionString());
+            p_ctx->Release();
+            p_g_staging_table = nullptr;
+            return ::sgrn::Error(err);
+        }
         p_ctx->Release();
-        return ::sgrn::Error(err);
     }
-    p_ctx->Release();
+    p_g_staging_table = nullptr;
 
-    // Atomic swap — readers see either old or new table, never a partial state
-    active_table_.store(std::static_pointer_cast<const RuleTable>(staging));
+    // Resolve any `.when("fn")` AngelScript predicates referenced by rules.
+    const asUINT fn_count = p_mod->GetFunctionCount();
+    for (asUINT i = 0; i < fn_count; ++i) {
+        asIScriptFunction* fn = p_mod->GetFunctionByIndex(i);
+        if (!fn)
+            continue;
+        if (fn->GetParamCount() == 0 && fn->GetReturnTypeId() == asTYPEID_BOOL) {
+            staging->predicates[fn->GetName()] = fn;
+        }
+    }
 
-    fmt::print("[policy] Loaded {} rules from '{}'\n", staging->size(), t_path);
+    // Atomic swap — readers see either old or new policy, never a partial state
+    active_policy_.store(std::static_pointer_cast<const CompiledPolicy>(staging));
+
+    fmt::print(
+        "[policy] Loaded {} rules from '{}'{}\n", staging->table.size(), t_section, staging->authorize_fn ? " (+ authorize hook)" : "");
     return {};
 }
 
 bool PolicyEngine::authorize(const RequestContext& t_ctx) const {
-    std::shared_ptr<const RuleTable> tbl = active_table_.load();
-    return tbl ? tbl->authorize(t_ctx) : false;
+    if (t_ctx.identity_status == sgrn::common::IdentityStatus::Invalid ||
+        t_ctx.identity_status == sgrn::common::IdentityStatus::Unavailable) {
+        return false;
+    }
+
+    std::shared_ptr<const CompiledPolicy> policy = active_policy_.load();
+    if (!policy) {
+        return false;
+    }
+
+    if (policy->authorize_fn && policy->table.size() == 0) {
+        return policy->callBoolFn(policy->authorize_fn, policy->authorize_arity, t_ctx);
+    }
+
+    RuleTable::PredicateEvalFn eval_fn;
+    if (!policy->predicates.empty()) {
+        eval_fn = [&policy](const std::string& t_fn_name, const RequestContext& t_rctx) -> bool {
+            const auto it = policy->predicates.find(t_fn_name);
+            if (it == policy->predicates.end()) {
+                return false;
+            }
+            return policy->callBoolFn(it->second, 0, t_rctx);
+        };
+    }
+
+    const bool table_ok = policy->table.authorize(t_ctx, eval_fn);
+    if (!table_ok) {
+        return false;
+    }
+    if (policy->authorize_fn) {
+        return policy->callBoolFn(policy->authorize_fn, policy->authorize_arity, t_ctx);
+    }
+    return true;
 }
 
 std::size_t PolicyEngine::ruleCount() const {
-    std::shared_ptr<const RuleTable> tbl = active_table_.load();
-    return tbl ? tbl->size() : 0;
+    std::shared_ptr<const CompiledPolicy> policy = active_policy_.load();
+    return policy ? policy->table.size() : 0;
 }
 
 std::string PolicyEngine::policyToJson() const {
-    std::shared_ptr<const RuleTable> tbl = active_table_.load();
-    if (!tbl)
+    std::shared_ptr<const CompiledPolicy> policy = active_policy_.load();
+    if (!policy)
         return "{\"rules\":[]}";
-    return tbl->toJson();
+    return policy->table.toJson();
 }
 
 // Helper: convert a CidrMatcher back to "x.x.x.x/n" string.
@@ -408,24 +722,6 @@ static std::string cidrToString(const CidrMatcher& t_c) {
     if (bits == 32)
         return buf; // bare IP
     return fmt::format("{}/{}", buf, bits);
-}
-
-static const char* protocolName(Protocol t_p) {
-    switch (t_p) {
-        case Protocol::S7:
-            return "S7";
-        case Protocol::HTTP:
-            return "HTTP";
-        case Protocol::WebSocket:
-            return "WebSocket";
-        case Protocol::Modbus:
-            return "Modbus";
-        case Protocol::OpcUA:
-            return "OPC-UA";
-        case Protocol::EthernetIP:
-            return "EtherNet/IP";
-    }
-    return "Unknown";
 }
 
 std::string RuleTable::toJson() const {

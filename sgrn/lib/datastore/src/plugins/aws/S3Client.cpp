@@ -19,14 +19,14 @@
 #include <thread>
 
 #ifdef DEBUG_PLUGIN_AWS_S3
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("S3Client", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("S3Client", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #endif
 
-#define INFO_LOG(msg, ...) SGRN_INFO("S3Client", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("S3Client", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("S3Client", msg __VA_OPT__(, ) __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("S3Client", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("S3Client", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("S3Client", __VA_ARGS__)
 
 namespace sgrn::datastore::plugins::aws
 {

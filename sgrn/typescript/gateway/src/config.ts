@@ -47,9 +47,25 @@ export function ws(path: string): string {
     };
     if (win.__SGRN_WS_PORT__) {
       const hostname = locationLike?.hostname ?? "localhost";
-      return `${scheme}://${hostname}:${win.__SGRN_WS_PORT__}${path}`;
+      const token =
+        sessionStorage.getItem("SGRN-TOKEN") ||
+        localStorage.getItem("SGRN-TOKEN");
+      const separator = path.includes("?") ? "&" : "?";
+      const authQuery = token
+        ? `${separator}token=${encodeURIComponent(token)}`
+        : "";
+      return `${scheme}://${hostname}:${win.__SGRN_WS_PORT__}${path}${authQuery}`;
     }
   }
   const host = locationLike?.host ?? "localhost";
-  return `${scheme}://${host}${getBasePath()}${path}`;
+  const token =
+    typeof window !== "undefined"
+      ? sessionStorage.getItem("SGRN-TOKEN") ||
+        localStorage.getItem("SGRN-TOKEN")
+      : null;
+  const separator = path.includes("?") ? "&" : "?";
+  const authQuery = token
+    ? `${separator}token=${encodeURIComponent(token)}`
+    : "";
+  return `${scheme}://${host}${getBasePath()}${path}${authQuery}`;
 }

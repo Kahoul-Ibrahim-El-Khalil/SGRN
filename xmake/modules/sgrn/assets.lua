@@ -137,7 +137,7 @@ local function _embed(name, opt)
     return outdir
 end
 
-local function _web_bundle(name, opt)
+local function _web_build(name, opt)
     local dist_dir = path.join(opt.web_dir, opt.dist_subdir)
     if config.get("web") ~= false then
         _bun_install(name, opt.web_dir, gendir(opt.out[1]), opt.lockfiles)
@@ -153,6 +153,12 @@ local function _web_bundle(name, opt)
                "[sgrn/assets] --web=n but " .. dist_dir .. " has no build output")
     end
 
+    return dist_dir
+end
+
+local function _web_bundle(name, opt)
+    local dist_dir = _web_build(name, opt)
+
     return _embed(name .. "-headers", {
         out            = opt.out,
         srcdir         = dist_dir,
@@ -162,6 +168,69 @@ local function _web_bundle(name, opt)
         kind           = "web",
         level          = 22,
         virtual_prefix = "/",
+    })
+end
+
+-- Build the prompt web product for supervisor deployment. Vite assembles the
+-- React sources into build/, then xmake compresses that output into a header;
+-- `sgrn install` extracts it to <data-dir>/prompt/dashboard for the Python
+-- prompt service and Nginx's /sgrn/prompt/ route.
+function prompt_dashboard()
+    local src = _root("sgrn", "web", "prompt")
+    local dist_dir = _web_build("prompt-dashboard", {
+        web_dir       = src,
+        dist_subdir   = "build",
+        out           = {"prompt", "dashboard"},
+        build_comment = "building React prompt dashboard -> build/ via bun + vite",
+        lockfiles     = {path.join(src, "package.json"), path.join(src, "bun.lock")},
+        config_files  = {
+            "index.html", "vite.config.ts", "package.json",
+            "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json",
+        },
+    })
+    return _embed("prompt-dashboard-headers", {
+        out            = {"prompt", "dashboard"},
+        srcdir         = dist_dir,
+        master         = "prompt_web_assets.hpp",
+        comment        = "compressing prompt dashboard assets for supervisor deployment",
+        namespace      = "sgrn::deployment::assets::prompt_dashboard",
+        kind           = "web",
+        level          = 22,
+        virtual_prefix = "/",
+    })
+end
+
+-- Python service sources are deployment assets, not host-side prerequisites.
+-- The supervisor extracts these compressed files into the selected data root
+-- before creating the service virtual environments.
+function python_runtime()
+    return _embed("python-runtime", {
+        out            = {"sgrn", "python"},
+        srcdir         = _root("sgrn", "python"),
+        master         = "python_assets.hpp",
+        comment        = "[sgrn] compressing Python service sources",
+        namespace      = "sgrn::deployment::assets::python",
+        kind           = "other",
+        extensions     = {".py", ".toml", ".md"},
+        -- Tests belong to the host-side Python test workflow, not to the
+        -- deployed runtime extracted by the supervisor.
+        exclude        = {"__pycache__/", ".egg-info/", "tests/"},
+        level          = 22
+    })
+end
+
+-- Standalone React control-plane front served by sgrn-platform.
+function platform_dashboard()
+    local src = _root("sgrn", "web", "platform")
+    return _web_bundle("platform-dashboard", {
+        web_dir = src,
+        dist_subdir = "build",
+        out = {"platform", "dashboard"},
+        namespace = "sgrn::deployment::assets::platform_dashboard",
+        build_comment = "building React platform dashboard -> build/ via bun + vite",
+        embed_comment = "[sgrn] compressing platform dashboard assets",
+        lockfiles = {path.join(src, "package.json")},
+        config_files = {"index.html", "vite.config.ts", "package.json", "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json"},
     })
 end
 
@@ -231,7 +300,7 @@ function datastore_config()
         comment = "[datastore] compressing default configurations",
         namespace = "sgrn::datastore::assets::config",
         kind = "config",
-        extensions = {".json", ".conf", ".service"},
+        extensions = {".json", ".conf", ".service", ".timer", ".toml"},
         exclude = {"compile_commands.json", "endpoints.json",
                    "fastcgi.conf", "fastcgi-php.conf", "snakeoil.conf"},
         level = 22

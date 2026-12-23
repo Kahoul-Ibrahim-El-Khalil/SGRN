@@ -46,6 +46,11 @@ gateway-state/
 # ── Python ─────────────────────────────────────────────────────────────────
 *.pyc
 __pycache__/
+*.egg-info/
+
+# ── Prompt service runtime state ─────────────────────────────────────────────
+sgrn/python/prompt/sgrn_proposals.sqlite3*
+sgrn/python/prompt/sgrn_vectors.json
 
 # ── Local environment files ──────────────────────────────────────────────────
 .env

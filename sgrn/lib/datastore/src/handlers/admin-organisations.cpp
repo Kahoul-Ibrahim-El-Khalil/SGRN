@@ -3,6 +3,7 @@
 #include "admin-common.hpp"
 
 #include <sgrn/datastore/core/orm-glaze.hpp>
+#include <sgrn/datastore/services/password-policy.hpp>
 #include <optional>
 #include <string>
 
@@ -164,9 +165,10 @@ Task<HttpResponsePtr> AdminApiHandler::handleCreateOrganisation(HttpRequestPtr t
             if (!validateRegisterUserPayload(probe, verr)) {
                 co_return createTypedResponse(BackendErrorResponse{verr, k400BadRequest, "AdminApi"});
             }
-            if (!admin_password.has_value() || admin_password->size() < 12) {
+            if (!admin_password.has_value() ||
+                (admin_password.has_value() && sgrn::datastore::auth::validatePassword(*admin_password, a.email).has_value())) {
                 co_return createTypedResponse(
-                    BackendErrorResponse{"Initial admin password must be at least 12 characters", k400BadRequest, "AdminApi"});
+                    BackendErrorResponse{"Initial admin password does not meet the password policy", k400BadRequest, "AdminApi"});
             }
         }
 

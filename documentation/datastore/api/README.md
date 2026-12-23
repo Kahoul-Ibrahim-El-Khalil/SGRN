@@ -23,16 +23,16 @@ All SGRN Datastore HTTP endpoints are served natively by Drogon (C++23) under `/
 
 Routes are protected by composable Drogon filters:
 
-| Filter                       | Token Type                 | Scope                                                                                    |
-| :--------------------------- | :------------------------- | :--------------------------------------------------------------------------------------- |
-| _(none)_                     | Public                     | Sign-in, `/api/v1/storage/info`, `/api/v1/query/organisations`, `/api/v1/query/statuses` |
-| `UserAuthFilter`             | User UUID session token    | Authenticated human user (`Authorization: Bearer <uuid>`)                                |
-| `AutomatedServiceAuthFilter` | Service UUID session token | Authenticated machine client (`Authorization: Bearer <uuid>`)                            |
-| `OrgAdminFilter`             | User session token         | Requires `admin_level >= 2` (organisation-scoped)                                        |
-| `PlatformAdminFilter`        | User session token         | Requires `admin_level == 3` (fleet-wide)                                                 |
-| `IndexingAuthFilter`         | User session token         | Indexing permissions / admin                                                             |
-| `SearchAuthFilter`           | User session token         | Search permissions / admin                                                               |
-| `DecompressionFilter`        | Any                        | Transparently decompresses `Content-Encoding: zstd` request bodies                       |
+| Filter                       | Token Type                 | Scope                                                              |
+| :--------------------------- | :------------------------- | :----------------------------------------------------------------- |
+| _(none)_                     | Public                     | Sign-in, `/api/v1/storage/info`                                    |
+| `UserAuthFilter`             | User UUID session token    | Authenticated human user (`Authorization: Bearer <uuid>`)          |
+| `AutomatedServiceAuthFilter` | Service UUID session token | Authenticated machine client (`Authorization: Bearer <uuid>`)      |
+| `OrgAdminFilter`             | User session token         | Requires `admin_level >= 2` (organisation-scoped)                  |
+| `PlatformAdminFilter`        | User session token         | Requires `admin_level == 3` (fleet-wide)                           |
+| `IndexingAuthFilter`         | User session token         | Indexing permissions / admin                                       |
+| `SearchAuthFilter`           | User session token         | Search permissions / admin                                         |
+| `DecompressionFilter`        | Any                        | Transparently decompresses `Content-Encoding: zstd` request bodies |
 
 ## Rate Limiting
 
@@ -48,6 +48,7 @@ Exceeding a bucket returns `429 Too Many Requests`.
 ## API Reference Sections
 
 - [Authentication API](authentication.md)
+- [API Quick Start](quickstart.md)
 - [Storage & Resumable Transfers API](storage.md)
 - [Drive API](drive.md)
 - [Versioning API](versioning.md)

@@ -28,10 +28,10 @@
 #include <unordered_set>
 
 #ifdef DEBUG_STORAGE_HANDLER
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("StorageHandler", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("StorageHandler", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("StorageHandler", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("StorageHandler", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)
@@ -287,6 +287,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
             // Ciphertext must NEVER share the content-addressed "uploads/<hash>/" namespace.
             final_obj_key = "enc/" + upload_id + "/0";
 
+            // co_return above guarantees key_store is non-null; cppcheck does not model co_return control flow.
+            // cppcheck-suppress nullPointerRedundantCheck
             Result<sgrn::utils::crypto::KeyRecord> pending_res = key_store->createPending(final_obj_key);
             CO_RETURN_IF(pending_res.hasError(),
                 createTypedResponse(BackendErrorResponse{"Failed to create key record: " + pending_res.error(), k500InternalServerError}));
@@ -383,6 +385,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
             int32_t part_idx = 0;
             for (const auto& [old_seg_idx, old_obj_id] : existing_segs) {
                 const std::string prov_key = "pending/" + upload_id + "/" + std::to_string(old_seg_idx);
+                // final_keys has one entry per existing_segs element; part_idx increments once per iteration.
+                // cppcheck-suppress containerOutOfBounds
                 const std::string& final_key = final_keys[static_cast<size_t>(part_idx)];
 
                 int64_t final_obj_id = 0;
@@ -418,6 +422,13 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
         // -- 7. Write DB records (only after all S3 operations confirmed)
         const std::string virtual_file_path = buildVirtualFilePath(target_path, filename);
 
+        // Resolve organisation from session claims for domain scoping
+        std::string owner_org;
+        {
+            const auto& claims = tsp_req->attributes()->get<::sgrn::datastore::auth::SessionClaims>("session_claims");
+            owner_org = claims.user.organisation;
+        }
+
         Result<std::optional<int64_t>, BackendError> dir_res = co_await services::storage::helpers::resolveDirectoryPath(
             db, owner_user, owner_service, owner_session, virtual_file_path, domain_str);
         std::optional<int64_t> directory_id = (dir_res.hasValue() && dir_res.value().has_value()) ? dir_res.value() : std::nullopt;
@@ -425,7 +436,7 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
         Result<int64_t, BackendError> file_res =
             co_await services::storage::helpers::insertFile(db, filename, final_segments[0].second, owner_user, owner_service,
                 owner_session, ext, directory_id, domain_str, is_encrypted ? std::optional<std::string>(final_key_id) : std::nullopt,
-                is_encrypted, services::storage::currentStorageConfig().versioning_enabled);
+                is_encrypted, services::storage::currentStorageConfig().versioning_enabled, owner_org);
         if (file_res.hasError()) {
             if (is_encrypted)
                 co_await rollbackEncryptedUpload(s3, db, bucket, final_obj_key, final_key_id, final_segments[0].second, std::nullopt);
@@ -442,6 +453,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
                 co_await rollbackEncryptedUpload(s3, db, bucket, final_obj_key, final_key_id, final_segments[0].second, file_id);
                 co_return createTypedResponse(BackendErrorResponse{"Key store is not initialized", k500InternalServerError});
             }
+            // co_return above guarantees ks is non-null; cppcheck does not model co_return control flow.
+            // cppcheck-suppress nullPointerRedundantCheck
             Result<void> act_res = ks->activate(final_key_id, std::to_string(file_id));
             if (act_res.hasError()) {
                 // A file whose key never activates is undecryptable: do not leave it behind.

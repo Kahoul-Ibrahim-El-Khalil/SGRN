@@ -170,7 +170,7 @@ int main() {
     CHECK(load.has_value());
 
     // ── Numeric + bool byte ──────────────────────────────────────────────────
-    const auto num = seeded(mem, 101, 0, 8);
+    const auto num = seeded(mem, 101, 0, 10);
     if (!num.empty()) {
         // All three Bools share byte 0 and all survive: bit0 (TRUE) + bit2 ("1")
         // set, bit3 (FALSE) clear → 0b0000_0101.

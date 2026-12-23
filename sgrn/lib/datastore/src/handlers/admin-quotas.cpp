@@ -92,8 +92,10 @@ QuotaPatch buildQuotaPatch(const QuotaUpdateRequest& req, std::size_t t_column_c
 // Scope to the caller's organisation unless platform admin; soft-deleted rows
 // are never updated. One audit row per successful update; missing and
 // other-tenant targets produce the identical error (no tenant enumeration).
-Task<HttpResponsePtr> applyQuotaUpdate(HttpRequestPtr tsp_req, const char* t_table, const char* t_key_column, std::string t_key_value,
-    bool t_org_scoped, bool t_soft_deletable, const char* t_target_type, std::size_t t_column_count) {
+Task<HttpResponsePtr> applyQuotaUpdate(HttpRequestPtr tsp_req, const char* t_table, const char* t_key_column,
+    // Coroutine parameters are copied into the coroutine frame and must own their storage across suspension.
+    // cppcheck-suppress passedByValue
+    std::string t_key_value, bool t_org_scoped, bool t_soft_deletable, const char* t_target_type, std::size_t t_column_count) {
     const detail::RequestContext ctx = detail::requestContext(tsp_req);
     Result<QuotaUpdateRequest, std::string> req_res = parseTypedRequest<QuotaUpdateRequest>(tsp_req);
 

@@ -199,8 +199,8 @@ void generateSystemdServices(const std::string& t_base_dir, const std::function<
     fs::path systemd_out_dir = fs::path(t_base_dir) / "systemd";
     fs::create_directories(systemd_out_dir);
 
-    static constexpr std::string_view kSystemdServices[] = {
-        "SGRN-datastore.service", "SGRN-garage.service", "SGRN-nginx.service", "sgrn.service"};
+    static constexpr std::string_view kSystemdServices[] = {"SGRN-datastore.service", "SGRN-garage.service", "SGRN-nginx.service",
+        "SGRN-platform.service", "SGRN-prompt.service", "SGRN-semantic-index.service", "SGRN-semantic-index.timer", "sgrn.service"};
 
     for (const std::string_view svc : kSystemdServices) {
         std::string vp = std::string("systemd/") + std::string(svc);

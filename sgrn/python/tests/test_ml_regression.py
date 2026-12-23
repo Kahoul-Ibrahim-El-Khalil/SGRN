@@ -14,8 +14,7 @@ import tempfile
 import unittest
 import warnings
 
-repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(repo_root, "sgrn", "python"))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import numpy as np
 
@@ -391,7 +390,7 @@ class TestStreaming(unittest.TestCase):
         self.assertIn(out["detector"].detect(probe, ctx)["state"],
                       ("normal", "uncertain", "abnormal"))
 
-    @unittest.skipUnless(HAS_ZSTD, "zstandard not installed")
+    @unittest.skipUnless(HAS_ZSTD and HAS_PANDAS, "zstandard and pandas not installed")
     def test_binary_endianness_and_dtl(self):
         import struct
         import zlib

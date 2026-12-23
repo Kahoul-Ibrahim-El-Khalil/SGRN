@@ -50,6 +50,10 @@ public:
     // Evicts token from local RAM cache
     void evictLocal(const std::string& token);
 
+    // Test-only helper: seeds an active session into the in-process RAM cache
+    // without requiring a live PostgreSQL connection.
+    void seedCacheForTest(const std::string& token, const ::sgrn::datastore::auth::SessionClaims& claims);
+
     // Pre-loads all active session tokens into RAM set + all public automated
     // service tokens into a sorted vector (for O(log n) binary-search rejection)
     drogon::Task<void> loadActiveTokens();

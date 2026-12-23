@@ -522,8 +522,15 @@ private:
 
     /// Substitute ${POSTGRES_*} placeholders (roles.sql wires the role password).
     bool exec(std::string t_sql) {
-        for (std::pair<const char*, const std::string*> sub : {std::pair{"${POSTGRES_DB}", &m_subst.POSTGRES_DB},
-                 std::pair{"${POSTGRES_USER}", &m_subst.POSTGRES_USER}, std::pair{"${POSTGRES_PASSWORD}", &m_subst.POSTGRES_PASSWORD}}) {
+        // Existing datastore integration tests intentionally depend on the
+        // deterministic fixture services. Production bootstrap uses 0; the
+        // disposable test fixture uses 1 explicitly.
+        const std::string dev_install = "1";
+        for (std::pair<const char*, const std::string*> sub :
+            {std::pair<const char*, const std::string*>{"${POSTGRES_DB}", &m_subst.POSTGRES_DB},
+                std::pair<const char*, const std::string*>{"${POSTGRES_USER}", &m_subst.POSTGRES_USER},
+                std::pair<const char*, const std::string*>{"${POSTGRES_PASSWORD}", &m_subst.POSTGRES_PASSWORD},
+                std::pair<const char*, const std::string*>{"${SGRN_DEV_INSTALL}", &dev_install}}) {
             std::size_t at;
             while ((at = t_sql.find(sub.first)) != std::string::npos)
                 t_sql.replace(at, std::strlen(sub.first), *sub.second);

@@ -130,14 +130,14 @@ private:
     using QueryParameters = std::vector<std::pair<std::string, std::string>>;
 
     struct S3Request {
-        drogon::HttpMethod method;
-        std::string_view bucket;
-        std::string_view key;
+        drogon::HttpMethod method{drogon::Get};
+        std::string_view bucket{};
+        std::string_view key{};
         const QueryParameters& query_params;
-        std::map<std::string, std::string> extra_headers;
-        std::string body;
-        bool should_preserve_body_for_retry;
-        double timeout;
+        std::map<std::string, std::string> extra_headers{};
+        std::string body{};
+        bool should_preserve_body_for_retry{false};
+        double timeout{0.0};
     };
 
     S3Response performRequestOnce(S3Request t_request);

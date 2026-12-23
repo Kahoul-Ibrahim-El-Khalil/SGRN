@@ -2,6 +2,7 @@
 /*sgrn/gateway/adapters/http/http.cpp*/
 #include <fmt/core.h>
 #include <sgrn/common/path-utils.hpp>
+#include <sgrn/debug.hpp>
 #include <sgrn/gateway/adapters/http.hpp>
 #include <sgrn/gateway/adapters/rate-limit.hpp>
 #include <sgrn/gateway/common/SecurityHelper.hpp>
@@ -11,8 +12,10 @@
 #include <sgrn/gateway/twin/PlcMemory.hpp>
 #include <sgrn/gateway/twin/TypeDictionary.hpp>
 #include <sgrn/scl/schema/PlcSchemaStore.hpp>
+#include <sgrn/utils/hashing.hpp>
 #include <sgrn/utils/json-serialization.hpp>
 #include <chrono>
+#include <openssl/crypto.h>
 
 using sgrn::gateway::common::SecurityHelper;
 namespace sgrn::gateway::adapters
@@ -288,11 +291,21 @@ void HttpAdapter::registerRoutes(GatewayApp& t_app) {
         .methods("GET"_method, "OPTIONS"_method)(
             [serve](const crow::request& t_req) { return serve(t_req, "", &HttpAdapter::handleGetEndpoints); });
 
-    // ── Security policy introspection ────────────────────────────────────────
+    // ── Security policy & identity introspection ─────────────────────────────
     CROW_ROUTE(t_app, "/api/policy")
         .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
         .methods("GET"_method, "OPTIONS"_method)(
             [serve](const crow::request& t_req) { return serve(t_req, "", &HttpAdapter::handleGetPolicy); });
+
+    CROW_ROUTE(t_app, "/api/identity/me")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("GET"_method, "OPTIONS"_method)(
+            [serve](const crow::request& t_req) { return serve(t_req, "", &HttpAdapter::handleGetIdentityMe); });
+
+    CROW_ROUTE(t_app, "/api/identity/webhook")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("POST"_method, "OPTIONS"_method)(
+            [serve](const crow::request& t_req) { return serve(t_req, "", &HttpAdapter::handleIdentityWebhook); });
 
     // ── Replay pacing (sgrn_replay only; handlers 404 without control) ──────
     CROW_ROUTE(t_app, "/replay/status")
@@ -403,13 +416,143 @@ void HttpAdapter::handlePostReplayResume(const http::HttpRequest& t_req, http::H
     handleGetReplayStatus(t_req, t_res);
 }
 
-// ── ACL helper — delegates to the shared SecurityHelper ─────────────────────
+// ── Identity, ACL & Audit helpers ───────────────────────────────────────────
+
+const sgrn::common::IdentityLookup* HttpAdapter::resolveRequestIdentity(const http::HttpRequest& t_req) const {
+    if (!security_manager_) {
+        return nullptr;
+    }
+    if (!t_req.resolved_identity.has_value()) {
+        t_req.resolved_identity = security_manager_->resolveIdentity(t_req.bearerToken());
+    }
+    return &(*t_req.resolved_identity);
+}
+
+int HttpAdapter::authFailureStatus(const http::HttpRequest& t_req) const {
+    if (t_req.resolved_identity.has_value()) {
+        if (t_req.resolved_identity->status == sgrn::common::IdentityStatus::Invalid) {
+            return 401;
+        }
+        if (t_req.resolved_identity->status == sgrn::common::IdentityStatus::Unavailable) {
+            return 503;
+        }
+    }
+    return 403;
+}
+
+void HttpAdapter::logWriteIdentity(const http::HttpRequest& t_req, const std::string& t_target) const {
+    const auto* ident = resolveRequestIdentity(t_req);
+    const std::string actor = sgrn::common::formatIdentityForLog(ident, t_req.remote_ip);
+    SGRN_INFO_LOG("[write] {} target={}", actor, t_target);
+    if (refs_.db) {
+        (void)refs_.db->logEvent("write", t_req.remote_ip, actor + " target=" + t_target);
+    }
+}
+
+void HttpAdapter::handleGetIdentityMe(const http::HttpRequest& t_req, http::HttpResponse& t_res) {
+    const std::string provider =
+        (security_manager_ && security_manager_->identityProvider()) ? security_manager_->identityProvider()->providerName() : "local";
+    const auto* lookup = resolveRequestIdentity(t_req);
+    const auto status = lookup ? lookup->status : sgrn::common::IdentityStatus::Anonymous;
+
+    if (status == sgrn::common::IdentityStatus::Invalid) {
+        t_res.status = 401;
+        setJsonError(t_res, "invalid or expired token");
+        return;
+    }
+    if (status == sgrn::common::IdentityStatus::Unavailable) {
+        t_res.status = 503;
+        setJsonError(t_res, "identity provider unavailable");
+        return;
+    }
+
+    sgrn::json::dom::StringBuffer sb;
+    sgrn::json::dom::Writer<sgrn::json::dom::StringBuffer> w(sb);
+    w.startObject();
+    w.key("provider");
+    w.string(provider.c_str());
+    w.key("authenticated");
+    const bool authed = lookup && lookup->identity.has_value() && lookup->identity->authenticated;
+    w.boolean(authed);
+    if (authed) {
+        const auto& id = *lookup->identity;
+        w.key("id");
+        w.int32(id.id);
+        w.key("email");
+        w.string(id.email.c_str());
+        w.key("organisation");
+        w.string(id.organisation.c_str());
+        w.key("domain");
+        w.string(id.domain.c_str());
+        w.key("admin_level");
+        w.int32(id.admin_level);
+        w.key("is_platform_admin");
+        w.boolean(id.is_platform_admin);
+        w.key("actor_type");
+        w.string(id.actor_type.c_str());
+        w.key("expires_at");
+        w.string(id.expires_at.c_str());
+    }
+    w.endObject();
+    t_res.set_content(sb.getString(), "application/json");
+}
+
+void HttpAdapter::handleIdentityWebhook(const http::HttpRequest& t_req, http::HttpResponse& t_res) {
+    if (!security_manager_ || !security_manager_->identityProvider() ||
+        security_manager_->identityProvider()->providerName() != "datastore") {
+        t_res.status = 404;
+        setJsonError(t_res, "identity webhook unavailable in local mode");
+        return;
+    }
+
+    if (!webhook_secret_.empty()) {
+        const std::string sig = t_req.get_header_value("X-SGRN-Signature");
+        const auto expected = sgrn::utils::computeHmacSha256(webhook_secret_, t_req.body, sgrn::utils::HashEncoding::hex);
+        if (sig.empty() || expected.hasError() || sig.size() != expected.value().size() ||
+            CRYPTO_memcmp(sig.data(), expected.value().data(), sig.size()) != 0) {
+            t_res.status = 401;
+            setJsonError(t_res, "invalid webhook signature");
+            return;
+        }
+    }
+
+    sgrn::json::dom::Document doc;
+    if (doc.parse(t_req.body.c_str()).hasParseError() || !doc.is_object()) {
+        t_res.status = 400;
+        setJsonError(t_res, "expected JSON webhook envelope");
+        return;
+    }
+
+    std::string event;
+    if (doc.hasMember("event") && doc["event"].is_string()) {
+        event = doc["event"].getString();
+    } else if (const std::string hdr_ev = t_req.get_header_value("X-SGRN-Event"); !hdr_ev.empty()) {
+        event = hdr_ev;
+    }
+
+    std::string token;
+    if (doc.hasMember("data") && doc["data"].is_object() && doc["data"].hasMember("token") && doc["data"]["token"].is_string()) {
+        token = doc["data"]["token"].getString();
+    } else if (doc.hasMember("token") && doc["token"].is_string()) {
+        token = doc["token"].getString();
+    }
+
+    if ((event == "user.signout" || event == "service.signout") && !token.empty()) {
+        security_manager_->evictIdentity(token);
+        if (on_token_revoked_) {
+            on_token_revoked_(token);
+        }
+        SGRN_INFO_LOG("[identity] Evicted token via '{}' webhook", event);
+    }
+
+    t_res.set_content(R"({"ok":true})", "application/json");
+}
+
 bool HttpAdapter::isAuthorized(const http::HttpRequest& t_req, std::optional<uint16_t> t_db_number) const {
     RETURN_IF(!security_manager_, true);
 
-    // SecurityHelper does not forward headers for connection-auth; call the
-    // manager directly to preserve the header-names parameter.
-    return security_manager_->authorizeHttp(t_req.remote_ip, t_req.get_header_value("Origin"), t_req.headerNames(), t_db_number);
+    const auto* ident = resolveRequestIdentity(t_req);
+    return security_manager_->authorizeHttp(t_req.remote_ip, t_req.get_header_value("Origin"), t_req.headerNames(), t_db_number, ident);
 }
 
 bool HttpAdapter::isAuthorizedField(
@@ -424,16 +567,17 @@ bool HttpAdapter::isAuthorizedField(
     }
     RETURN_IF(!security_manager_, true);
 
+    const auto* ident = resolveRequestIdentity(t_req);
     std::vector<std::string> header_names = t_req.headerNames();
     std::string client_ip = t_req.remote_ip;
     std::string origin = t_req.get_header_value("Origin");
 
     // Delegate to the shared SecurityHelper for field-level read/write auth.
     // This keeps the authorization semantics consistent with the WebSocket facade.
-    auto res = t_is_write ? SecurityHelper::authorizeWrite(
-                                *security_manager_, security::Protocol::HTTP, client_ip, t_db_number, t_field_path, origin, header_names)
-                          : SecurityHelper::authorizeRead(
-                                *security_manager_, security::Protocol::HTTP, client_ip, t_db_number, t_field_path, origin, header_names);
+    auto res = t_is_write ? SecurityHelper::authorizeWrite(*security_manager_, security::Protocol::HTTP, client_ip, t_db_number,
+                                t_field_path, origin, header_names, ident)
+                          : SecurityHelper::authorizeRead(*security_manager_, security::Protocol::HTTP, client_ip, t_db_number,
+                                t_field_path, origin, header_names, ident);
     return !res.hasError();
 }
 

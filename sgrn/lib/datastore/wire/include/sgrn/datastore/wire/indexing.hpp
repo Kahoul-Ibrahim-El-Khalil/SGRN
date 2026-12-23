@@ -41,6 +41,13 @@ struct IndexedDocumentSummary {
     std::optional<std::string> extracted_at{};
     std::optional<std::string> extraction_error{};
     int64_t text_length{0};
+    std::string semantic_status{"pending"};
+    std::optional<std::string> semantic_indexer_version{};
+    std::optional<std::string> semantic_chunker{};
+    std::optional<std::string> semantic_embedding_model{};
+    int32_t semantic_chunk_count{0};
+    std::optional<std::string> semantic_indexed_at{};
+    std::optional<std::string> semantic_error{};
 };
 
 struct BootstrapResult {
@@ -75,7 +82,8 @@ struct SearchRequest {
     std::optional<std::string> path_prefix{};
     std::optional<int64_t> file_id{};
     std::optional<std::string> extension{};
-    std::string mode{"fts"}; // "fts" | "trigram"
+    std::string mode{"fts"};                // "fts" | "trigram" | "semantic" | "hybrid"
+    std::optional<std::string> embedding{}; // pgvector literal supplied by an embedding service
     int32_t limit{20};
     int32_t offset{0};
 };
@@ -89,10 +97,18 @@ struct SearchHit {
     std::optional<std::string> mime_type{};
     std::optional<std::string> extension{};
     int64_t original_size{0};
+    int64_t chunk_id{0};
+    int32_t chunk_index{0};
     double rank{0.0};
     std::string snippet{};
     std::optional<std::string> extracted_at{};
     int64_t total_hits{0};
+    std::string retrieval_method{}; // full_text | fuzzy_trigram | semantic_vector
+    std::optional<std::string> extractor_version{};
+    std::string semantic_status{"pending"};
+    std::optional<std::string> semantic_embedding_model{};
+    int32_t semantic_chunk_count{0};
+    std::optional<std::string> semantic_indexed_at{};
 };
 
 struct SearchResponse {

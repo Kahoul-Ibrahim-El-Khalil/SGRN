@@ -18,18 +18,24 @@ public:
     drogon::Task<drogon::HttpResponsePtr> handleSearch(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleSearchPost(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleGetDocument(drogon::HttpRequestPtr tsp_req);
+    drogon::Task<drogon::HttpResponsePtr> handleGetChunk(drogon::HttpRequestPtr tsp_req);
+    drogon::Task<drogon::HttpResponsePtr> handleGetChunks(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleDownloadOriginal(drogon::HttpRequestPtr tsp_req);
     drogon::Task<drogon::HttpResponsePtr> handleExportAudit(drogon::HttpRequestPtr tsp_req);
 
 private:
     ::sgrn::datastore::services::search::SearchService search_service_;
 
-    inline static const std::array<IHandler<SearchApiHandler>::RouteConfig, 5> kRoutes = {{
+    inline static const std::array<IHandler<SearchApiHandler>::RouteConfig, 7> kRoutes = {{
         {"/api/v1/search", &SearchApiHandler::handleSearch, {drogon::Get},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::SearchAuthFilter"}},
         {"/api/v1/search", &SearchApiHandler::handleSearchPost, {drogon::Post},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::SearchAuthFilter"}},
         {"/api/v1/search/document", &SearchApiHandler::handleGetDocument, {drogon::Get},
+            {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::SearchAuthFilter"}},
+        {"/api/v1/search/chunk", &SearchApiHandler::handleGetChunk, {drogon::Get},
+            {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::SearchAuthFilter"}},
+        {"/api/v1/search/chunks", &SearchApiHandler::handleGetChunks, {drogon::Post},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::SearchAuthFilter"}},
         {"/api/v1/search/document/file", &SearchApiHandler::handleDownloadOriginal, {drogon::Get},
             {"sgrn::datastore::filters::UserAuthFilter", "sgrn::datastore::filters::SearchAuthFilter"}},

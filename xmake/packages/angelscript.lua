@@ -51,7 +51,7 @@ install(DIRECTORY %s/ DESTINATION include)
             path.join(addon, "scriptdictionary/scriptdictionary.cpp")
         }
 
-        local cxx = package:build_getenv("CXX") or os.getenv("CXX") or
+        local cxx = package:build_getenv("cxx") or os.getenv("CXX") or
                     (package:is_plat("linux") and "/usr/bin/g++") or "g++"
         local cxxflags = {"-std=c++11", "-fPIC", "-I" .. as_inc, "-I" .. addon}
         local objdir = path.join(package:buildir(), "addon_obj")
@@ -70,7 +70,7 @@ install(DIRECTORY %s/ DESTINATION include)
         local incdir = path.join(package:installdir(), "include")
         os.mkdir(libdir)
         os.mkdir(incdir)
-        local ar = package:build_getenv("AR") or os.getenv("AR") or "ar"
+        local ar = package:build_getenv("ar") or os.getenv("AR") or "ar"
         os.vrunv(ar, table.join({"rcs", path.join(libdir, "libangelscript_addons.a")}, addon_objs))
 
         -- Copy all headers into include/

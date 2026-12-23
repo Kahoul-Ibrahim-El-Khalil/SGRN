@@ -1,0 +1,53 @@
+[Unit]
+Description=SGRN Prompt Service
+After=network-online.target SGRN-datastore.service
+Wants=network-online.target
+
+[Service]
+User=${SGRN_USER}
+Group=${SGRN_USER}
+Type=simple
+WorkingDirectory=${SGRN_DATA_DIR}/prompt
+
+EnvironmentFile=-${SGRN_DATA_DIR}/prompt.env
+Environment="PATH=${SGRN_DATA_DIR}/venv/prompt/bin:/usr/bin:/bin"
+Environment="SGRN_PROMPT_HOST=127.0.0.1"
+Environment="SGRN_PROMPT_PORT=8099"
+Environment="SGRN_PROMPT_VSTORE_PATH=${SGRN_DATA_DIR}/prompt/sgrn_vectors.json"
+Environment="SGRN_PROMPT_PROPOSALS_DB=${SGRN_DATA_DIR}/prompt/sgrn_proposals.sqlite3"
+Environment="SGRN_PROMPT_DASHBOARD_DIR=${SGRN_DATA_DIR}/prompt/dashboard"
+Environment="SGRN_PROMPT_SEMANTIC_ENABLED_FILE=${SGRN_DATA_DIR}/var/semantic-enabled"
+
+ExecStartPre=/usr/bin/test -x ${SGRN_DATA_DIR}/venv/prompt/bin/sgrn-prompt
+ExecStart=${SGRN_DATA_DIR}/venv/prompt/bin/sgrn-prompt serve
+
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+LimitCORE=0
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+MemoryDenyWriteExecute=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ReadWritePaths=${SGRN_DATA_DIR}/prompt
+
+[Install]
+WantedBy=default.target

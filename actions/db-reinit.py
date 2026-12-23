@@ -8,7 +8,7 @@ sys.path.append(str(ROOT))
 
 from scripts.db import dbInit
 from scripts.config import PG_DATA_DIR
-import dev_env
+from scripts.common import getCondaPrefix
 
 def main():
     print("⚠️ [SGRN] RE-INITIALIZING DATABASE (Destructive!)...")
@@ -17,7 +17,7 @@ def main():
         print(f"🗑️  Removing existing data at {PG_DATA_DIR}...")
         shutil.rmtree(PG_DATA_DIR)
     
-    prefix = dev_env.get_conda_prefix("linux")
+    prefix = getCondaPrefix("linux")
     if dbInit(ROOT, prefix):
         print("✅ [SGRN] Database re-initialized.")
     else:

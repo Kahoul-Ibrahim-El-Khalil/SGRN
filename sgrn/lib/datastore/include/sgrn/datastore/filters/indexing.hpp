@@ -37,6 +37,7 @@ struct HydratedAccessContext {
     bool can_write_personal{true};
     bool can_delete_personal{true};
 
+    bool has_index_acl_deny{false};
     std::vector<int32_t> admin_domain_ids;
     std::vector<DomainPermissionGrant> domain_permissions;
 

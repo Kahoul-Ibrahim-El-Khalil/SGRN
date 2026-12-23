@@ -20,6 +20,10 @@
 #include <orm/models/storage/Objects.h>
 #include <random>
 
+struct DomainIdRow {
+    int64_t id{0};
+};
+
 namespace sgrn::datastore::services::storage
 {
 using namespace sgrn::datastore;
@@ -216,7 +220,7 @@ Task<Result<void, BackendError>> updateObjectChunking(drogon::orm::DbClientPtr t
 Task<Result<int64_t, BackendError>> insertFile(drogon::orm::DbClientPtr tsp_db_client, std::string t_name, int64_t t_object_id,
     std::optional<int32_t> t_user_id, std::optional<int32_t> t_automated_service_id, int64_t t_session_id, std::string t_extension,
     std::optional<int64_t> t_directory_id, std::string t_domain, std::optional<std::string> t_key_id, bool t_is_encrypted,
-    bool t_versioning_enabled) {
+    bool t_versioning_enabled, std::optional<std::string> t_organisation) {
     try {
         // A domain file belongs to the domain namespace, never to the
         // uploader's personal/service namespace.  Keeping the actor id here
@@ -238,19 +242,45 @@ Task<Result<int64_t, BackendError>> insertFile(drogon::orm::DbClientPtr tsp_db_c
                 stored_extension = *t_format->getExtension();
         }
 
+        // Resolve domain_id from domain label and organisation to prevent
+        // cross-scope leaks when two orgs share the same domain label.
+        struct DomainIdRow {
+            int64_t id;
+        };
+        std::optional<int64_t> domain_id_opt;
+        if (domain_scoped && t_organisation.has_value()) {
+            // Look up domain_id from core.domains using organisation and domain name
+            drogon::orm::Result dom_res = co_await tsp_db_client->execSqlCoro(
+                "SELECT id FROM core.domains WHERE name = $1 AND organisation = $2", t_domain, *t_organisation);
+            if (!dom_res.empty()) {
+                // Access the 'id' column from the first row directly.
+                // dom_res[0] is the first row, dom_res[0][0] is the first Field.
+                // Use the Field's conversion to get the int64 value.
+                const auto& first_field = dom_res[0][0];
+                if (!first_field.isNull()) {
+                    // Field can be converted to string via c_str(), or we can use the raw value
+                    domain_id_opt = std::stoll(first_field.c_str());
+                }
+            }
+        }
+
         // 1. Check if this logical file entry already exists in the destination
         std::optional<drogon::orm::Result> existing_res_opt;
 
         if (domain_scoped) {
+            // Use domain_id for organisation-scoped lookups instead of bare domain label
+            // to prevent cross-org leaks when two orgs share the same domain label.
+            int64_t did = domain_id_opt.has_value() ? domain_id_opt.value() : 0;
             if (t_directory_id.has_value()) {
-                existing_res_opt = co_await tsp_db_client->execSqlCoro("SELECT id, key_id, is_encrypted FROM storage.files "
-                                                                       "WHERE domain = $1 AND directory_id = $2 AND name = $3 FOR UPDATE",
-                    t_domain, *t_directory_id, t_name);
+                existing_res_opt =
+                    co_await tsp_db_client->execSqlCoro("SELECT id, key_id, is_encrypted FROM storage.files "
+                                                        "WHERE domain_id = $1 AND directory_id = $2 AND name = $3 FOR UPDATE",
+                        did, *t_directory_id, t_name);
             } else {
                 existing_res_opt =
                     co_await tsp_db_client->execSqlCoro("SELECT id, key_id, is_encrypted FROM storage.files "
-                                                        "WHERE domain = $1 AND directory_id IS NULL AND name = $2 FOR UPDATE",
-                        t_domain, t_name);
+                                                        "WHERE domain_id = $1 AND directory_id IS NULL AND name = $2 FOR UPDATE",
+                        did, t_name);
             }
         } else if (t_automated_service_id.has_value()) {
             if (t_directory_id.has_value()) {

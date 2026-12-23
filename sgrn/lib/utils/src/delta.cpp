@@ -112,6 +112,7 @@ Result<void, std::string> applyDelta(std::string_view t_base, std::string_view t
 
         RETURN_ERROR_IF(rc != 0 && in.pos == in_before && out.pos == out_before, "delta is truncated or larger than the expected size");
     }
+    RETURN_ERROR_IF(in.pos != in.size, "delta contains trailing data");
     RETURN_ERROR_IF(out.pos != t_expected_size, "reconstructed size does not match the recorded size");
 
     return {};

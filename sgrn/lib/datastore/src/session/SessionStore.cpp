@@ -11,6 +11,7 @@
 #include <sgrn/datastore/core/orm-glaze.hpp>
 #include <sgrn/datastore/filters/admin.hpp>
 #include <sgrn/datastore/services/WebhookService.hpp>
+#include <sgrn/utils/time.hpp>
 
 namespace sgrn::datastore::session
 {
@@ -23,8 +24,10 @@ static constexpr char kActiveSessionTokensQuery[] = "SELECT token::text AS token
                                                     "WHERE terminated_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())";
 static constexpr char kPublicServiceTokensQuery[] = "SELECT token::text AS token FROM core.automated_services "
                                                     "WHERE deleted_at IS NULL AND status = 'active'";
-static constexpr char kSessionDataQuery[] = "SELECT session_data FROM core.sessions WHERE token = $1::uuid AND terminated_at IS NULL "
-                                            "AND (expires_at IS NULL OR expires_at > NOW())";
+static constexpr char kSessionDataQuery[] =
+    "SELECT session_data, to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS expires_at "
+    "FROM core.sessions WHERE token = $1::uuid AND terminated_at IS NULL "
+    "AND (expires_at IS NULL OR expires_at > NOW())";
 
 struct TokenRow {
     std::optional<std::string> token;
@@ -32,7 +35,33 @@ struct TokenRow {
 
 struct SessionDataRow {
     std::optional<std::string> session_data;
+    std::optional<std::string> expires_at;
 };
+
+bool isExpiredIsoUtc(std::string_view t_expires_at) noexcept {
+    // Fixed-width UTC ISO-8601 ("YYYY-MM-DDTHH:MM:SSZ") compares lexicographically.
+    if (t_expires_at.size() != 20 || t_expires_at[10] != 'T' || t_expires_at.back() != 'Z') {
+        return false;
+    }
+    return t_expires_at <= sgrn::utils::time::iso8601Timestamp();
+}
+
+std::optional<::sgrn::datastore::auth::SessionClaims> parseSessionRow(const SessionDataRow& t_row) {
+    if (!t_row.session_data) {
+        return std::nullopt;
+    }
+    Result<::sgrn::datastore::auth::SessionClaims, ::sgrn::json::JsonError> claims_result =
+        ::sgrn::json::read<::sgrn::datastore::auth::SessionClaims>(*t_row.session_data);
+    if (claims_result.hasError()) {
+        LOG_ERROR << "SessionStore: failed to parse session_data JSONB into SessionClaims: " << claims_result.error().message;
+        return std::nullopt;
+    }
+    ::sgrn::datastore::auth::SessionClaims claims = std::move(claims_result).value();
+    if (claims.expires_at.empty() && t_row.expires_at && !t_row.expires_at->empty()) {
+        claims.expires_at = *t_row.expires_at;
+    }
+    return claims;
+}
 
 struct SessionNotificationRow {
     std::string action;
@@ -135,6 +164,11 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::getSes
         std::shared_lock lock(cache_mutex_);
         std::unordered_map<std::string, ::sgrn::datastore::auth::SessionClaims>::iterator it = ram_cache_.find(token);
         if (it != ram_cache_.end()) {
+            if (isExpiredIsoUtc(it->second.expires_at)) {
+                lock.unlock();
+                evictLocal(token);
+                co_return std::nullopt;
+            }
             if (idle_timeout_s > 0) {
                 const std::unordered_map<std::string, std::chrono::steady_clock::time_point>::const_iterator ls_it = last_seen_.find(token);
                 if (ls_it != last_seen_.end() &&
@@ -167,6 +201,10 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::getSes
     // 2. Cache miss: Query PostgreSQL core.sessions table
     try {
         drogon::orm::DbClientPtr db = drogon::app().getDbClient();
+        if (!db) {
+            // No database configured (standalone/unit-test): fail closed.
+            co_return std::nullopt;
+        }
         drogon::orm::Result result = co_await db->execSqlCoro(kSessionDataQuery, token);
 
         if (result.empty()) {
@@ -177,18 +215,8 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::getSes
         }
 
         const SessionDataRow row = sgrn::orm::fromRow<SessionDataRow, kSessionDataQuery>(result[0]);
-        if (!row.session_data) {
-            std::unique_lock lock(cache_mutex_);
-            negative_cache_[token] = {std::chrono::steady_clock::now() + std::chrono::seconds(60)};
-            co_return std::nullopt;
-        }
-
-        const std::string& raw_json = *row.session_data;
-        Result<::sgrn::datastore::auth::SessionClaims, ::sgrn::json::JsonError> claims_result =
-            ::sgrn::json::read<::sgrn::datastore::auth::SessionClaims>(raw_json);
-        if (claims_result.hasError()) {
-            LOG_ERROR << "SessionStore: failed to parse session_data JSONB into SessionClaims: " << claims_result.error().message;
-            // Negative cache it so we don't keep retrying the same bad data
+        std::optional<::sgrn::datastore::auth::SessionClaims> claims_opt = parseSessionRow(row);
+        if (!claims_opt) {
             std::unique_lock lock(cache_mutex_);
             negative_cache_[token] = {std::chrono::steady_clock::now() + std::chrono::seconds(60)};
             co_return std::nullopt;
@@ -198,9 +226,9 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::getSes
         std::unique_lock lock(cache_mutex_);
         negative_cache_.erase(token);
         active_tokens_.insert(token);
-        ram_cache_[token] = claims_result.value();
+        ram_cache_[token] = *claims_opt;
         last_seen_[token] = std::chrono::steady_clock::now();
-        co_return claims_result.value();
+        co_return *claims_opt;
     } catch (const std::exception& e) {
         LOG_ERROR << "SessionStore database error: " << e.what();
     }
@@ -241,8 +269,12 @@ void SessionStore::deregisterServiceToken(const std::string& token) {
 
 Task<bool> SessionStore::storeSession(
     const std::string& token, const ::sgrn::datastore::auth::SessionClaims& session_claims, int32_t user_id, int64_t ttl_seconds) {
+    ::sgrn::datastore::auth::SessionClaims claims = session_claims;
+    if (claims.expires_at.empty() && ttl_seconds > 0) {
+        claims.expires_at = sgrn::utils::time::iso8601Timestamp(sgrn::utils::time::nowMilliseconds() + ttl_seconds * 1000);
+    }
     // Serialize SessionClaims to JSON text via Glaze for PostgreSQL jsonb column.
-    Result<std::string, ::sgrn::json::JsonError> json_result = ::sgrn::json::write(session_claims);
+    Result<std::string, ::sgrn::json::JsonError> json_result = ::sgrn::json::write(claims);
     if (json_result.hasError()) {
         LOG_ERROR << "SessionStore: failed to serialize SessionClaims to JSON: " << json_result.error().message;
         co_return false;
@@ -267,7 +299,7 @@ Task<bool> SessionStore::storeSession(
             std::unique_lock lock(cache_mutex_);
             negative_cache_.erase(token);
             active_tokens_.insert(token);
-            ram_cache_[token] = session_claims;
+            ram_cache_[token] = claims;
             last_seen_[token] = std::chrono::steady_clock::now();
         }
 
@@ -373,6 +405,9 @@ Task<void> SessionStore::revokeSession(const std::string& token, std::string ter
 
     } catch (const std::exception& e) {
         LOG_ERROR << "SessionStore revoke error: " << e.what();
+        // Eviction happened before the database write.  Do not let callers
+        // report a successful revocation when persistence failed.
+        throw;
     }
 }
 
@@ -390,16 +425,9 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::refres
         }
 
         const SessionDataRow row = sgrn::orm::fromRow<SessionDataRow, kSessionDataQuery>(result[0]);
-        if (!row.session_data) {
+        std::optional<::sgrn::datastore::auth::SessionClaims> claims_opt = parseSessionRow(row);
+        if (!claims_opt) {
             evictLocal(token);
-            co_return std::nullopt;
-        }
-
-        const std::string& raw_json = *row.session_data;
-        Result<::sgrn::datastore::auth::SessionClaims, ::sgrn::json::JsonError> claims_result =
-            ::sgrn::json::read<::sgrn::datastore::auth::SessionClaims>(raw_json);
-        if (claims_result.hasError()) {
-            LOG_ERROR << "SessionStore::refreshSession: failed to parse session_data into SessionClaims: " << claims_result.error().message;
             co_return std::nullopt;
         }
 
@@ -408,13 +436,13 @@ Task<std::optional<::sgrn::datastore::auth::SessionClaims>> SessionStore::refres
             std::unique_lock lock(cache_mutex_);
             negative_cache_.erase(token);
             active_tokens_.insert(token);
-            ram_cache_[token] = claims_result.value();
+            ram_cache_[token] = *claims_opt;
         }
 
         // Notify other instances to also refresh their copy
         co_await pgNotify("refresh", token);
 
-        co_return claims_result.value();
+        co_return *claims_opt;
     } catch (const std::exception& e) {
         LOG_ERROR << "SessionStore::refreshSession error: " << e.what();
         co_return std::nullopt;
@@ -427,6 +455,14 @@ void SessionStore::evictLocal(const std::string& token) {
     last_seen_.erase(token);
     negative_cache_.erase(token);
     active_tokens_.erase(token);
+}
+
+void SessionStore::seedCacheForTest(const std::string& token, const ::sgrn::datastore::auth::SessionClaims& claims) {
+    std::unique_lock lock(cache_mutex_);
+    negative_cache_.erase(token);
+    active_tokens_.insert(token);
+    ram_cache_[token] = claims;
+    last_seen_[token] = std::chrono::steady_clock::now();
 }
 
 Task<void> SessionStore::pgNotify(const std::string& action, const std::string& token) {
@@ -513,16 +549,8 @@ void SessionStore::startPgListener() {
                                 drogon::orm::Result res = co_await listen_db->execSqlCoro(kSessionDataQuery, tok);
                                 if (!res.empty()) {
                                     const SessionDataRow session_row = sgrn::orm::fromRow<SessionDataRow, kSessionDataQuery>(res[0]);
-                                    if (!session_row.session_data) {
-                                        evictLocal(tok);
-                                        continue;
-                                    }
-                                    const std::string& raw = *session_row.session_data;
-                                    Result<::sgrn::datastore::auth::SessionClaims, ::sgrn::json::JsonError> claims_result =
-                                        ::sgrn::json::read<::sgrn::datastore::auth::SessionClaims>(raw);
-                                    if (claims_result.hasError()) {
-                                        LOG_ERROR << "SessionStore: failed to parse session_data into SessionClaims: "
-                                                  << claims_result.error().message;
+                                    std::optional<::sgrn::datastore::auth::SessionClaims> claims_opt = parseSessionRow(session_row);
+                                    if (!claims_opt) {
                                         evictLocal(tok);
                                     } else {
                                         // Invalidate admin-level cache before updating RAM cache
@@ -537,7 +565,7 @@ void SessionStore::startPgListener() {
                                         // Update RAM cache
                                         {
                                             std::unique_lock wlock(cache_mutex_);
-                                            ram_cache_[tok] = claims_result.value();
+                                            ram_cache_[tok] = *claims_opt;
                                             active_tokens_.insert(tok);
                                         }
                                         LOG_INFO << "SessionStore: NOTIFY refresh token " << tok.substr(0, 8) << "...";

@@ -1,0 +1,52 @@
+[
+  {
+    "question": "What is the nominal flare header pressure?",
+    "expected_source": "flare_header_high_pressure.md",
+    "must_contain": ["1.05 bar"]
+  },
+  {
+    "question": "What is the blocked flare ramp rate?",
+    "expected_source": "flare_header_high_pressure.md",
+    "must_contain": ["0.15 bar per simulated hour"]
+  },
+  {
+    "question": "What is the heater high-temperature trip?",
+    "expected_source": "regeneration_heater_procedure.md",
+    "must_contain": ["320 C"]
+  },
+  {
+    "question": "What tag indicates dew point breakthrough?",
+    "expected_source": "dew_point_breakthrough_response.md",
+    "must_contain": ["dew_point_hi_alarm"]
+  },
+  {
+    "question": "What reason code does automatic ESD use?",
+    "expected_source": "esd_and_trip_summary.md",
+    "must_contain": ["4001"]
+  },
+  {
+    "question": "What are the sieve-bed cycle states?",
+    "expected_source": "tower_switching_sequence.md",
+    "must_contain": ["Adsorbing", "Heating", "Cooling"]
+  },
+  {
+    "question": "Which alarm priority is critical?",
+    "expected_source": "alarm_priority_list.md",
+    "must_contain": ["3 is critical"]
+  },
+  {
+    "question": "What should an operator verify before a tower switch?",
+    "expected_source": "tower_switching_sequence.md",
+    "must_contain": ["valve feedbacks"]
+  },
+  {
+    "question": "What is the current flare header pressure?",
+    "tool": "read_twin",
+    "must_contain": []
+  },
+  {
+    "question": "Is an automatic ESD active right now?",
+    "tool": "read_twin",
+    "must_contain": []
+  }
+]

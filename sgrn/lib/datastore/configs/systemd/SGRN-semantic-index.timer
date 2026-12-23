@@ -1,0 +1,11 @@
+[Unit]
+Description=Run SGRN Semantic Index Worker
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+Unit=SGRN-semantic-index.service
+
+[Install]
+WantedBy=timers.target

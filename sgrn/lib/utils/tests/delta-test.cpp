@@ -403,6 +403,13 @@ static void testCorruptDeltaIsRejected() {
         check(applied.hasError(), "truncated delta must be rejected");
     }
     {
+        std::string trailing = blob;
+        trailing += "untrusted trailing bytes";
+        std::string restored;
+        auto applied = delta::applyDelta(base, trailing, target.size(), restored);
+        check(applied.hasError(), "delta with trailing bytes must be rejected");
+    }
+    {
         std::string restored;
         auto applied = delta::applyDelta(base, std::string_view{}, target.size(), restored);
         check(applied.hasError(), "empty delta must be rejected");

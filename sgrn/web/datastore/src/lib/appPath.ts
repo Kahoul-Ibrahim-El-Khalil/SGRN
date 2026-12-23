@@ -16,6 +16,7 @@
 declare global {
     interface ImportMetaEnv {
         readonly VITE_BASE_PATH?: string;
+        readonly VITE_SGRN_PROMPT_API?: string;
     }
 }
 
@@ -26,6 +27,11 @@ function normalize(t_raw: string | undefined): string {
 }
 
 export function getBasename(): string {
+    // The same embedded datastore dashboard is exposed both independently at
+    // /datastore and inside the platform namespace at /sgrn/datastore.
+    if (typeof window !== "undefined" && window.location.pathname.startsWith("/sgrn/datastore")) {
+        return "/sgrn/datastore";
+    }
     return normalize(import.meta.env.VITE_BASE_PATH ?? "/datastore");
 }
 

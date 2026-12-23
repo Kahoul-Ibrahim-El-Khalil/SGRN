@@ -66,11 +66,14 @@ package("snap7")
             wrap,
         }
 
-        local cxxflags = {"-std=c++11", "-fPIC"}
+        local cxxflags = {"-std=c++11"}
         if package:is_plat("linux") then
+            table.insert(cxxflags, "-fPIC")
             table.insert(cxxflags, "-pthread")
         elseif package:is_plat("windows", "mingw") then
-            table.insert(cxxflags, "-lws2_32 -lwinmm")
+            package:add("syslinks", "ws2_32", "winmm")
+        else
+            table.insert(cxxflags, "-fPIC")
         end
         for _, d in ipairs(incdirs) do table.insert(cxxflags, "-I" .. d) end
 
@@ -78,7 +81,7 @@ package("snap7")
         local objs = {}
         local objdir = path.join(package:buildir(), "obj")
         os.mkdir(objdir)
-        local cxx = package:build_getenv("CXX") or os.getenv("CXX") or
+        local cxx = package:build_getenv("cxx") or os.getenv("CXX") or
                     (package:is_plat("linux") and not package:is_cross() and "/usr/bin/g++") or "g++"
         for _, f in ipairs(sources) do
             local obj = path.join(objdir, path.basename(f) .. ".o")
@@ -93,7 +96,7 @@ package("snap7")
         os.mkdir(libdir)
         os.mkdir(incdir)
         os.mkdir(incdir_sub)
-        local ar = package:build_getenv("AR") or os.getenv("AR") or "ar"
+        local ar = package:build_getenv("ar") or os.getenv("AR") or "ar"
         os.vrunv(ar, table.join({"rcs", path.join(libdir, "libsnap7cpp.a")}, objs))
 
         -- headers

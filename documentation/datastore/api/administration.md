@@ -77,7 +77,7 @@ All `/api/v1/admin/*` routes require `UserAuthFilter` plus either `OrgAdminFilte
 ## Lookup & Query Routes
 
 - `GET /api/v1/endpoints` (`UserAuthFilter`): Cached endpoint catalog.
-- `GET /api/v1/query/organisations` _(Public)_: List `{id, name}` pairs for sign-in / registration pickers.
-- `GET /api/v1/query/statuses` _(Public)_: List allowed user statuses (`active`, `suspended`, `invited`).
+- `GET /api/v1/query/organisations` _(Requires authentication)_: List `{id, name}` pairs for authenticated administration workflows.
+- `GET /api/v1/query/statuses` _(Requires authentication)_: List allowed user statuses (`active`, `suspended`, `invited`).
 - `GET /api/v1/query/user/info?userId=<id>` (`UserAuthFilter`): Fetch user profile details.
 - `POST /api/v1/query/user/info` (`UserAuthFilter`): Update caller's `first_name`, `family_name`, `phone_number`.

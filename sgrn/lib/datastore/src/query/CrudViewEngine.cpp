@@ -462,8 +462,10 @@ Result<std::string> fieldValueToBind(std::string_view t_field_name, FieldType t_
 
 // --- LIST --------------------------------------------------------------
 
-drogon::Task<HttpResponsePtr> executeViewList(
-    const CrudViewSpec& t_spec, HttpRequestPtr tsp_req, std::string t_tenant, TypedRowSink* tp_sink) {
+drogon::Task<HttpResponsePtr> executeViewList(const CrudViewSpec& t_spec, HttpRequestPtr tsp_req,
+    // Coroutine parameters are copied into the coroutine frame and must own their storage across suspension.
+    // cppcheck-suppress passedByValue
+    std::string t_tenant, TypedRowSink* tp_sink) {
     Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
@@ -520,6 +522,8 @@ drogon::Task<HttpResponsePtr> executeViewList(
         if (f == nullptr) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{"Unsupported sort column", k400BadRequest, "Query"});
         }
+        // co_return above guarantees f is non-null; cppcheck does not model co_return control flow.
+        // cppcheck-suppress nullPointerRedundantCheck
         order_col = std::string(f->name);
     }
     sql += fmt::format(" ORDER BY {} {}", order_col, desc ? "DESC" : "ASC");
@@ -613,8 +617,10 @@ drogon::Task<HttpResponsePtr> executeViewGet(
 
 // --- INSERT ------------------------------------------------------------
 
-drogon::Task<HttpResponsePtr> executeViewInsertBound(const CrudViewSpec& t_spec, HttpRequestPtr tsp_req, std::string t_tenant,
-    std::vector<BoundField> t_fields, std::string t_audit_json, TypedRowSink* tp_sink) {
+drogon::Task<HttpResponsePtr> executeViewInsertBound(const CrudViewSpec& t_spec, HttpRequestPtr tsp_req,
+    // Coroutine parameters are copied into the coroutine frame and must own their storage across suspension.
+    // cppcheck-suppress passedByValue
+    std::string t_tenant, std::vector<BoundField> t_fields, std::string t_audit_json, TypedRowSink* tp_sink) {
     // tenant_column is always first and always server-derived — the body
     // cannot set it, even if it includes a key with that name.
     std::vector<std::string> cols{std::string(t_spec.tenant_column)};
@@ -662,7 +668,11 @@ drogon::Task<HttpResponsePtr> executeViewInsertBound(const CrudViewSpec& t_spec,
 
 // --- UPDATE ------------------------------------------------------------
 
-drogon::Task<HttpResponsePtr> executeViewUpdateBound(const CrudViewSpec& t_spec, HttpRequestPtr tsp_req, std::string t_tenant,
+drogon::Task<HttpResponsePtr> executeViewUpdateBound(const CrudViewSpec& t_spec, HttpRequestPtr tsp_req,
+    // Coroutine parameters are copied into the coroutine frame and must own their storage across suspension.
+    // cppcheck-suppress passedByValue
+    std::string t_tenant,
+    // cppcheck-suppress passedByValue
     std::string t_id, std::vector<BoundField> t_fields, std::string t_audit_json, TypedRowSink* tp_sink) {
     std::vector<std::string> binds;
     std::string set_clause;

@@ -1,0 +1,32 @@
+[Unit]
+Description=SGRN Platform Control Worker
+After=network.target SGRN-datastore.service
+Wants=SGRN-datastore.service
+
+[Service]
+User=${SGRN_USER}
+Group=${SGRN_USER}
+Type=simple
+WorkingDirectory=${SGRN_DATA_DIR}/platform
+Environment="PATH=${SGRN_DATA_DIR}/venv/platform/bin:/usr/bin:/bin"
+Environment="SGRN_PLATFORM_HOST=127.0.0.1"
+Environment="SGRN_PLATFORM_PORT=8097"
+Environment="SGRN_PLATFORM_DATASTORE_URL=http://127.0.0.1:5000"
+Environment="SGRN_PLATFORM_GATEWAY_URL=http://127.0.0.1:8000"
+Environment="SGRN_PLATFORM_PROMPT_URL=http://127.0.0.1:8099"
+Environment="SGRN_PLATFORM_OLLAMA_URL=http://127.0.0.1:11434"
+Environment="SGRN_PLATFORM_DATA_DIR=${SGRN_DATA_DIR}"
+Environment="SGRN_PLATFORM_SEMANTIC_ENABLED_FILE=${SGRN_DATA_DIR}/var/semantic-enabled"
+ExecStartPre=/usr/bin/test -x ${SGRN_DATA_DIR}/venv/platform/bin/sgrn-platform
+ExecStart=${SGRN_DATA_DIR}/venv/platform/bin/sgrn-platform serve
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=${SGRN_DATA_DIR}/platform ${SGRN_DATA_DIR}/var
+
+[Install]
+WantedBy=default.target

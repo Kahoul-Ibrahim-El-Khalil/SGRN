@@ -21,21 +21,71 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // Initialize state from storage on application load
     useEffect(() => {
-        try {
-            const storedUser = sessionStorage.getItem("user_info");
-            const storedToken = sessionStorage.getItem("SGRN-TOKEN");
+        async function restore() {
+            try {
+                const storedUser = sessionStorage.getItem("user_info") || localStorage.getItem("user_info");
+                const storedToken =
+                    sessionStorage.getItem("SGRN-TOKEN") ||
+                    localStorage.getItem("SGRN-TOKEN") ||
+                    document.cookie
+                        .split(";")
+                        .map((part) => part.trim())
+                        .find((part) => part.startsWith("SGRN_SESSION="))
+                        ?.slice("SGRN_SESSION=".length);
 
-            if (storedUser && storedToken) {
-                setUser(JSON.parse(storedUser));
-                setToken(storedToken);
+                if (storedToken) {
+                    const token = decodeURIComponent(storedToken);
+                    let userData: User | null = storedUser ? JSON.parse(storedUser) : null;
+
+                    // A session created by another SGRN application may only have
+                    // the shared cookie. Resolve enough identity to enter Drive;
+                    // the datastore remains authoritative for every API request.
+                    if (!userData) {
+                        const response = await fetch("/api/v1/auth/introspect", {
+                            headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+                            credentials: "include",
+                        });
+                        if (!response.ok) throw new Error("shared session is no longer valid");
+                        const claims = (await response.json()) as {
+                            id?: number;
+                            email?: string;
+                            organisation?: string;
+                            domain?: string;
+                            admin_level?: number;
+                            is_platform_admin?: boolean;
+                        };
+                        userData = {
+                            id: claims.id ?? 0,
+                            first_name: "",
+                            family_name: "",
+                            email: claims.email ?? "",
+                            phone_number: "",
+                            role: "operator",
+                            organisation: claims.organisation ?? "",
+                            domain: claims.domain ?? "",
+                            created_at: "",
+                            is_active: true,
+                            admin_level: claims.admin_level ?? 0,
+                            is_platform_admin: claims.is_platform_admin ?? false,
+                        };
+                    }
+
+                    if (userData) {
+                        setUser(userData);
+                        setToken(token);
+                        sessionStorage.setItem("SGRN-TOKEN", token);
+                        sessionStorage.setItem("user_info", JSON.stringify(userData));
+                    }
+                }
+            } catch (error) {
+                console.error("Failed to restore authentication state:", error);
+                sessionStorage.removeItem("user_info");
+                sessionStorage.removeItem("SGRN-TOKEN");
+            } finally {
+                setIsLoading(false);
             }
-        } catch (error) {
-            console.error("Failed to restore authentication state:", error);
-            sessionStorage.removeItem("user_info");
-            sessionStorage.removeItem("SGRN-TOKEN");
-        } finally {
-            setIsLoading(false);
         }
+        void restore();
     }, []);
 
     const login = useCallback((t_user_data: User, t_token: string) => {

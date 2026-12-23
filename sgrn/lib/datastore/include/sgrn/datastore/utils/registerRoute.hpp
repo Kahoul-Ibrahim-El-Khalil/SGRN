@@ -27,7 +27,7 @@ using HandlingRouteMethod = std::function<void(drogon::HttpRequestPtr, HttpRespo
 // Drogon registration path.
 template <typename T, typename Method>
 void registerCallbackRoute(T* tp_arg_self, const std::string& t_arg_route, Method t_arg_method,
-    std::initializer_list<drogon::HttpMethod> t_arg_methods, std::vector<std::string> t_arg_filters = {}) {
+    std::initializer_list<drogon::HttpMethod> t_arg_methods, const std::vector<std::string>& t_arg_filters = {}) {
     drogon::app().registerHandler(
         t_arg_route,
         [tp_arg_self, t_arg_method](drogon::HttpRequestPtr tsp_http_req, HttpResponseCallback&& tsp_response_callback) {
@@ -45,7 +45,7 @@ void registerCallbackRoute(T* tp_arg_self, const std::string& t_arg_route, Metho
 // Task avoids the coroutine path entirely.)
 template <typename T, typename Method>
 void registerCoroutineRoute(T* tp_arg_self, const std::string& t_arg_route, Method t_arg_method,
-    std::initializer_list<drogon::HttpMethod> t_arg_methods, std::vector<std::string> t_arg_filters = {}) {
+    std::initializer_list<drogon::HttpMethod> t_arg_methods, const std::vector<std::string>& t_arg_filters = {}) {
     drogon::app().registerHandler(
         t_arg_route,
         [tp_arg_self, t_arg_method](drogon::HttpRequestPtr tsp_http_req) -> drogon::Task<drogon::HttpResponsePtr> {

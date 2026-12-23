@@ -4,12 +4,16 @@
 -- ============================================================
 DO $$
 DECLARE
+    v_dev BOOLEAN := '${SGRN_DEV_INSTALL}' = '1';
     v_automated_service_id INT;
     v_token UUID;
     v_secret TEXT;
     v_org TEXT;
 
 BEGIN
+    IF NOT v_dev THEN
+        RETURN;
+    END IF;
     -- 0. Clean up existing test data to ensure a fresh run
     DELETE FROM core.automated_services WHERE name = 'sdk-test-service';
     

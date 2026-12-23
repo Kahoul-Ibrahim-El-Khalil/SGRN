@@ -73,7 +73,7 @@ except ImportError:
 
 DEFAULT_RULES = {
     "class": r"^[A-Z][A-Za-z0-9]*$",
-    "function": r"^[a-z][A-Za-z0-9]*$",
+    "function": r"^[a-z][A-Za-z0-9]*$",  # camelCase
     "local_var": r"^[a-z][a-z0-9_]*$",
     "param": r"^t_[a-z][a-z0-9_]*$",
     "raw_ptr_local": r"^p_[a-z][a-z0-9_]*$",
@@ -84,7 +84,8 @@ DEFAULT_RULES = {
     "unique_ptr_param": r"^tup_[a-z][a-z0-9_]*$",
     "constant": r"^k[A-Z][A-Za-z0-9]*$",
     "macro": r"^[A-Z][A-Z0-9_]*$",
-    "member": r"^[a-z][a-z0-9_]*_$",
+    "member": r"^[a-z][a-z0-9_]*_$",  # private class members
+    "public_member": r"^[a-z][a-z0-9_]*$",
     "plain_struct_field": r"^[a-z][a-z0-9_]*$",
 }
 
@@ -332,7 +333,9 @@ def walk_tu(tu, filepath: Path, rules: dict) -> list[Violation]:
 
         elif kind == CursorKind.FIELD_DECL and name:
             parent = cursor.semantic_parent
-            if parent is not None and parent.kind == CursorKind.STRUCT_DECL and not struct_has_methods(parent):
+            if cursor.access_specifier == __import__("clang.cindex", fromlist=["AccessSpecifier"]).AccessSpecifier.PUBLIC:
+                check("public_member", cursor, name, f"Public member '{name}'")
+            elif parent is not None and parent.kind == CursorKind.STRUCT_DECL and not struct_has_methods(parent):
                 check("plain_struct_field", cursor, name, f"Plain struct field '{name}'")
             else:
                 check("member", cursor, name, f"Class member '{name}'")

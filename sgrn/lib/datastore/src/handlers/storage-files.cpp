@@ -24,10 +24,10 @@
 #include <zstd.h>
 
 #ifdef DEBUG_STORAGE_HANDLER
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("StorageHandler", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("StorageHandler", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("StorageHandler", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("StorageHandler", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)
@@ -410,10 +410,11 @@ Task<HttpResponsePtr> StorageApiHandler::handleFileRequest(HttpRequestPtr tsp_re
                     co_return createTypedResponse(BackendErrorResponse{"Invalid version number", k400BadRequest, "StorageApi"});
                 }
                 co_return co_await handleDownloadVersion(std::move(session), std::move(scope), std::move(path_str), version_no);
+            } else {
+                std::string range_hdr = tsp_req->getHeader("Range");
+                co_return co_await storage_service_.handleDownloadFileRequest(
+                    std::move(session), std::move(scope), std::move(path_str), std::move(range_hdr));
             }
-            std::string range_hdr = tsp_req->getHeader("Range");
-            co_return co_await storage_service_.handleDownloadFileRequest(
-                std::move(session), std::move(scope), std::move(path_str), std::move(range_hdr));
 
         } else if (method == Post) {
             // ── 3. Handle Upload (POST) ──────────────────────────────────────

@@ -36,9 +36,9 @@ option("tests")
     set_description("Define the test executables (run with `xmake test`)")
 
 option("pch")
-    set_default(false)
+    set_default(true)
     set_showmenu(true)
-    set_description("Use precompiled headers (tiers in xmake/pch/)")
+    set_description("Use precompiled headers by default (tiers in xmake/pch/)")
 
 option("native")
     set_default(not cross)
@@ -54,6 +54,11 @@ option("web")
     set_default(true)
     set_showmenu(true)
     set_description("Build web dashboards with bun (n = reuse existing dist/build output)")
+
+option("prompt_dashboard")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Build the standalone React prompt dashboard")
 
 option("sanitize")
     set_default("")
