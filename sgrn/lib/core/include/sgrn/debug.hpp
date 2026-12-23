@@ -175,24 +175,22 @@ inline void log_runtime(LogLevel t_level, fmt::color t_color, std::string_view t
 
 } // namespace sgrn
 
-#define SGRN_LOG(level, color, comp, msg, ...) sgrn::log_runtime(level, color, comp, msg __VA_OPT__(, ) __VA_ARGS__)
+#define SGRN_LOG(level, color, comp, ...) sgrn::log_runtime(level, color, comp, __VA_ARGS__)
 
-#define SGRN_INFO(comp, msg, ...) SGRN_LOG(::sgrn::LogLevel::LEVEL_INFO, fmt::color::white, comp, msg __VA_OPT__(, ) __VA_ARGS__)
-#define SGRN_DEBUG(comp, msg, ...) SGRN_LOG(::sgrn::LogLevel::LEVEL_DEBUG, fmt::color::yellow, comp, msg __VA_OPT__(, ) __VA_ARGS__)
-#define SGRN_ERROR(comp, msg, ...) SGRN_LOG(::sgrn::LogLevel::LEVEL_ERROR, fmt::color::red, comp, msg __VA_OPT__(, ) __VA_ARGS__)
-#define SGRN_WARN(comp, msg, ...) SGRN_LOG(::sgrn::LogLevel::LEVEL_WARN, fmt::color::orange, comp, msg __VA_OPT__(, ) __VA_ARGS__)
+#define SGRN_INFO(comp, ...) SGRN_LOG(::sgrn::LogLevel::LEVEL_INFO, fmt::color::white, comp, __VA_ARGS__)
+#define SGRN_DEBUG(comp, ...) SGRN_LOG(::sgrn::LogLevel::LEVEL_DEBUG, fmt::color::yellow, comp, __VA_ARGS__)
+#define SGRN_ERROR(comp, ...) SGRN_LOG(::sgrn::LogLevel::LEVEL_ERROR, fmt::color::red, comp, __VA_ARGS__)
+#define SGRN_WARN(comp, ...) SGRN_LOG(::sgrn::LogLevel::LEVEL_WARN, fmt::color::orange, comp, __VA_ARGS__)
 
-#define SGRN_INFO_LOG(msg, ...) SGRN_INFO(::sgrn::default_component, msg __VA_OPT__(, ) __VA_ARGS__)
-#define SGRN_DEBUG_LOG(msg, ...) SGRN_DEBUG(::sgrn::default_component, msg __VA_OPT__(, ) __VA_ARGS__)
-#define SGRN_ERROR_LOG(msg, ...) SGRN_ERROR(::sgrn::default_component, msg __VA_OPT__(, ) __VA_ARGS__)
-#define SGRN_WARN_LOG(msg, ...) SGRN_WARN(::sgrn::default_component, msg __VA_OPT__(, ) __VA_ARGS__)
+#define SGRN_INFO_LOG(...) SGRN_INFO(::sgrn::default_component, __VA_ARGS__)
+#define SGRN_DEBUG_LOG(...) SGRN_DEBUG(::sgrn::default_component, __VA_ARGS__)
+#define SGRN_ERROR_LOG(...) SGRN_ERROR(::sgrn::default_component, __VA_ARGS__)
+#define SGRN_WARN_LOG(...) SGRN_WARN(::sgrn::default_component, __VA_ARGS__)
 
 #ifdef DEBUG_S7CORE
-#define S7_READER_LOG(msg, ...)                                                                                                            \
-    SGRN_LOG(::sgrn::LogLevel::LEVEL_DEBUG, fmt::color::cyan, ::sgrn::S7_POLLER_COMPONENT, msg __VA_OPT__(, ) __VA_ARGS__)
-#define S7_TREE_LOG(msg, ...)                                                                                                              \
-    SGRN_LOG(::sgrn::LogLevel::LEVEL_DEBUG, fmt::color::green, ::sgrn::S7_POLLER_COMPONENT, msg __VA_OPT__(, ) __VA_ARGS__)
-#define S7_DELTA_LOG(comp, msg, ...) SGRN_LOG(::sgrn::LogLevel::LEVEL_DEBUG, fmt::color::yellow, comp, msg __VA_OPT__(, ) __VA_ARGS__)
+#define S7_READER_LOG(...) SGRN_LOG(::sgrn::LogLevel::LEVEL_DEBUG, fmt::color::cyan, ::sgrn::S7_POLLER_COMPONENT, __VA_ARGS__)
+#define S7_TREE_LOG(...) SGRN_LOG(::sgrn::LogLevel::LEVEL_DEBUG, fmt::color::green, ::sgrn::S7_POLLER_COMPONENT, __VA_ARGS__)
+#define S7_DELTA_LOG(comp, ...) SGRN_LOG(::sgrn::LogLevel::LEVEL_DEBUG, fmt::color::yellow, comp, __VA_ARGS__)
 #else
 #define S7_READER_LOG(...) ((void)0)
 #define S7_TREE_LOG(...) ((void)0)

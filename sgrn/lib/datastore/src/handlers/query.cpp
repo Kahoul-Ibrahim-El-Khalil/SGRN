@@ -11,10 +11,10 @@
 #include <orm/models/core/Organisations.h>
 
 #ifdef DEBUG_QUERY_HANDLER
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("QueryHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("QueryHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("QueryHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("QueryHandler", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("QueryHandler", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("QueryHandler", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("QueryHandler", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("QueryHandler", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)

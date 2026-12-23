@@ -22,10 +22,10 @@
 #include <orm/models/storage/Objects.h>
 
 #ifdef DEBUG_STORAGE_SERVICE
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("StorageService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("StorageService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("StorageService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("StorageService", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("StorageService", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("StorageService", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("StorageService", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("StorageService", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)
@@ -167,6 +167,8 @@ Task<Result<ScopeContext, BackendError>> StorageService::resolveScopeSession(
 // ============================================================================
 
 Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
+    // Coroutine parameters are copied into the coroutine frame and must own their storage across suspension.
+    // cppcheck-suppress passedByValue
     ::sgrn::datastore::auth::SessionClaims t_session, std::string t_scope, std::string t_file_path, std::string t_range_header) {
     Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
     if (!db_res.has_value())
@@ -233,6 +235,8 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
         if (!key_store) {
             co_return createTypedResponse(BackendErrorResponse{"Key store unavailable", drogon::k500InternalServerError});
         }
+        // co_return above guarantees key_store is non-null; cppcheck does not model co_return control flow.
+        // cppcheck-suppress nullPointerRedundantCheck
         Result<sgrn::utils::crypto::KeyRecord> key_res = key_store->get(*record_res->key_id);
         if (key_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{"Failed to retrieve file decryption key", drogon::k500InternalServerError});
@@ -366,6 +370,8 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
 }
 
 Task<HttpResponsePtr> StorageService::handleUploadFileRequest(
+    // Coroutine parameters are copied into the coroutine frame and must own their storage across suspension.
+    // cppcheck-suppress passedByValue
     ::sgrn::datastore::auth::SessionClaims t_session, std::string t_scope, std::string t_file_path, const drogon::HttpFile& t_http_file) {
     StorageScope parsed_scope = parseScope(t_scope);
     Result<ScopeContext, BackendError> scope_res = co_await resolveScopeSession(t_session, parsed_scope, t_file_path);
@@ -585,6 +591,8 @@ Task<HttpResponsePtr> StorageService::handleDeleteObject(
                 co_return createTypedResponse(BackendErrorResponse{"Storage backend unavailable", drogon::k503ServiceUnavailable});
             }
 
+            // co_return above guarantees s3 is non-null; cppcheck does not model co_return control flow.
+            // cppcheck-suppress nullPointerRedundantCheck
             Result<void, BackendError> s3_res = co_await s3->deleteFile(t_bucket, t_key);
 
             if (!s3_res.has_value()) {

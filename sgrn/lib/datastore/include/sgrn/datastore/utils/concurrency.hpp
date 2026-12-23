@@ -36,7 +36,7 @@ public:
         return false;
     }
 
-    void await_suspend(std::coroutine_handle<> t_handle) noexcept {
+    void await_suspend(std::coroutine_handle<> t_handle) {
         caller_loop_ = trantor::EventLoop::getEventLoopOfCurrentThread();
         handle_ = t_handle;
 

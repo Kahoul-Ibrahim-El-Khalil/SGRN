@@ -195,7 +195,6 @@ export class AutomatedServiceClient {
       if (!res.ok) {
         return await this.processErrorResponse(res);
       }
-      const contentType = res.headers.get("Content-Type") || "";
       const data = (await res.json()) as UploadResult;
       return { data };
     } catch (e) {
@@ -291,7 +290,6 @@ export class AutomatedServiceClient {
 
       if (res.status === 204) return { data: undefined as unknown as T };
 
-      const contentType = res.headers.get("Content-Type") || "";
       const data = (await res.json()) as T;
       return { data };
     } catch (e) {

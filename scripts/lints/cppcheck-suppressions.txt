@@ -1,0 +1,9 @@
+# Cppcheck suppressions used by the CI static-analysis job (cppcheck 2.13 on ubuntu-24.04).
+# internalAstError: cppcheck cannot parse `co_await` inside ternary expressions
+# (`cond ? co_await ... : co_await ...`), so it reports an AST parse error and
+# skips checking those expressions. These files use that pattern extensively.
+internalAstError:sgrn/lib/datastore/src/handlers/admin-organisations.cpp
+internalAstError:sgrn/lib/datastore/src/handlers/storage-admin-analytics.cpp
+internalAstError:sgrn/lib/datastore/src/handlers/storage-admin.cpp
+internalAstError:sgrn/lib/datastore/src/handlers/storage-drive-mutate.cpp
+internalAstError:sgrn/lib/datastore/src/services/helpers/storage.cpp

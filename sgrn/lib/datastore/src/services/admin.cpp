@@ -15,10 +15,10 @@
 #include <vector>
 
 #ifdef DEBUG_ADMIN_SERVICE
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("AdminService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("AdminService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("AdminService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("AdminService", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("AdminService", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("AdminService", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("AdminService", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("AdminService", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)

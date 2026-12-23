@@ -480,6 +480,7 @@ template <typename Outcome>
     if (res.hasError()) {
         throw S3UpstreamError(res.error().message);
     }
+    co_return;
 }
 
 inline std::string defaultBucket() {

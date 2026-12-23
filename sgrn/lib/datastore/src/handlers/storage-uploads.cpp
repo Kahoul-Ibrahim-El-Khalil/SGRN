@@ -30,10 +30,10 @@
 #include <unordered_set>
 
 #ifdef DEBUG_STORAGE_HANDLER
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("StorageHandler", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("StorageHandler", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("StorageHandler", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("StorageHandler", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)
@@ -376,6 +376,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleUploadChunk(HttpRequestPtr tsp_re
         }
 
         // ── 2b. Streaming state is strictly sequential (hash + zstd + seg_buf) ──
+        // co_return above guarantees state is non-null; cppcheck does not model co_return control flow.
+        // cppcheck-suppress nullPointerRedundantCheck
         if (chunk_index < state->processed_chunks) {
             // client retry after a lost response: already consumed, do NOT feed it twice
             co_return createTypedResponse(tsp_req,

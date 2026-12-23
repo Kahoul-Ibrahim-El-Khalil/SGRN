@@ -59,8 +59,10 @@ target("sgrn_opcua_codec_table")
     add_files("codecs/opcua-codec-table.cpp")
     add_includedirs("codecs", {public = true})
     add_includedirs("scl/include")
-    add_deps("sgrn_s7codec")
-    add_packages("open62541", {public = true})
+    -- DataType.hpp declares a fmt formatter and is included by this source;
+    -- keep fmt in the target's dependency graph for instrumented builds too.
+    add_deps("sgrn_core", "sgrn_s7codec")
+    add_packages("fmt", "open62541", {public = true})
 
 -- ── 2. utils ────────────────────────────────────────────────────────────────
 target("sgrn_utils")

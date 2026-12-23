@@ -105,6 +105,7 @@ jobs:
           - name: "ASan + UBSan"
             mode: "debug"
             sanitizer: "asan,ubsan"
+            cache_id: "asan-ubsan"
             check_sec: false
             codeql: false
           - name: "TSan"
@@ -153,9 +154,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.xmake/packages
-          key: xmake-pkgs-v3-${{ runner.os }}-${{ matrix.mode }}-${{ matrix.sanitizer || 'none' }}-${{ hashFiles('deps-versions.lua', 'xmake/packages.lua', 'xmake/packages/*.lua') }}
+          key: xmake-pkgs-v3-${{ runner.os }}-${{ matrix.mode }}-${{ matrix.cache_id || matrix.sanitizer || 'none' }}-${{ hashFiles('deps-versions.lua', 'xmake/packages.lua', 'xmake/packages/*.lua') }}
           restore-keys: |
-            xmake-pkgs-v3-${{ runner.os }}-${{ matrix.mode }}-${{ matrix.sanitizer || 'none' }}-
+            xmake-pkgs-v3-${{ runner.os }}-${{ matrix.mode }}-${{ matrix.cache_id || matrix.sanitizer || 'none' }}-
 
       - name: Configure SGRN (xmake)
         run: |
@@ -286,10 +287,15 @@ jobs:
         run: |
           set -o pipefail
           cppcheck --version
+          # Gate on correctness/performance/portability findings. The `style`
+          # checks are intentionally not enabled: generated ORM models, implicit
+          # Result conversions, and log/response structs trigger hundreds of
+          # low-signal findings (variableScope, noExplicitConstructor, ...).
           cppcheck \
-            --enable=warning,style,performance,portability \
+            --enable=warning,performance,portability \
             --error-exitcode=1 \
             --inline-suppr \
+            --suppressions-list=scripts/lints/cppcheck-suppressions.txt \
             --suppress=missingIncludeSystem \
             --suppress=unmatchedSuppression \
             -I sgrn/lib/core/include \

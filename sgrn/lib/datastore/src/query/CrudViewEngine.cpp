@@ -520,6 +520,8 @@ drogon::Task<HttpResponsePtr> executeViewList(
         if (f == nullptr) {
             co_return sgrn::createTypedResponse(BackendErrorResponse{"Unsupported sort column", k400BadRequest, "Query"});
         }
+        // co_return above guarantees f is non-null; cppcheck does not model co_return control flow.
+        // cppcheck-suppress nullPointerRedundantCheck
         order_col = std::string(f->name);
     }
     sql += fmt::format(" ORDER BY {} {}", order_col, desc ? "DESC" : "ASC");

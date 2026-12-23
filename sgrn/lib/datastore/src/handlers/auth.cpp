@@ -10,10 +10,10 @@
 #include <sgrn/datastore/wire/auth.hpp>
 
 #ifdef DEBUG_AUTH_HANDLER
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("AuthHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("AuthHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("AuthHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("AuthHandler", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("AuthHandler", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("AuthHandler", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("AuthHandler", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("AuthHandler", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)

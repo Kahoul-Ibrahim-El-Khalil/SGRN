@@ -29,7 +29,7 @@ constexpr const char ENV_HOME[] = "HOME";
 // Path helpers
 // ---------------------------------------------------------------------------
 
-inline std::string expandUserPath(std::string t_path) {
+inline std::string expandUserPath(const std::string& t_path) {
     if (t_path == STR_HOME_ALIAS || t_path.rfind(HOME_PREFIX, 0) == 0) {
         const char* p_home = std::getenv(ENV_HOME);
         if (!p_home || *p_home == '\0') {
@@ -77,7 +77,7 @@ inline bool writeStringToFile(const std::filesystem::path& t_path, const std::st
 
     RETURN_IF(!ofs.is_open(), false);
 
-    ofs << t_content.c_str();
+    ofs << t_content;
     return true;
 }
 

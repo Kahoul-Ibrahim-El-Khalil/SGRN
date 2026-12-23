@@ -242,6 +242,7 @@ Task<void> deleteBlobsIfRowGone(DbClientPtr t_db, S3Client* t_s3, const std::str
     if (del_res.hasError()) {
         SGRN_WARN("StorageVersioning", "Blob cleanup failed for bucket '{}': {}", t_bucket, del_res.error().message);
     }
+    co_return;
 }
 
 // Returns true when a delta was stored, false when the version was kept full.
@@ -493,6 +494,8 @@ Task<Result<RestoreResult, BackendError>> restoreVersion(StorageService& t_svc, 
             CO_RETURN_ERROR_IF(!ks, BackendError(BackendErrorKind::Runtime, "Key store unavailable"));
 
             obj_key = "enc/restore-" + drogon::utils::getUuid() + "/0";
+            // CO_RETURN_ERROR_IF above guarantees ks is non-null; cppcheck does not model coroutine early exits.
+            // cppcheck-suppress nullPointerRedundantCheck
             Result<sgrn::utils::crypto::KeyRecord> pending = ks->createPending(obj_key);
 
             CO_RETURN_ERROR_IF(pending.hasError(), BackendError(BackendErrorKind::Runtime, "Failed to create key"));
