@@ -5,6 +5,7 @@
 #include <drogon/orm/CoroMapper.h>
 #include <sgrn/datastore/core/orm-glaze.hpp>
 #include <sgrn/datastore/services/admin.hpp>
+#include <sgrn/datastore/services/password-policy.hpp>
 #include <sgrn/datastore/utils/respond.hpp>
 #include <sgrn/debug.hpp>
 #include <sgrn/utils/strings.hpp>
@@ -15,10 +16,10 @@
 #include <vector>
 
 #ifdef DEBUG_ADMIN_SERVICE
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("AdminService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("AdminService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("AdminService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("AdminService", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("AdminService", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("AdminService", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("AdminService", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("AdminService", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)
@@ -77,6 +78,11 @@ bool validateRegisterUserPayload(const RegisterUserPayload& p, std::string& t_ou
     }
     if (p.email.length() > 128) {
         t_out_error_message = "Email is too long (max 128)";
+        return false;
+    }
+
+    if (const auto password_error = sgrn::datastore::auth::validatePassword(p.password, p.email); password_error.has_value()) {
+        t_out_error_message = *password_error;
         return false;
     }
 

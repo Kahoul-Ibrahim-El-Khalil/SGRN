@@ -35,6 +35,13 @@ struct IndexedDocumentSummary {
     std::optional<std::string> extracted_at;
     std::optional<std::string> extraction_error;
     int64_t text_length{0};
+    std::string semantic_status{"pending"};
+    std::optional<std::string> semantic_indexer_version;
+    std::optional<std::string> semantic_chunker;
+    std::optional<std::string> semantic_embedding_model;
+    int32_t semantic_chunk_count{0};
+    std::optional<std::string> semantic_indexed_at;
+    std::optional<std::string> semantic_error;
 };
 
 struct BootstrapResult {
@@ -54,6 +61,9 @@ struct IndexingStatusCounts {
     int64_t extracted{0};
     int64_t failed{0};
     int64_t superseded{0};
+    int64_t semantic_pending{0};
+    int64_t semantic_indexed{0};
+    int64_t semantic_failed{0};
 };
 
 struct IndexingStatusResponse {

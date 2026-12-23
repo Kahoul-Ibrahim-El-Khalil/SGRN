@@ -6,6 +6,7 @@
 #include <sgrn/datastore/core/orm-glaze.hpp>
 #include <sgrn/datastore/error/ApiErrors.hpp>
 #include <sgrn/datastore/filters/admin.hpp>
+#include <sgrn/datastore/services/password-policy.hpp>
 #include <sgrn/datastore/session/SessionStore.hpp>
 #include <sgrn/datastore/utils/helpers.hpp>
 #include <sgrn/datastore/utils/respond.hpp>
@@ -14,14 +15,19 @@
 #include <sgrn/debug.hpp>
 #include <sgrn/utils/hashing.hpp>
 #include <sgrn/utils/strings.hpp>
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 #ifdef DEBUG_AUTH_SERVICE
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("AuthService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("AuthService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("AuthService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("AuthService", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("AuthService", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("AuthService", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("AuthService", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("AuthService", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)
@@ -41,6 +47,73 @@ using namespace sgrn::datastore::auth;
 
 namespace
 {
+
+struct LoginAttempt {
+    uint32_t failures{0};
+    uint32_t backoff_level{0};
+    std::chrono::steady_clock::time_point locked_until{};
+};
+
+std::mutex g_login_attempts_mutex;
+std::unordered_map<std::string, LoginAttempt> g_login_attempts;
+
+std::string loginAttemptKey(std::string_view t_email, std::string_view t_ip) {
+    std::string email(t_email);
+    std::transform(email.begin(), email.end(), email.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return email + "\n" + std::string(t_ip);
+}
+
+std::string accountAttemptKey(std::string_view t_email) {
+    std::string email(t_email);
+    std::transform(email.begin(), email.end(), email.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return email;
+}
+
+struct LoginProtectionConfig {
+    uint32_t failures{5};
+    uint32_t lockout_minutes{15};
+    bool exponential_backoff{true};
+};
+
+LoginProtectionConfig loginProtectionConfig() {
+    LoginProtectionConfig out;
+    const Json::Value config = app().getCustomConfig();
+    if (!config.isObject() || !config.isMember("auth_protection") || !config["auth_protection"].isObject())
+        return out;
+    const Json::Value& p = config["auth_protection"];
+    if (p["max_failures"].isUInt() && p["max_failures"].asUInt() > 0)
+        out.failures = p["max_failures"].asUInt();
+    if (p["lockout_minutes"].isUInt() && p["lockout_minutes"].asUInt() > 0)
+        out.lockout_minutes = p["lockout_minutes"].asUInt();
+    if (p["exponential_backoff"].isBool())
+        out.exponential_backoff = p["exponential_backoff"].asBool();
+    return out;
+}
+
+bool loginLocked(const std::string& t_key) {
+    std::lock_guard lock(g_login_attempts_mutex);
+    const auto it = g_login_attempts.find(t_key);
+    return it != g_login_attempts.end() && std::chrono::steady_clock::now() < it->second.locked_until;
+}
+
+bool recordLoginFailure(const std::string& t_key) {
+    const LoginProtectionConfig cfg = loginProtectionConfig();
+    std::lock_guard lock(g_login_attempts_mutex);
+    LoginAttempt& state = g_login_attempts[t_key];
+    ++state.failures;
+    if (state.failures < cfg.failures)
+        return false;
+    state.failures = 0;
+    ++state.backoff_level;
+    const uint32_t multiplier = cfg.exponential_backoff ? (1U << std::min(state.backoff_level - 1, 6U)) : 1U;
+    state.locked_until = std::chrono::steady_clock::now() + std::chrono::minutes(cfg.lockout_minutes * multiplier);
+    return true;
+}
+
+void clearLoginFailure(const std::string& t_key) {
+    std::lock_guard lock(g_login_attempts_mutex);
+    g_login_attempts.erase(t_key);
+}
 struct UserSignInRow {
     int32_t id{0};
     std::string first_name;
@@ -129,6 +202,17 @@ Task<HttpResponsePtr> performSignInProcess(HttpRequestPtr tsp_http_req, std::str
         co_return createTypedResponse(BackendErrorResponse{GenericApiError::InternalServerError});
     }
     const std::string peer_ip = tsp_http_req->getPeerAddr().toIp();
+    const std::string attempt_key = loginAttemptKey(t_email, peer_ip);
+    const std::string account_key = accountAttemptKey(t_email);
+
+    if (loginLocked(attempt_key) || loginLocked(account_key)) {
+        // Keep the locked path comparable to a failed-password path without
+        // revealing whether the account exists.
+        co_await db_client->execSqlCoro("SELECT crypt($1, '$2b$12$C6UzMDM.H6dfI/f/IKcEe.')", t_password);
+        co_await sgrn::datastore::audit::AuditLogger::log(db_client, "system", "user", std::nullopt, t_email, "auth.lockout", "user",
+            t_email, peer_ip, ::sgrn::json::Value::object_t{}, "failure");
+        co_return createTypedResponse(BackendErrorResponse{AuthApiError::InvalidCredentials});
+    }
 
     std::optional<drogon::orm::Result> result_opt;
     try {
@@ -156,8 +240,14 @@ Task<HttpResponsePtr> performSignInProcess(HttpRequestPtr tsp_http_req, std::str
     }
 
     if (!result_opt || result_opt->empty()) {
+        const bool locked_by_ip = recordLoginFailure(attempt_key);
+        const bool locked_by_account = recordLoginFailure(account_key);
+        const bool locked = locked_by_ip || locked_by_account;
         co_await sgrn::datastore::audit::AuditLogger::log(db_client, "system", "user", std::nullopt, t_email, "auth.failed", "user",
             t_email, peer_ip, ::sgrn::json::Value::object_t{}, "failure");
+        if (locked)
+            co_await sgrn::datastore::audit::AuditLogger::log(db_client, "system", "user", std::nullopt, t_email, "auth.lockout", "user",
+                t_email, peer_ip, ::sgrn::json::Value::object_t{}, "failure");
         co_return createTypedResponse(BackendErrorResponse{AuthApiError::InvalidCredentials});
     }
 
@@ -167,10 +257,20 @@ Task<HttpResponsePtr> performSignInProcess(HttpRequestPtr tsp_http_req, std::str
     std::string t_token;
 
     try {
+        clearLoginFailure(attempt_key);
+        clearLoginFailure(account_key);
         // 1. Extract user data
         const std::string& role = row.role;
         const int32_t role_code = (role == "admin") ? 0 : 1;
         const int32_t user_id = row.id;
+
+        // Upgrade legacy bcrypt hashes (including the shipped cost-4 seed)
+        // only after the password has been verified successfully.  The
+        // conditional keeps this idempotent and avoids logging key material or
+        // plaintext credentials.
+        co_await db_client->execSqlCoro("UPDATE core.users SET password = crypt($1, gen_salt('bf', 12)) "
+                                        "WHERE id = $2 AND substring(password, 5, 2)::int < 12",
+            t_password, user_id);
 
         // 2. Build the reflected user object. Session claims are derived from
         // it so there is one definition of the user shape.
@@ -309,6 +409,8 @@ Task<HttpResponsePtr> performSignInProcess(HttpRequestPtr tsp_http_req, std::str
 
 Task<HttpResponsePtr> updatePassword(
     HttpRequestPtr tsp_http_req, std::string t_email, std::string t_old_password, std::string t_new_password) {
+    if (const auto password_error = validatePassword(t_new_password, t_email); password_error.has_value())
+        co_return createTypedResponse(BackendErrorResponse{*password_error, k400BadRequest, "AuthApi"});
     sgrn::Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
     if (db_res.hasError()) {
         co_return createTypedResponse(BackendErrorResponse{db_res.error()});
@@ -323,7 +425,8 @@ Task<HttpResponsePtr> updatePassword(
 
         const int32_t user_id = sgrn::orm::fromRow<IdRow, kCheckPasswordQuery>(check[0]).id;
         co_await db_client->execSqlCoro(
-            "UPDATE core.users SET password = crypt($1, gen_salt('bf', 10)), updated_at = NOW() WHERE id = $2", t_new_password, user_id);
+            "UPDATE core.users SET password = crypt($1, gen_salt('bf', 12)), must_change_password = false WHERE id = $2", t_new_password,
+            user_id);
 
         // Terminate active sessions in DB & notify RAM cache
         drogon::orm::Result active_sessions = co_await db_client->execSqlCoro(kActiveSessionTokensQuery, user_id);

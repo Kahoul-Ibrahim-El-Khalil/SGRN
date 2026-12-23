@@ -23,7 +23,11 @@ import {
     indexFile,
     indexPending,
     searchDocuments,
+    searchHybridDocuments,
+    searchSemanticDocuments,
+    fetchSemanticChunk,
     type IndexedDocumentContent,
+    type SemanticChunkContent,
     type IndexingStatusCounts,
     type SearchHit,
 } from "@/backend/api/indexing";
@@ -37,6 +41,7 @@ import {
     type BundleProgress,
     type BundleQuery,
 } from "@/pages/search/exportBundle";
+import { authenticatedFetch, readBody } from "@/backend/api/fetcher";
 
 function formatBytes(t_bytes: number): string {
     if (!Number.isFinite(t_bytes) || t_bytes <= 0) return "0 B";
@@ -74,7 +79,7 @@ export default function SearchPage() {
         domain: string;
         pathPrefix: string;
         extension: string;
-        mode: "fts" | "trigram";
+        mode: "fts" | "trigram" | "semantic" | "hybrid";
         offset: number;
     }
 
@@ -84,7 +89,7 @@ export default function SearchPage() {
         domain: "",
         pathPrefix: "",
         extension: "",
-        mode: "fts",
+        mode: "hybrid",
         offset: 0,
     });
     const patchFilters = useCallback((t_patch: Partial<SearchFilters>) => setFilters((prev) => ({ ...prev, ...t_patch })), []);
@@ -95,9 +100,11 @@ export default function SearchPage() {
     const [hasSearched, setHasSearched] = useState(false);
 
     const [counts, setCounts] = useState<IndexingStatusCounts | null>(null);
+    const [semanticAvailable, setSemanticAvailable] = useState(false);
     const [busyIndex, setBusyIndex] = useState(false);
 
     const [activeDoc, setActiveDoc] = useState<IndexedDocumentContent | null>(null);
+    const [activeChunk, setActiveChunk] = useState<SemanticChunkContent | null>(null);
     const [loadingDoc, setLoadingDoc] = useState(false);
     const [showFilters, setShowFilters] = useState(false);
     const [copiedDoc, setCopiedDoc] = useState(false);
@@ -112,13 +119,16 @@ export default function SearchPage() {
     );
 
     useEffect(() => {
-        if (!activeDoc) return;
+        if (!activeDoc && !activeChunk) return;
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") setActiveDoc(null);
+            if (e.key === "Escape") {
+                setActiveDoc(null);
+                setActiveChunk(null);
+            }
         };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [activeDoc]);
+    }, [activeChunk, activeDoc]);
 
     const loadStatus = useCallback(async () => {
         const res = await fetchIndexingStatus();
@@ -131,6 +141,32 @@ export default function SearchPage() {
         void loadStatus();
     }, [loadStatus]);
 
+    useEffect(() => {
+        let active = true;
+        const checkCapabilities = async () => {
+            try {
+                const response = await authenticatedFetch("/sgrn/api/v1/capabilities");
+                const body = await readBody<{ semantic?: { enabled?: boolean } }>(response);
+                const enabled = response.ok && body.semantic?.enabled === true;
+                if (!active) return;
+                setSemanticAvailable(enabled);
+                if (!enabled)
+                    setFilters((prev) => (prev.mode === "semantic" || prev.mode === "hybrid" ? { ...prev, mode: "fts", offset: 0 } : prev));
+            } catch {
+                if (active) {
+                    setSemanticAvailable(false);
+                    setFilters((prev) => (prev.mode === "semantic" || prev.mode === "hybrid" ? { ...prev, mode: "fts", offset: 0 } : prev));
+                }
+            }
+        };
+        void checkCapabilities();
+        const interval = window.setInterval(() => void checkCapabilities(), 15000);
+        return () => {
+            active = false;
+            window.clearInterval(interval);
+        };
+    }, []);
+
     const handleSearch = useCallback(
         async (e?: React.FormEvent, requestedOffset = filters.offset) => {
             if (e) e.preventDefault();
@@ -139,20 +175,30 @@ export default function SearchPage() {
                 showEvent("warning", "Enter a search query first.");
                 return;
             }
+            if (!semanticAvailable && (filters.mode === "semantic" || filters.mode === "hybrid")) {
+                showEvent("warning", "Semantic search is unavailable while the semantic service is stopped.");
+                patchFilters({ mode: "fts", offset: 0 });
+                return;
+            }
             setSearching(true);
             if (requestedOffset === 0) setSelected(new Map());
             const requestId = ++searchRequest.current;
             try {
-                const res = await searchDocuments({
+                const searchParams = {
                     query: q,
                     organisation: canChooseOrganisation ? filters.organisation.trim() || undefined : undefined,
                     domain: filters.domain.trim() || undefined,
                     path_prefix: filters.pathPrefix.trim() || undefined,
                     extension: filters.extension.trim() || undefined,
-                    mode: filters.mode,
                     limit: 30,
                     offset: requestedOffset,
-                });
+                };
+                const res =
+                    filters.mode === "semantic"
+                        ? await searchSemanticDocuments(searchParams)
+                        : filters.mode === "hybrid"
+                          ? await searchHybridDocuments(searchParams)
+                          : await searchDocuments({ ...searchParams, mode: filters.mode });
                 if (res.error || !res.data) {
                     if (requestId === searchRequest.current) {
                         showEvent("error", res.error || "Search failed");
@@ -170,7 +216,7 @@ export default function SearchPage() {
                 }
             }
         },
-        [filters, canChooseOrganisation, showEvent],
+        [filters, canChooseOrganisation, semanticAvailable, showEvent],
     );
 
     const handleBootstrapAndIndex = useCallback(async () => {
@@ -192,7 +238,7 @@ export default function SearchPage() {
             }
             showEvent(
                 "success",
-                `Bootstrapped ${boot.data?.inserted_count ?? 0}, indexed ${idx.data.succeeded}/${idx.data.processed} pending files`,
+                `Lexically indexed ${idx.data.succeeded}/${idx.data.processed} files${semanticAvailable ? "; semantic indexing continues in the background" : ""}`,
             );
             await loadStatus();
         } finally {
@@ -211,7 +257,10 @@ export default function SearchPage() {
                     showEvent("error", res.error || "Failed to index file");
                     return;
                 }
-                showEvent("success", `Indexed ${res.data.full_path}`);
+                showEvent(
+                    "success",
+                    `${res.data.full_path}: lexical index ready; ${res.data.semantic_status === "indexed" ? "semantic index ready" : "semantic index pending"}`,
+                );
                 await loadStatus();
             } finally {
                 setIndexingFile(null);
@@ -221,32 +270,43 @@ export default function SearchPage() {
     );
 
     const handleOpenDocument = useCallback(
-        async (fileId: number) => {
+        async (hit: SearchHit) => {
             setLoadingDoc(true);
             try {
-                const res = await fetchIndexedDocument(fileId);
+                if (filters.mode === "semantic" && hit.chunk_id) {
+                    const chunk = await fetchSemanticChunk(hit.chunk_id);
+                    if (chunk.error || !chunk.data) {
+                        showEvent("error", chunk.error || "Failed to load semantic chunk");
+                        return;
+                    }
+                    setActiveDoc(null);
+                    setActiveChunk(chunk.data);
+                    return;
+                }
+                const res = await fetchIndexedDocument(hit.file_id);
                 if (res.error || !res.data) {
                     showEvent("error", res.error || "Failed to load extracted content");
                     return;
                 }
                 setActiveDoc(res.data);
+                setActiveChunk(null);
             } finally {
                 setLoadingDoc(false);
             }
         },
-        [showEvent],
+        [filters.mode, showEvent],
     );
 
     const handleCopyDoc = useCallback(async () => {
-        if (!activeDoc) return;
+        if (!activeDoc && !activeChunk) return;
         try {
-            await navigator.clipboard.writeText(activeDoc.content_text);
+            await navigator.clipboard.writeText(activeChunk?.content_text ?? activeDoc?.content_text ?? "");
             setCopiedDoc(true);
             setTimeout(() => setCopiedDoc(false), 1800);
         } catch {
             showEvent("error", "Clipboard write failed");
         }
-    }, [activeDoc, showEvent]);
+    }, [activeChunk, activeDoc, showEvent]);
 
     const pageAllSelected = hits.length > 0 && hits.every((h) => selected.has(h.file_id));
 
@@ -384,7 +444,7 @@ export default function SearchPage() {
                                     title="Discover unindexed files in your permitted scope and extract text"
                                 >
                                     {busyIndex ? <Loader2 className="search-spin" size={14} /> : <DatabaseZap size={14} />}
-                                    <span>INDEX PENDING</span>
+                                    <span>INDEX DOCUMENTS</span>
                                 </button>
                             )}
                             <button type="button" className="btn-desktop" onClick={() => void loadStatus()} title="Refresh index counts">
@@ -411,6 +471,30 @@ export default function SearchPage() {
                                 <span className="search-kpi-label">FAILED</span>
                                 <span className={`search-kpi-val ${counts.failed > 0 ? "search-kpi-val--err" : ""}`}>{counts.failed}</span>
                             </div>
+                            {semanticAvailable && (
+                                <>
+                                    <div className="search-kpi">
+                                        <span className="search-kpi-label">SEMANTIC READY</span>
+                                        <span className="search-kpi-val">{counts.semantic_indexed ?? "—"}</span>
+                                    </div>
+                                    <div className="search-kpi">
+                                        <span className="search-kpi-label">SEMANTIC WAITING</span>
+                                        <span
+                                            className={`search-kpi-val ${(counts.semantic_pending ?? 0) > 0 ? "search-kpi-val--warn" : ""}`}
+                                        >
+                                            {counts.semantic_pending ?? "—"}
+                                        </span>
+                                    </div>
+                                    <div className="search-kpi">
+                                        <span className="search-kpi-label">SEMANTIC FAILED</span>
+                                        <span
+                                            className={`search-kpi-val ${(counts.semantic_failed ?? 0) > 0 ? "search-kpi-val--err" : ""}`}
+                                        >
+                                            {counts.semantic_failed ?? "—"}
+                                        </span>
+                                    </div>
+                                </>
+                            )}
                         </div>
                     )}
 
@@ -441,19 +525,39 @@ export default function SearchPage() {
                             <div className="search-mode-group" role="group" aria-label="Search mode">
                                 <button
                                     type="button"
+                                    aria-pressed={filters.mode === "hybrid"}
+                                    className={`search-mode-btn ${filters.mode === "hybrid" ? "search-mode-btn--active" : ""}`}
+                                    onClick={() => patchFilters({ mode: "hybrid", offset: 0 })}
+                                    title="Combines exact, fuzzy, and semantic retrieval"
+                                >
+                                    HYBRID
+                                </button>
+                                <button
+                                    type="button"
                                     aria-pressed={filters.mode === "fts"}
                                     className={`search-mode-btn ${filters.mode === "fts" ? "search-mode-btn--active" : ""}`}
                                     onClick={() => patchFilters({ mode: "fts", offset: 0 })}
                                 >
                                     FULL-TEXT
                                 </button>
+                                {semanticAvailable && (
+                                    <button
+                                        type="button"
+                                        aria-pressed={filters.mode === "trigram"}
+                                        className={`search-mode-btn ${filters.mode === "trigram" ? "search-mode-btn--active" : ""}`}
+                                        onClick={() => patchFilters({ mode: "trigram", offset: 0 })}
+                                    >
+                                        FUZZY
+                                    </button>
+                                )}
                                 <button
                                     type="button"
-                                    aria-pressed={filters.mode === "trigram"}
-                                    className={`search-mode-btn ${filters.mode === "trigram" ? "search-mode-btn--active" : ""}`}
-                                    onClick={() => patchFilters({ mode: "trigram", offset: 0 })}
+                                    aria-pressed={filters.mode === "semantic"}
+                                    className={`search-mode-btn ${filters.mode === "semantic" ? "search-mode-btn--active" : ""}`}
+                                    onClick={() => patchFilters({ mode: "semantic", offset: 0 })}
+                                    title="Uses the configured prompt-service embedding model and datastore vector index"
                                 >
-                                    FUZZY
+                                    SEMANTIC
                                 </button>
                             </div>
 
@@ -538,8 +642,20 @@ export default function SearchPage() {
                             <Sparkles size={22} />
                             <div className="search-empty-title">Search across extracted document contents</div>
                             <div className="search-empty-sub">
+                                {semanticAvailable && (
+                                    <>
+                                        Use <strong>HYBRID</strong> for the default combined search. It merges exact, fuzzy, and semantic
+                                        results.{" "}
+                                    </>
+                                )}
                                 Use <strong>FULL-TEXT</strong> for stemmed keyword &amp; phrase matching, or switch to{" "}
                                 <strong>FUZZY</strong> for typo-tolerant trigram matching.
+                                {semanticAvailable && (
+                                    <>
+                                        {" "}
+                                        Use <strong>SEMANTIC</strong> for RAG retrieval from the configured prompt service.
+                                    </>
+                                )}
                             </div>
                         </div>
                     </div>
@@ -551,7 +667,16 @@ export default function SearchPage() {
                             <span className="search-header-title">
                                 RESULTS {totalHits > 0 ? `${pageStart}–${pageEnd} OF ${totalHits}` : "(0)"}
                             </span>
-                            <span className="search-score">MODE: {filters.mode === "fts" ? "FULL-TEXT" : "FUZZY TRIGRAM"}</span>
+                            <span className="search-score">
+                                MODE:{" "}
+                                {filters.mode === "hybrid"
+                                    ? "HYBRID"
+                                    : filters.mode === "fts"
+                                      ? "FULL-TEXT"
+                                      : filters.mode === "trigram"
+                                        ? "FUZZY TRIGRAM"
+                                        : "SEMANTIC RAG"}
+                            </span>
                         </div>
 
                         {hits.length > 0 && (
@@ -627,10 +752,10 @@ export default function SearchPage() {
                             <div className="search-results-list">
                                 {hits.map((hit) => {
                                     const { dir, name } = splitPath(hit.full_path);
-                                    const isActive = activeDoc?.file_id === hit.file_id;
+                                    const isActive = activeDoc?.file_id === hit.file_id || activeChunk?.file_id === hit.file_id;
                                     return (
                                         <div
-                                            key={hit.document_id}
+                                            key={hit.chunk_id ?? hit.document_id}
                                             className={`search-result-row ${isActive ? "search-result-row--active" : ""}`}
                                         >
                                             <div className="search-result-main">
@@ -648,6 +773,9 @@ export default function SearchPage() {
                                                     </span>
                                                     <span className="search-pill">{hit.domain}</span>
                                                     {hit.extension && <span className="search-pill">.{hit.extension}</span>}
+                                                    {hit.retrieval_method && (
+                                                        <span className="search-pill">{hit.retrieval_method.replace(/_/g, " ")}</span>
+                                                    )}
                                                     <span className="search-score">
                                                         {formatBytes(hit.original_size)} · score {hit.rank.toFixed(3)}
                                                     </span>
@@ -670,7 +798,7 @@ export default function SearchPage() {
                                                 <button
                                                     type="button"
                                                     className="btn-desktop"
-                                                    onClick={() => void handleOpenDocument(hit.file_id)}
+                                                    onClick={() => void handleOpenDocument(hit)}
                                                     disabled={loadingDoc}
                                                 >
                                                     {isActive ? "VIEWING" : "VIEW TEXT"}
@@ -758,12 +886,12 @@ export default function SearchPage() {
                     </div>
                 )}
 
-                {activeDoc && (
+                {(activeDoc || activeChunk) && (
                     <div className="search-card">
                         <div className="search-header">
                             <span className="search-header-title">
                                 <FileText size={15} />
-                                <span>{activeDoc.full_path}</span>
+                                <span>{activeChunk?.full_path ?? activeDoc?.full_path}</span>
                             </span>
                             <div className="search-header-actions">
                                 <button type="button" className="btn-desktop" onClick={() => void handleCopyDoc()}>
@@ -773,7 +901,10 @@ export default function SearchPage() {
                                 <button
                                     type="button"
                                     className="btn-desktop"
-                                    onClick={() => setActiveDoc(null)}
+                                    onClick={() => {
+                                        setActiveDoc(null);
+                                        setActiveChunk(null);
+                                    }}
                                     aria-label="Close extracted text"
                                     title="Close (Esc)"
                                 >
@@ -782,11 +913,17 @@ export default function SearchPage() {
                             </div>
                         </div>
                         <div className="search-viewer-meta">
-                            <span className="search-pill">Domain: {activeDoc.domain}</span>
-                            <span className="search-pill">Extractor: {activeDoc.extractor_version || "docling"}</span>
-                            <span className="search-pill">Extracted: {activeDoc.extracted_at || "-"}</span>
+                            {activeChunk ? (
+                                <span className="search-pill">Semantic chunk {activeChunk.chunk_index + 1}</span>
+                            ) : (
+                                <>
+                                    <span className="search-pill">Domain: {activeDoc?.domain}</span>
+                                    <span className="search-pill">Extractor: {activeDoc?.extractor_version || "docling"}</span>
+                                    <span className="search-pill">Extracted: {activeDoc?.extracted_at || "-"}</span>
+                                </>
+                            )}
                         </div>
-                        <pre className="search-viewer-pre">{activeDoc.content_text}</pre>
+                        <pre className="search-viewer-pre">{activeChunk?.content_text ?? activeDoc?.content_text}</pre>
                     </div>
                 )}
             </div>

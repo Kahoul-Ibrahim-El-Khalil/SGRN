@@ -34,5 +34,5 @@ Because file deletion in Drive is decoupled from S3 object deletion, unreference
 
 ## Health & Integrity Checks
 
-- `sgrn_datastore --verify`: Checks PostgreSQL, schema, and Garage bucket connectivity.
+- `sgrn_datastore --verify-install --allow-insecure`: Checks PostgreSQL, schema, Garage bucket, and staged-service connectivity.
 - `GET /api/v1/admin/audit-logs/verify`: Verifies the SHA-256 audit hash chain.

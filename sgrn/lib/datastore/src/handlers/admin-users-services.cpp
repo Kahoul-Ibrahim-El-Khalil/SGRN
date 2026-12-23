@@ -1,5 +1,6 @@
 // admin-users-services.cpp — User accounts and automated-service administration.
 #include "admin-common.hpp"
+#include <sgrn/datastore/services/password-policy.hpp>
 
 #include <sgrn/datastore/core/orm-glaze.hpp>
 
@@ -649,16 +650,13 @@ Task<HttpResponsePtr> AdminApiHandler::handleResetUserPassword(HttpRequestPtr ts
             co_return createTypedResponse(
                 BackendErrorResponse{"Forbidden: only a platform admin may reset a platform admin's password", k403Forbidden, "AdminApi"});
         }
-        if (new_password.size() < 12) {
-            co_return createTypedResponse(BackendErrorResponse{"new_password must be at least 12 characters", k400BadRequest, "AdminApi"});
-        }
-        if (sgrn::utils::strings::toLower(new_password) == sgrn::utils::strings::toLower(target->email)) {
-            co_return createTypedResponse(
-                BackendErrorResponse{"new_password must differ from the user's email", k400BadRequest, "AdminApi"});
-        }
+        if (const auto password_error = sgrn::datastore::auth::validatePassword(new_password, target->email); password_error.has_value())
+            co_return createTypedResponse(BackendErrorResponse{*password_error, k400BadRequest, "AdminApi"});
 
         // trg_hash_password only runs BEFORE INSERT — hash explicitly here.
-        co_await db->execSqlCoro("UPDATE core.users SET password = crypt($2, gen_salt('bf')) WHERE id = $1", target_id, new_password);
+        co_await db->execSqlCoro(
+            "UPDATE core.users SET password = crypt($2, gen_salt('bf', 12)), must_change_password = true WHERE id = $1", target_id,
+            new_password);
         // Sessions do not survive a credential change; the enqueue trigger
         // broadcasts the revoke to every instance.
         co_await db->execSqlCoro("UPDATE core.sessions SET terminated_at = now(), termination_reason = 'password_changed' "

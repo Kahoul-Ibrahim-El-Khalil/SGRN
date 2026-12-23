@@ -150,6 +150,9 @@ void WebSocketAdapter::handleClientMessage(crow::websocket::connection& t_conn, 
     // MED-5: Reject oversized messages before parsing to prevent memory exhaustion.
     constexpr size_t kMaxMessageBytes = 4096;
     RETURN_IF(t_message.size() > kMaxMessageBytes, ;);
+    if (!ensureClientSessionValid(t_conn)) {
+        return;
+    }
     sgrn::json::dom::Document doc;
     doc.parse(t_message.c_str());
     RETURN_IF(doc.hasParseError() || !doc.is_object(), ;);
@@ -192,6 +195,7 @@ void WebSocketAdapter::handleWriteCommand(crow::websocket::connection& t_conn, c
     std::string ip;
     std::string origin;
     std::vector<std::string> headers;
+    sgrn::common::IdentityLookup identity;
     {
         std::lock_guard<std::mutex> lk(clients_mutex_);
         auto client = clients_.find(&t_conn);
@@ -199,6 +203,7 @@ void WebSocketAdapter::handleWriteCommand(crow::websocket::connection& t_conn, c
             ip = client->second.ip;
             origin = client->second.origin;
             headers = client->second.headers;
+            identity = client->second.identity;
         } else {
             ok = false;
             error = "unknown WebSocket client";
@@ -229,8 +234,8 @@ void WebSocketAdapter::handleWriteCommand(crow::websocket::connection& t_conn, c
                 [&](uint16_t db) -> std::optional<std::string> {
                     if (!security_manager_)
                         return std::nullopt;
-                    auto auth =
-                        SecurityHelper::authorizeWrite(*security_manager_, security::Protocol::WebSocket, ip, db, "", origin, headers);
+                    auto auth = SecurityHelper::authorizeWrite(
+                        *security_manager_, security::Protocol::WebSocket, ip, db, "", origin, headers, &identity);
                     if (auth.hasError())
                         return auth.error();
                     return std::nullopt;
@@ -239,6 +244,8 @@ void WebSocketAdapter::handleWriteCommand(crow::websocket::connection& t_conn, c
             write_error.has_value()) {
             ok = false;
             error = std::move(*write_error);
+        } else {
+            logWriteIdentity(ip, identity, "ws:write");
         }
     }
 
@@ -258,6 +265,7 @@ void WebSocketAdapter::handleAreaWriteCommand(crow::websocket::connection& t_con
     std::string ip;
     std::string origin;
     std::vector<std::string> headers;
+    sgrn::common::IdentityLookup identity;
     if (area_ok) {
         std::lock_guard<std::mutex> lk(clients_mutex_);
         auto client = clients_.find(&t_conn);
@@ -265,6 +273,7 @@ void WebSocketAdapter::handleAreaWriteCommand(crow::websocket::connection& t_con
             ip = client->second.ip;
             origin = client->second.origin;
             headers = client->second.headers;
+            identity = client->second.identity;
         } else {
             area_ok = false;
             area_error = "unknown WebSocket client";
@@ -297,7 +306,7 @@ void WebSocketAdapter::handleAreaWriteCommand(crow::websocket::connection& t_con
                     if (!security_manager_)
                         return std::nullopt;
                     auto auth = SecurityHelper::authorizeWrite(
-                        *security_manager_, security::Protocol::WebSocket, ip, std::nullopt, "", origin, headers);
+                        *security_manager_, security::Protocol::WebSocket, ip, std::nullopt, "", origin, headers, &identity);
                     if (auth.hasError())
                         return auth.error();
                     return std::nullopt;
@@ -306,6 +315,8 @@ void WebSocketAdapter::handleAreaWriteCommand(crow::websocket::connection& t_con
             write_error.has_value()) {
             area_ok = false;
             area_error = std::move(*write_error);
+        } else {
+            logWriteIdentity(ip, identity, "ws:write_area");
         }
     }
 
@@ -328,7 +339,7 @@ void WebSocketAdapter::handleSubscribeCommand(crow::websocket::connection& t_con
         if (it != clients_.end()) {
             // Common SecurityHelper for field-level read authorization
             auto auth = SecurityHelper::authorizeRead(*security_manager_, security::Protocol::WebSocket, it->second.ip, db_num,
-                resolution.field_path, it->second.origin, it->second.headers);
+                resolution.field_path, it->second.origin, it->second.headers, &it->second.identity);
             if (auth.hasError()) {
                 SGRN_WARN_LOG("WebSocket subscribe from {} to path {} denied", it->second.ip, path);
                 return;
@@ -412,6 +423,7 @@ void WebSocketAdapter::handleBinarySubscribeCommand(crow::websocket::connection&
     std::string ip;
     std::string origin;
     std::vector<std::string> headers;
+    sgrn::common::IdentityLookup identity;
     {
         std::lock_guard<std::mutex> lk(clients_mutex_);
         auto it = clients_.find(&t_conn);
@@ -421,6 +433,7 @@ void WebSocketAdapter::handleBinarySubscribeCommand(crow::websocket::connection&
         ip = it->second.ip;
         origin = it->second.origin;
         headers = it->second.headers;
+        identity = it->second.identity;
 
         const auto duplicate = std::find_if(it->second.binary_subscriptions.begin(), it->second.binary_subscriptions.end(),
             [&](const ClientContext::BinarySubscription& sub) { return sub.db == *db_num && sub.offset == offset && sub.size == size; });
@@ -430,7 +443,8 @@ void WebSocketAdapter::handleBinarySubscribeCommand(crow::websocket::connection&
         }
 
         if (security_manager_) {
-            auto auth = SecurityHelper::authorizeRead(*security_manager_, security::Protocol::WebSocket, ip, db_num, "", origin, headers);
+            auto auth = SecurityHelper::authorizeRead(
+                *security_manager_, security::Protocol::WebSocket, ip, db_num, "", origin, headers, &identity);
             if (auth.hasError()) {
                 SGRN_WARN_LOG("WebSocket binary subscribe from {} to DB{} offset {} size {} denied", ip, *db_num, offset, size);
                 return;
@@ -535,6 +549,10 @@ void WebSocketAdapter::handleDictionaryModeCommand(crow::websocket::connection& 
 void WebSocketAdapter::handleBinaryMessage(crow::websocket::connection& t_conn, const std::string& t_message) {
     using namespace runtime_sync;
 
+    if (!ensureClientSessionValid(t_conn)) {
+        return;
+    }
+
     Frame frame;
     std::string error;
     if (!decode(t_message, frame, &error) || frame.kind != Kind::Write) {
@@ -547,6 +565,7 @@ void WebSocketAdapter::handleBinaryMessage(crow::websocket::connection& t_conn, 
     std::string ip;
     std::string origin;
     std::vector<std::string> headers;
+    sgrn::common::IdentityLookup identity;
     {
         std::lock_guard<std::mutex> lk(clients_mutex_);
         auto client = clients_.find(&t_conn);
@@ -555,6 +574,7 @@ void WebSocketAdapter::handleBinaryMessage(crow::websocket::connection& t_conn, 
         ip = client->second.ip;
         origin = client->second.origin;
         headers = client->second.headers;
+        identity = client->second.identity;
     }
 
     bool ok = true;
@@ -565,8 +585,8 @@ void WebSocketAdapter::handleBinaryMessage(crow::websocket::connection& t_conn, 
             break;
         }
         if (security_manager_) {
-            auto auth =
-                SecurityHelper::authorizeWrite(*security_manager_, security::Protocol::WebSocket, ip, record.db, "", origin, headers);
+            auto auth = SecurityHelper::authorizeWrite(
+                *security_manager_, security::Protocol::WebSocket, ip, record.db, "", origin, headers, &identity);
             if (auth.hasError()) {
                 ok = false;
                 error = auth.error();
@@ -578,6 +598,10 @@ void WebSocketAdapter::handleBinaryMessage(crow::websocket::connection& t_conn, 
             error = result.error();
             break;
         }
+    }
+
+    if (ok) {
+        logWriteIdentity(ip, identity, fmt::format("ws:binary_write({} records)", frame.records.size()));
     }
 
     Frame ack{.kind = Kind::Ack, .sequence = frame.sequence, .timestamp_ms = frame.timestamp_ms, .records = {}};

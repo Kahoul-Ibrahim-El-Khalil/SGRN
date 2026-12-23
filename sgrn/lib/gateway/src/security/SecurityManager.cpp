@@ -7,6 +7,59 @@
 namespace sgrn::gateway
 {
 
+namespace
+{
+void applyIdentityToContext(security::RequestContext& t_ctx, const sgrn::common::IdentityLookup* tp_identity) {
+    if (!tp_identity) {
+        return;
+    }
+    t_ctx.identity_status = tp_identity->status;
+    if (tp_identity->identity.has_value()) {
+        t_ctx.identity = &(*tp_identity->identity);
+    }
+}
+
+bool identityRejectedInLegacyMode(const sgrn::common::IdentityLookup* tp_identity) noexcept {
+    return tp_identity && (tp_identity->status == sgrn::common::IdentityStatus::Invalid ||
+                              tp_identity->status == sgrn::common::IdentityStatus::Unavailable);
+}
+} // namespace
+
+// ── Identity provider ─────────────────────────────────────────────────────────
+
+void SecurityManager::setIdentityProvider(std::shared_ptr<sgrn::common::IIdentityProvider> tsp_provider) {
+    std::lock_guard<std::mutex> lock(legacy_mutex_);
+    identity_provider_ = tsp_provider ? std::move(tsp_provider) : std::make_shared<sgrn::common::LocalIdentityProvider>();
+}
+
+std::shared_ptr<sgrn::common::IIdentityProvider> SecurityManager::identityProvider() const {
+    std::lock_guard<std::mutex> lock(legacy_mutex_);
+    return identity_provider_;
+}
+
+sgrn::common::IdentityLookup SecurityManager::resolveIdentity(const std::string& t_bearer_token) const {
+    std::shared_ptr<sgrn::common::IIdentityProvider> provider;
+    {
+        std::lock_guard<std::mutex> lock(legacy_mutex_);
+        provider = identity_provider_;
+    }
+    if (!provider) {
+        return {sgrn::common::IdentityStatus::Anonymous, std::nullopt};
+    }
+    return provider->resolve(t_bearer_token);
+}
+
+void SecurityManager::evictIdentity(const std::string& t_token) const {
+    std::shared_ptr<sgrn::common::IIdentityProvider> provider;
+    {
+        std::lock_guard<std::mutex> lock(legacy_mutex_);
+        provider = identity_provider_;
+    }
+    if (provider) {
+        provider->evict(t_token);
+    }
+}
+
 // ── Scripted policy engine ────────────────────────────────────────────────────
 
 sgrn::Result<void> SecurityManager::loadPolicyScript(const std::string& t_path) {
@@ -21,6 +74,19 @@ sgrn::Result<void> SecurityManager::loadPolicyScript(const std::string& t_path) 
     }
     fmt::print("[SecurityManager] Policy engine active (lock-free={}): {} rules from '{}'\n",
         policy_engine_.is_lock_free() ? "true" : "false", engine->ruleCount(), t_path);
+    return {};
+}
+
+sgrn::Result<void> SecurityManager::loadPolicyScriptFromString(const std::string& t_code, const std::string& t_section) {
+    auto engine = std::make_shared<security::PolicyEngine>();
+    if (auto r = engine->loadScriptFromString(t_code, t_section); r.hasError())
+        return r;
+
+    {
+        std::lock_guard<std::mutex> lock(legacy_mutex_);
+        policy_engine_.store(engine);
+        policy_script_path_.clear();
+    }
     return {};
 }
 
@@ -88,7 +154,8 @@ bool SecurityManager::authorizeWrite(int t_sender_id, int t_area, uint16_t t_db_
 }
 
 bool SecurityManager::authorizeHttp(const std::string& t_client_ip, const std::string& t_origin,
-    const std::vector<std::string>& t_header_names, std::optional<uint16_t> t_db_number) const {
+    const std::vector<std::string>& t_header_names, std::optional<uint16_t> t_db_number,
+    const sgrn::common::IdentityLookup* tp_identity) const {
     std::shared_ptr<security::PolicyEngine> engine = policy_engine_.load();
     if (engine) {
         security::RequestContext ctx;
@@ -97,7 +164,11 @@ bool SecurityManager::authorizeHttp(const std::string& t_client_ip, const std::s
         ctx.db_number = t_db_number;
         ctx.http_origin = t_origin;
         ctx.present_headers = t_header_names;
+        applyIdentityToContext(ctx, tp_identity);
         return engine->authorize(ctx);
+    }
+    if (identityRejectedInLegacyMode(tp_identity)) {
+        return false;
     }
     ::sgrn::scl::SecurityPolicy active_policy;
     {
@@ -107,8 +178,8 @@ bool SecurityManager::authorizeHttp(const std::string& t_client_ip, const std::s
     return active_policy == ::sgrn::scl::SecurityPolicy::Relaxed;
 }
 
-bool SecurityManager::authorizeWebSocket(
-    const std::string& t_client_ip, const std::string& t_origin, std::optional<uint16_t> t_db_number) const {
+bool SecurityManager::authorizeWebSocket(const std::string& t_client_ip, const std::string& t_origin, std::optional<uint16_t> t_db_number,
+    const sgrn::common::IdentityLookup* tp_identity) const {
     std::shared_ptr<security::PolicyEngine> engine = policy_engine_.load();
     if (engine) {
         security::RequestContext ctx;
@@ -116,7 +187,11 @@ bool SecurityManager::authorizeWebSocket(
         ctx.client_ip = t_client_ip;
         ctx.db_number = t_db_number;
         ctx.http_origin = t_origin;
+        applyIdentityToContext(ctx, tp_identity);
         return engine->authorize(ctx);
+    }
+    if (identityRejectedInLegacyMode(tp_identity)) {
+        return false;
     }
     ::sgrn::scl::SecurityPolicy active_policy;
     {
@@ -180,7 +255,7 @@ bool SecurityManager::authorizeEip(const std::string& t_client_ip) const {
 
 bool SecurityManager::authorizeField(security::Protocol t_protocol, const std::string& t_client_ip, std::optional<uint16_t> t_db_number,
     const std::string& t_field_path, bool t_is_write, const std::string& t_http_origin, const std::vector<std::string>& t_present_headers,
-    const std::string& t_opc_session_name) const {
+    const std::string& t_opc_session_name, const sgrn::common::IdentityLookup* tp_identity) const {
     std::shared_ptr<security::PolicyEngine> engine = policy_engine_.load();
     if (engine) {
         security::RequestContext ctx;
@@ -192,7 +267,11 @@ bool SecurityManager::authorizeField(security::Protocol t_protocol, const std::s
         ctx.http_origin = t_http_origin;
         ctx.present_headers = t_present_headers;
         ctx.opc_session_name = t_opc_session_name;
+        applyIdentityToContext(ctx, tp_identity);
         return engine->authorize(ctx);
+    }
+    if (identityRejectedInLegacyMode(tp_identity)) {
+        return false;
     }
     ::sgrn::scl::SecurityPolicy active_policy;
     {

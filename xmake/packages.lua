@@ -15,6 +15,7 @@ includes("packages/sgrn_torch.lua")
 includes("packages/sgrn_docling.lua")
 includes("packages/libpq.lua")
 includes("packages/readline.lua")
+includes("packages/ixwebsocket.lua")
 
 -- Versions come from deps-versions.lua ("latest" = no version constraint).
 local versions = SGRN_DEPS or {}

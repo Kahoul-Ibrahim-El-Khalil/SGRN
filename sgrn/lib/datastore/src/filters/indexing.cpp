@@ -39,6 +39,14 @@ static constexpr char kDomainPermsQuery[] = "SELECT domain, allowed_subpath, can
                                             "FROM core.user_domain_permissions "
                                             "WHERE user_id = $1 AND organisation = $2";
 
+static constexpr char kIndexAclDenyUserQuery[] =
+    "SELECT 1 FROM core.index_acl "
+    "WHERE subject_type = 'user' AND subject_id = $1::bigint AND organisation = $2 AND target_type = 'file' AND effect = 'deny'";
+
+static constexpr char kIndexAclDenyServiceQuery[] =
+    "SELECT 1 FROM core.index_acl "
+    "WHERE subject_type = 'service' AND subject_id = $1::bigint AND organisation = $2 AND target_type = 'file' AND effect = 'deny'";
+
 bool pathMatchesSubpath(std::string_view t_full_path, std::string_view t_allowed_subpath) noexcept {
     if (t_allowed_subpath.empty() || t_allowed_subpath == "/") {
         return true;
@@ -78,10 +86,33 @@ drogon::Task<std::optional<HydratedAccessContext>> hydrateFromRequest(const drog
     ctx.organisation = claims.user.organisation;
     ctx.domain = claims.user.domain;
     ctx.admin_level = level;
-    ctx.is_platform_admin = (level == AdminLevel::PLATFORM) || claims.user.is_platform_admin;
-    ctx.can_read_personal = claims.user.can_read_personal;
-    ctx.can_write_personal = claims.user.can_write_personal;
-    ctx.can_delete_personal = claims.user.can_delete_personal;
+
+    // Check index_acl for deny grants - if there's a deny for this user on files, deny access
+    if (ctx.user_id > 0) {
+        const drogon::orm::DbClientPtr db = sgrn::drogon_compat::db_client_if_present("default");
+        if (db) {
+            try {
+                // Check for user deny grants on files
+                drogon::orm::Result user_deny_res =
+                    co_await db->execSqlCoro(detail::kIndexAclDenyUserQuery, static_cast<int64_t>(ctx.user_id), ctx.organisation);
+                if (!user_deny_res.empty()) {
+                    // User has a deny grant in index_acl - set a flag to block access
+                    ctx.has_index_acl_deny = true;
+                }
+                // Check for service deny grants on files
+                if (ctx.automated_service_id.has_value() && *ctx.automated_service_id > 0) {
+                    drogon::orm::Result service_deny_res = co_await db->execSqlCoro(
+                        detail::kIndexAclDenyServiceQuery, static_cast<int64_t>(*ctx.automated_service_id), ctx.organisation);
+                    if (!service_deny_res.empty()) {
+                        ctx.has_index_acl_deny = true;
+                    }
+                }
+            } catch (const std::exception& e) {
+                SGRN_ERROR_LOG("IndexingAuthFilter: failed to resolve index ACL: {}", e.what());
+                co_return std::nullopt;
+            }
+        }
+    }
 
     if (ctx.user_id > 0 && static_cast<uint8_t>(ctx.admin_level) < static_cast<uint8_t>(AdminLevel::ORG)) {
         DocumentAccessCache::CachedGrants grants =
@@ -96,6 +127,9 @@ drogon::Task<std::optional<HydratedAccessContext>> hydrateFromRequest(const drog
 } // namespace detail
 
 bool HydratedAccessContext::hasAnyIndexCapability() const noexcept {
+    if (has_index_acl_deny) {
+        return false;
+    }
     if (static_cast<uint8_t>(admin_level) >= static_cast<uint8_t>(AdminLevel::ORG) || is_platform_admin) {
         return true;
     }
@@ -113,6 +147,9 @@ bool HydratedAccessContext::hasAnyIndexCapability() const noexcept {
 }
 
 bool HydratedAccessContext::hasAnySearchCapability() const noexcept {
+    if (has_index_acl_deny) {
+        return false;
+    }
     if (static_cast<uint8_t>(admin_level) >= static_cast<uint8_t>(AdminLevel::ORG) || is_platform_admin) {
         return true;
     }
@@ -132,6 +169,9 @@ bool HydratedAccessContext::hasAnySearchCapability() const noexcept {
 bool HydratedAccessContext::canAccessFile(const std::string& t_org, const std::string& t_domain, std::optional<int32_t> t_domain_id,
     const std::string& t_full_path, std::optional<int32_t> t_owner_user_id, std::optional<int32_t> t_owner_service_id, bool t_for_indexing,
     bool t_for_delete) const noexcept {
+    if (has_index_acl_deny) {
+        return false;
+    }
     if (is_platform_admin || admin_level == AdminLevel::PLATFORM) {
         return true;
     }

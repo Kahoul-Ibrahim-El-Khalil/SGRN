@@ -149,6 +149,8 @@ Task<HttpResponsePtr> StorageApiHandler::handleListVersions(HttpRequestPtr tsp_r
 
 // GET /api/v1/storage/files?path=&scope=&version=N      (called from handleFileRequest's GET branch)
 Task<HttpResponsePtr> StorageApiHandler::handleDownloadVersion(
+    // Coroutine parameters are copied into the coroutine frame and must own their storage across suspension.
+    // cppcheck-suppress passedByValue
     ::sgrn::datastore::auth::SessionClaims t_session, std::string t_scope, std::string t_path, int32_t t_version_no) {
     VersionTarget target;
 

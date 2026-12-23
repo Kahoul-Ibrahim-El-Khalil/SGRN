@@ -22,23 +22,6 @@ static std::string redactToken(const std::string& t_token) {
     return t_token.substr(0, 8) + "..." + t_token.substr(t_token.length() - 8);
 }
 
-static bool isValidTokenFormat(std::string_view t_token) noexcept {
-    if (t_token.length() != 36)
-        return false;
-    for (size_t i = 0; i < 36; ++i) {
-        if (i == 8 || i == 13 || i == 18 || i == 23) {
-            if (t_token[i] != '-')
-                return false;
-        } else {
-            char c = t_token[i];
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 void UserAuthFilter::doFilter(
     const drogon::HttpRequestPtr& tsp_req, drogon::FilterCallback&& tsp_cb, drogon::FilterChainCallback&& t_chain) {
     // 1. Extract Bearer Token
@@ -55,7 +38,7 @@ void UserAuthFilter::doFilter(
     const std::string t_token = token_opt.value();
 
     // Fast-path: Reject malformed / fake external tokens synchronously (<5ns) without spawning async tasks
-    if (!isValidTokenFormat(t_token)) {
+    if (!isValidUuidToken(t_token)) {
         tsp_cb(createTypedResponse(BackendErrorResponse{"Unauthorized: Invalid token format", drogon::k401Unauthorized}));
         return;
     }
@@ -124,7 +107,7 @@ void AutomatedServiceAuthFilter::doFilter(const drogon::HttpRequestPtr& tsp_req,
     }
     const std::string t_token = token_opt.value();
 
-    if (!isValidTokenFormat(t_token)) {
+    if (!isValidUuidToken(t_token)) {
         SGRN_WARN_LOG("AutomatedServiceAuthFilter: Fast-reject invalid token format");
         tsp_filter_callback(createTypedResponse(BackendErrorResponse{"Unauthorized: Invalid token format", drogon::k401Unauthorized}));
         return;

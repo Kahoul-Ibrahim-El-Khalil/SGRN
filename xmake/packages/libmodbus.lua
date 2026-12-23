@@ -60,7 +60,7 @@ package("libmodbus")
             path.join(srcdir, "modbus-tcp.c")
         }
 
-        local cc = package:build_getenv("CC") or os.getenv("CC") or
+        local cc = package:build_getenv("cc") or os.getenv("CC") or
                    (package:is_plat("linux") and not package:is_cross() and "/usr/bin/gcc") or "gcc"
         local cflags = {
             "-std=c11",
@@ -95,7 +95,7 @@ package("libmodbus")
         os.mkdir(libdir)
         os.mkdir(incdir)
         os.mkdir(incdir_modbus)
-        local ar = package:build_getenv("AR") or os.getenv("AR") or "ar"
+        local ar = package:build_getenv("ar") or os.getenv("AR") or "ar"
         os.vrunv(ar, table.join({"rcs", path.join(libdir, "libmodbus.a")}, objs))
 
         for _, h in ipairs(os.files(path.join(srcdir, "*.h"))) do

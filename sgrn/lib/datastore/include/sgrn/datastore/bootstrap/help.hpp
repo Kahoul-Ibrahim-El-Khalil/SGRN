@@ -43,6 +43,9 @@ constexpr const char help_message[] =
     --config-systemd    Step 3 (root only): install systemd units, remove
                         obsolete units, ensure nginx runtime dirs,
                         daemon-reload, enable and restart changed services.
+                        This stages the optional SGRN-prompt.service unit;
+                        install its Python environment and dashboard with
+                        actions/config-sync.py --systemd when desired.
                         Nginx serves its site configs from the operation
                         directory directly (not copied into the system nginx
                         dirs — system updates must not take the site down).

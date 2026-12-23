@@ -1,0 +1,22 @@
+{
+  "schema": "./sgrn/lib/gateway/simulations/pc_monitor/schema.scl",
+  "state_dir": "/tmp/sgrn-pc-monitor-state",
+  "reconnect_ms": 5000,
+  "security_policy": "permissive",
+  "security_script": "./sgrn/lib/gateway/simulations/pc_monitor/security.as",
+
+  "northbound": {
+    "http": { "ip": "127.0.0.1", "port": 8000 },
+    "websocket": { "ip": "127.0.0.1", "port": 8000 }
+  },
+
+  "persistence": {
+    "enabled": true,
+    "mode": "changes_with_timestamp",
+    "format": "binary",
+    "namespaces": ["PCStatus"],
+    "atomic_window_ms": 100,
+    "batch_interval_s": 5,
+    "zstd_level": 9
+  }
+}

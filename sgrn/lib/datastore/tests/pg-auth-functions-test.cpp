@@ -248,6 +248,20 @@ int main() {
         CHECK(nrows(q) == 0);
     }
 
+    // New plaintext passwords are bcrypt cost 12, and the seed is explicitly
+    // marked for the first password change.  Legacy hashes are upgraded by the
+    // C++ sign-in path after successful verification (covered by the service
+    // integration suite); this SQL assertion protects the schema-side floor.
+    {
+        const Query q = query(admin, "SELECT substring(password, 5, 2)::int, must_change_password "
+                                     "FROM core.users WHERE email = 'admin@local.com'");
+        CHECK(q.ok && nrows(q) == 1);
+        if (nrows(q) == 1) {
+            CHECK(std::stoi(field(q, 0, 0)) >= 12);
+            CHECK(field(q, 0, 1) == "t");
+        }
+    }
+
     // ── 1d. inactive user excluded; auth recovers on reactivation ────────────
     {
         clear(admin, "UPDATE core.users SET is_active = false WHERE email = 'admin@local.com'");

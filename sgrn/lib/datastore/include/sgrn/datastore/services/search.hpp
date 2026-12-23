@@ -23,7 +23,8 @@ struct SearchQuery {
     std::optional<std::string> path_prefix;
     std::optional<int64_t> file_id;
     std::optional<std::string> extension;
-    std::string mode{"fts"}; // "fts" | "trigram"
+    std::string mode{"fts"};              // "fts" | "trigram" | "semantic"
+    std::optional<std::string> embedding; // pgvector literal, supplied by an embedding worker
     int32_t limit{20};
     int32_t offset{0};
 };
@@ -37,10 +38,18 @@ struct SearchHit {
     std::optional<std::string> mime_type;
     std::optional<std::string> extension;
     int64_t original_size{0};
+    int64_t chunk_id{0};
+    int32_t chunk_index{0};
     double rank{0.0};
     std::string snippet;
     std::optional<std::string> extracted_at;
     int64_t total_hits{0};
+    std::string retrieval_method{};
+    std::optional<std::string> extractor_version{};
+    std::string semantic_status{"pending"};
+    std::optional<std::string> semantic_embedding_model{};
+    int32_t semantic_chunk_count{0};
+    std::optional<std::string> semantic_indexed_at{};
 };
 
 struct SearchResponse {
@@ -61,6 +70,14 @@ struct IndexedDocumentContent {
     std::optional<std::string> format_hint;
     std::optional<std::string> extractor_version;
     std::optional<std::string> extracted_at;
+    std::string content_text;
+};
+
+struct SemanticChunkContent {
+    int64_t chunk_id{0};
+    int64_t file_id{0};
+    int32_t chunk_index{0};
+    std::string full_path;
     std::string content_text;
 };
 
@@ -94,6 +111,11 @@ public:
     /// The text is truncated to 1 MiB unless `t_full` is set (used by exports).
     drogon::Task<Result<IndexedDocumentContent, BackendError>> getDocumentContent(
         const SearchActor& t_actor, int64_t t_file_id, bool t_full = false);
+
+    /// Fetch one permitted semantic chunk from its Garage object bundle.
+    drogon::Task<Result<SemanticChunkContent, BackendError>> getSemanticChunk(const SearchActor& t_actor, int64_t t_chunk_id);
+    drogon::Task<Result<std::vector<SemanticChunkContent>, BackendError>> getSemanticChunks(
+        const SearchActor& t_actor, const std::vector<int64_t>& t_chunk_ids);
 
     /// Reassemble the original file bytes of a permitted document. Access is
     /// decided by the same search ACL as getDocumentContent (read + search

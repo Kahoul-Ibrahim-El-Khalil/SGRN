@@ -5,13 +5,25 @@
 
 local winlibs = is_plat("windows", "mingw")
 
+local function test_group(file, opt)
+    if opt and opt.group then return opt.group end
+    if file:find("datastore/tests/", 1, true) then return "database" end
+    if file:find("gateway/tests/", 1, true) or
+       file:find("ml_bridge/tests/", 1, true) or
+       file:find("docling/tests/", 1, true) or
+       file:find("pipeline-cli-test", 1, true) then
+        return "integration"
+    end
+    return "unit"
+end
+
 -- test helper: one executable per test, built by default, run by `xmake test`
 local function sgrn_test(name, file, opt)
     if not has_config("tests") then return end
     opt = opt or {}
     target(name)
         set_kind("binary")
-        set_group("tests")
+        set_group("tests/" .. test_group(file, opt))
         add_files(file)
         if opt.deps then add_deps(table.unpack(opt.deps)) end
         if opt.packages then add_packages(table.unpack(opt.packages)) end
@@ -22,6 +34,7 @@ local function sgrn_test(name, file, opt)
             add_includedirs("$(projectdir)/sgrn/lib/tests/support")
             add_packages("cpp-httplib")
         end
+        if opt.srcdir then add_defines('SGRN_TEST_SOURCE_DIR="$(projectdir)"') end
         if opt.bins then
             on_config(function (target)
                 for _, b in ipairs(opt.bins) do
@@ -59,8 +72,10 @@ target("sgrn_opcua_codec_table")
     add_files("codecs/opcua-codec-table.cpp")
     add_includedirs("codecs", {public = true})
     add_includedirs("scl/include")
-    add_deps("sgrn_s7codec")
-    add_packages("open62541", {public = true})
+    -- DataType.hpp declares a fmt formatter and is included by this source;
+    -- keep fmt in the target's dependency graph for instrumented builds too.
+    add_deps("sgrn_core", "sgrn_s7codec")
+    add_packages("fmt", "open62541", {public = true})
 
 -- ── 2. utils ────────────────────────────────────────────────────────────────
 target("sgrn_utils")
@@ -144,7 +159,7 @@ target("sgrn_gateway_security")
     set_kind("static")
     add_files("gateway/src/security/SecurityManager.cpp", "gateway/src/security/PolicyEngine.cpp")
     add_includedirs("gateway/include", {public = true})
-    add_deps("sgrn_scl", "sgrn_utils", "sgrn_scripting")
+    add_deps("sgrn_scl", "sgrn_utils", "sgrn_scripting", "sgrn_common")
     add_packages("open62541", {public = true})
 
 target("sgrn_gateway_twin")
@@ -225,6 +240,7 @@ target("sgrn_gateway_database")
 target("sgrn_gateway")
     set_kind("$(kind)")
     add_files("gateway/src/datastore/DatastoreBridge.cpp", "gateway/src/config/gateway.cpp",
+              "gateway/src/security/DatastoreIdentityProvider.cpp",
               "gateway/src/config/proxy.cpp", "gateway/src/config/mbproxy.cpp",
               "gateway/src/adapters/northbound/NorthboundServer.cpp", "gateway/src/adapters/http.cpp",
               "gateway/src/adapters/http/types.cpp", "gateway/src/adapters/http/path.cpp",
@@ -408,7 +424,7 @@ sgrn_test("plc_tagtable_test", "plcsim/tests/plc-tagtable-test.cpp",
 
 sgrn_test("wal_replayer_test", "s7shell/tests/wal-replayer-test.cpp", {deps = {"sgrn_s7shell", "sgrn_utils"}})
 sgrn_test("init_script_test", "s7shell/tests/init-script-test.cpp", {deps = {"sgrn_s7shell"}})
-sgrn_test("schema_reload_hook_test", "s7shell/tests/schema-reload-hook-test.cpp", {deps = {"sgrn_s7shell", "sgrn_plcsim"}})
+sgrn_test("schema_reload_hook_test", "s7shell/tests/schema-reload-hook-test.cpp", {deps = {"sgrn_s7shell", "sgrn_plcsim"}, srcdir = true})
 sgrn_test("angel_concurrency_test", "s7shell/tests/angel-concurrency-test.cpp", {deps = {"sgrn_s7shell"}})
 
 for _, t in ipairs({"feature-spec-test", "manifest-test", "extractor-test", "engine-test", "eval-test",
@@ -448,6 +464,12 @@ sgrn_test("process_commands_order_test", "gateway/tests/process-commands-order-t
     {deps = {"sgrn_gateway_twin"}, inc = gw, defines = {"ASIO_STANDALONE"}})
 sgrn_test("opcua_projection_test", "gateway/tests/opcua-projection-test.cpp",
     {deps = {"sgrn_gateway_opcua", "sgrn_scl", "sgrn_wrappers_opcua"}, packages = {"open62541"}, inc = gw})
+sgrn_test("gateway_identity_test", "gateway/tests/gateway-identity-test.cpp",
+    {deps = {"sgrn_gateway", "sgrn_gateway_security", "sgrn_gateway_ports", "sgrn_gateway_twin", "sgrn_gateway_database", "sgrn_scl",
+             "sgrn_utils", "sgrn_common"},
+     packages = {"cpp-httplib", "ixwebsocket", "jsoncpp", "fmt", "openssl"},
+     inc = {"gateway/include", "scl/include", "common/include", "datastore/wire/include"},
+     defines = {"ASIO_STANDALONE"}})
 
 if not winlibs and has_config("tests") then
     local live = {"jsoncpp", "reproc"}

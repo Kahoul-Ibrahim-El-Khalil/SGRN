@@ -236,5 +236,26 @@ def main():
         if os.path.exists(temp_sql_path):
             os.unlink(temp_sql_path)
 
+    # Never report a successful production initialization while the shipped
+    # admin password is still valid.  The comparison is done inside Postgres
+    # against the stored hash; no password hash is printed or persisted.
+    try:
+        check = subprocess.run(
+            ["psql", "-h", args.host, "-p", str(args.port), "-U", args.superuser,
+             "-d", args.dbname, "-v", "ON_ERROR_STOP=1", "-tAc",
+             "SELECT 1 FROM core.users WHERE email = 'admin@local.com' AND password = crypt('adminroot', password);"],
+            env=env, capture_output=True, text=True, check=True,
+        )
+        if check.stdout.strip() == "1":
+            print("[ERROR] Refusing to complete: admin@local.com still accepts the shipped password.")
+            print("[ERROR] Run the secret wizard/bootstrap path and initialize again.")
+            sys.exit(1)
+    except FileNotFoundError:
+        print("[ERROR] Cannot verify the seeded admin password: psql is unavailable.")
+        sys.exit(1)
+    except subprocess.CalledProcessError as e:
+        print(f"[ERROR] Cannot verify the seeded admin password:\n{e.stderr}")
+        sys.exit(1)
+
 if __name__ == "__main__":
     main()

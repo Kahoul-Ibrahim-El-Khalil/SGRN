@@ -48,7 +48,7 @@ Each Data Block segment manages two buffers — **front** (read-visible) and **b
 3. Version counter increments; dirty flag is set
 4. `DoubleBuffer::swap()` atomically exchanges front/back buffers using release-acquire memory ordering (`std::memory_order_release`) and notifies all northbound adapters
 
-This double-buffer design provides **DB-level snapshot atomicity** (preventing torn reads across multi-byte fields and struct variables) while ensuring wait-free snapshot reads for northbound consumers without global lock contention. DB lookups themselves use a **lock-free** direct-index table ([`SnapshotRegistry`](file:///home/odahim/Studies/Software/SGRN/sgrn/gateway/include/sgrn/gateway/twin/SnapshotRegistry.hpp#L22-L25)). For physical arena layout, extended types, and complete concurrency rules, see [memory_model.md](memory_model.md#concurrency--performance-model).
+This double-buffer design provides **DB-level snapshot atomicity** (preventing torn reads across multi-byte fields and struct variables) while ensuring wait-free snapshot reads for northbound consumers without global lock contention. DB lookups themselves use a **lock-free** direct-index table ([`SnapshotRegistry`](../../sgrn/lib/gateway/include/sgrn/gateway/twin/SnapshotRegistry.hpp#L22)). For physical arena layout, extended types, and complete concurrency rules, see [memory_model.md](memory_model.md#concurrency--performance-model).
 
 > **Endianness Note:** Siemens PLCs use Big Endian byte order. When the S7 protocol adapter is used, the Twin naturally expects Big Endian data. If S7 is disabled and the Twin is fed by generic HTTP/northbound writers, SGRN defaults to `little_endian = true` — see [memory_model.md](memory_model.md#endianness) for the full rules and per-DB overrides.
 

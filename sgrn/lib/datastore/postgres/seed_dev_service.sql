@@ -8,6 +8,7 @@
 
 DO $$
 DECLARE
+    v_dev       BOOLEAN := '${SGRN_DEV_INSTALL}' = '1';
     v_service_id INT;
     v_org        TEXT;
     -- Fixed public token (UUID) — used as the "public_token" in node configs
@@ -15,6 +16,9 @@ DECLARE
     -- Fixed private token — used as "private_token" in node configs
     v_secret     TEXT  := 'FEcPKSxEuJzpst-MYcR8OlQWzFYxPoVDK9Sk3qmGn6A';
 BEGIN
+    IF NOT v_dev THEN
+        RETURN;
+    END IF;
     -- Resolve first available organisation
     SELECT name INTO v_org FROM core.organisations ORDER BY name ASC LIMIT 1;
     IF v_org IS NULL THEN

@@ -1,0 +1,31 @@
+[Unit]
+Description=SGRN Platform Web Server
+After=network.target SGRN-platform-control.service
+Wants=SGRN-platform-control.service
+
+[Service]
+User=${SGRN_USER}
+Group=${SGRN_USER}
+Type=simple
+WorkingDirectory=${SGRN_DATA_DIR}/platform
+Environment="PATH=${SGRN_BIN_DIR}:/usr/bin:/bin"
+Environment="SGRN_PLATFORM_HOST=127.0.0.1"
+Environment="SGRN_PLATFORM_PORT=8098"
+Environment="SGRN_PLATFORM_CONTROL_URL=http://127.0.0.1:8097"
+Environment="SGRN_PLATFORM_DATASTORE_URL=http://127.0.0.1:5000"
+Environment="SGRN_PLATFORM_GATEWAY_URL=http://127.0.0.1:8000"
+Environment="SGRN_PLATFORM_PROMPT_URL=http://127.0.0.1:8099"
+Environment="SGRN_PLATFORM_GATEWAY_CONFIG_PATH=${SGRN_DATA_DIR}/gateway/gateway.json"
+Environment="SGRN_PLATFORM_DASHBOARD_DIR=${SGRN_DATA_DIR}/platform/dashboard"
+ExecStartPre=/usr/bin/test -x ${SGRN_BIN_DIR}/sgrn_platform
+ExecStart=${SGRN_BIN_DIR}/sgrn_platform
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+PrivateDevices=true
+
+[Install]
+WantedBy=default.target

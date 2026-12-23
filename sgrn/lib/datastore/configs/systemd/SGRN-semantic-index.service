@@ -1,0 +1,22 @@
+[Unit]
+Description=SGRN Semantic Index Worker
+After=network-online.target postgresql.service SGRN-datastore.service SGRN-garage.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+User=${SGRN_USER}
+Group=${SGRN_USER}
+WorkingDirectory=${SGRN_DATA_DIR}
+EnvironmentFile=-${SGRN_DATA_DIR}/semantic.env
+Environment="PATH=${SGRN_DATA_DIR}/venv/semantic/bin:/usr/bin:/bin"
+Environment="SGRN_SEMANTIC_S3_ENDPOINT=http://127.0.0.1:3900"
+Environment="SGRN_SEMANTIC_S3_BUCKET=sgrn-uploads"
+Environment="SGRN_SEMANTIC_MAX_BATCH=100"
+ExecStart=/usr/bin/test -x ${SGRN_DATA_DIR}/venv/semantic/bin/sgrn-semantic-index
+ExecStart=${SGRN_DATA_DIR}/venv/semantic/bin/sgrn-semantic-index --limit 100
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ReadWritePaths=${SGRN_DATA_DIR}

@@ -7,7 +7,7 @@ local function sgrn_test(name, file, opt)
     opt = opt or {}
     target(name)
         set_kind("binary")
-        set_group("tests")
+        set_group("tests/" .. ((opt and opt.group) or "database"))
         add_files(file)
         add_deps(table.unpack(opt.deps or {"sgrn_datastore_lib"}))
         if opt.packages then add_packages(table.unpack(opt.packages)) end
@@ -51,7 +51,7 @@ target("sgrn_datastore_shell")
 if has_config("tests") then
     target("wire_decode_benchmark")
         set_kind("binary")
-        set_group("tests")
+        set_group("tests/benchmark")
         add_files("client/test/wire-decode-benchmark.cpp")
         add_deps("sgrn_datastore_wire")
         add_packages("fmt")
@@ -112,6 +112,7 @@ if has_config("datastore") then
 
     sgrn_test("crud_binds_test", "tests/crud-binds-test.cpp")
     sgrn_test("rate_limit_test", "tests/rate-limit-test.cpp")
+    sgrn_test("password_policy_test", "tests/password-policy-test.cpp")
     sgrn_test("system_config_test", "tests/system-config-test.cpp")
     sgrn_test("pg_auth_functions_test", "tests/pg-auth-functions-test.cpp", {packages = {"reproc"}, support = true})
     sgrn_test("backup_test", "tests/backup-test.cpp")
@@ -124,4 +125,6 @@ if has_config("datastore") then
     sgrn_test("audit_tamper_test", "tests/audit-tamper-test.cpp", {packages = {"reproc", "openssl"}, support = true, srcdir = true})
     sgrn_test("encryption_test", "tests/encryption-test.cpp", {packages = {"reproc", "openssl"}, support = true, srcdir = true})
     sgrn_test("crud_admin_lockdown_test", "tests/crud-admin-lockdown-test.cpp", {srcdir = true})
+    sgrn_test("auth_introspect_test", "tests/auth-introspect-test.cpp")
+    sgrn_test("semantic_search_acl_test", "tests/semantic-search-acl-test.cpp", {packages = {"reproc"}, support = true, srcdir = true})
 end

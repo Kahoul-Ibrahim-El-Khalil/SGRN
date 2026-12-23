@@ -30,6 +30,7 @@ This document explains SGRN's **xmake** build system, dependency management, cro
 
 - **xmake** `>= 2.8.5` (on Ubuntu: `sudo add-apt-repository -y ppa:xmake-io/xmake && sudo apt install -y xmake`; on Debian Trixie+: `sudo apt install -y xmake`)
 - **C++23 compiler**: `gcc` / `g++` (recommended on Linux; locked by `xmake.lua`) or `clang`
+- **ccache** (recommended on Linux; used automatically when installed, with a normal compiler fallback)
 - **Python 3** (for ORM/CRUD codegen and asset generation)
 - **[Bun](https://bun.sh/)** (builds the React/Svelte web dashboards; pass `--web=n` to reuse existing `dist`/`build` outputs)
 - **Rust/Cargo** (stable toolchain; builds the Docling FFI library automatically)
@@ -40,7 +41,7 @@ This document explains SGRN's **xmake** build system, dependency management, cro
     autoconf automake libtool bison flex \
     libssl-dev zlib1g-dev libzstd-dev libsqlite3-dev libc-ares-dev uuid-dev \
     libpq-dev libdrogon-dev libtrantor-dev libjsoncpp-dev \
-    libreadline-dev libncurses-dev zstd python3 perl
+    libreadline-dev libncurses-dev zstd python3 perl ccache
   ```
   `libdrogon-dev` (>= **1.9.11**) and `libpq-dev` are needed for the datastore
   backend; `libdrogon-dev` pulls in `libtrantor-dev`. `libjsoncpp-dev` is
@@ -82,6 +83,38 @@ xmake f -p linux -m release -y
 xmake
 ```
 
+The default native build includes the datastore and gateway binaries and
+builds their embedded dashboards. It also builds the prompt React artifact via
+the `sgrn_prompt_dashboard` target; the prompt Python service itself is not
+linked into either C++ binary.
+
+The web/source assembly path is:
+
+```text
+React source -> Vite build -> xmake asset compressor
+             -> prompt_web_assets.hpp -> sgrn install
+             -> ~/.sgrn/prompt/dashboard/
+```
+
+The platform, prompt, and semantic Python packages follow the same principle:
+their sources are packaged as supervisor assets, extracted into separate
+runtime directories, and installed into separate virtual environments. The
+bundle is reproducible at the source/artifact level while retaining
+independent runtime processes.
+
+The complete boundary between build composition and host deployment is
+documented in [Platform composition](../docs/platform/composition.md).
+The component and data-flow architecture is documented in
+[Platform architecture](../docs/platform/architecture.md).
+
+To build products individually:
+
+```bash
+xmake build sgrn_datastore        # datastore + embedded dashboard + prompt artifact
+xmake build gateway               # gateway + embedded dashboard
+xmake build sgrn_prompt_dashboard # prompt React artifact only
+```
+
 To disable the optional Docling provisioning for a minimal build:
 
 ```bash
@@ -121,6 +154,11 @@ Tests are enabled and compiled by default (`--tests=y`):
 ```bash
 xmake -j"$(nproc)"
 xmake test -v -j"$(nproc)"
+
+# Focused suites:
+xmake test -g tests/unit -v
+xmake test -g tests/integration -v
+xmake test -g tests/database -v
 ```
 
 ---
@@ -129,18 +167,19 @@ xmake test -v -j"$(nproc)"
 
 Configure options with `xmake f --<option>=<value>`:
 
-| Option         | Default            | Description                                                                                              |
-| :------------- | :----------------- | :------------------------------------------------------------------------------------------------------- |
-| `datastore`    | `y` (native Linux) | Build the datastore backend (Drogon / PostgreSQL)                                                        |
-| `torch`        | `y` (non-Windows)  | Build LibTorch ML targets (`--torch=n` to disable)                                                       |
-| `torch_dir`    | `""`               | Custom LibTorch root (else `$LIBTORCH`, `$TORCH_DIR`, conda, or auto-downloaded to `.prefix/libtorch-*`) |
-| `opc`          | `y`                | Enable OPC UA support in `s7shell`                                                                       |
-| `tests`        | `y`                | Build test executables (compiled by default; run via `xmake test`)                                       |
-| `pch`          | `n`                | Enable precompiled headers (`xmake/pch/`)                                                                |
-| `native`       | `y` (native)       | Pass `-march=native` in release builds                                                                   |
-| `web`          | `y`                | Rebuild web dashboards with Bun (`n` = reuse existing build output)                                      |
-| `sanitize`     | `""`               | Sanitizers: `asan`, `ubsan`, `tsan`, or `asan,ubsan`                                                     |
-| `auto_codegen` | `y`                | Auto-regenerate ORM/CRUD views when SQL or manifests change (`xmake/modules/sgrn/codegen.lua`)           |
+| Option             | Default            | Description                                                                                              |
+| :----------------- | :----------------- | :------------------------------------------------------------------------------------------------------- |
+| `datastore`        | `y` (native Linux) | Build the datastore backend (Drogon / PostgreSQL)                                                        |
+| `torch`            | `y` (non-Windows)  | Build LibTorch ML targets (`--torch=n` to disable)                                                       |
+| `torch_dir`        | `""`               | Custom LibTorch root (else `$LIBTORCH`, `$TORCH_DIR`, conda, or auto-downloaded to `.prefix/libtorch-*`) |
+| `opc`              | `y`                | Enable OPC UA support in `s7shell`                                                                       |
+| `tests`            | `y`                | Build test executables (compiled by default; run via `xmake test`)                                       |
+| `pch`              | `y`                | Enable precompiled headers (`xmake/pch/`); use `--pch=n` for low-memory builds                           |
+| `native`           | `y` (native)       | Pass `-march=native` in release builds                                                                   |
+| `web`              | `y`                | Rebuild web dashboards with Bun (`n` = reuse existing build output)                                      |
+| `prompt_dashboard` | `y`                | Build the React prompt dashboard used by the Python prompt service                                       |
+| `sanitize`         | `""`               | Sanitizers: `asan`, `ubsan`, `tsan`, or `asan,ubsan`                                                     |
+| `auto_codegen`     | `y`                | Auto-regenerate ORM/CRUD views when SQL or manifests change (`xmake/modules/sgrn/codegen.lua`)           |
 
 Custom tasks:
 
@@ -167,9 +206,19 @@ Dependencies are pinned in `deps-versions.lua` and declared in `xmake/packages.l
 
 ## 5. Deploying & Bootstrapping `sgrn_datastore`
 
-`sgrn_datastore` is self-contained: it embeds the React dashboard, flattened PostgreSQL schema, NGINX configs, and systemd unit templates. You can copy the single `sgrn_datastore` binary to any Linux machine with `postgresql`, `nginx`, and `garage` installed.
+`sgrn_datastore` embeds the React datastore dashboard, flattened PostgreSQL
+schema, NGINX configs, and systemd unit templates. The prompt dashboard is a
+separate static artifact and the prompt backend is a separate Python package.
+This keeps the services independently deployable while allowing the datastore
+deployment flow to install the complete platform.
 
 ### Quick Start on a Target Machine
+
+The current bundled deployment uses the native `sgrn` supervisor and defaults
+to `~/.sgrn`. Follow the [platform deployment guide](../docs/platform/deployment.md)
+for the authoritative service graph, installation order, optional Python
+services, lifecycle commands, and recovery procedures. The datastore-specific
+commands below are retained for build and migration reference.
 
 ```bash
 # 1. Install system runtime dependencies
@@ -183,7 +232,11 @@ sudo cp .dist/linux-static/bin/sgrn_datastore /usr/local/bin/
 #    (Add --non-interactive to auto-generate all secrets without prompts)
 sudo sgrn_datastore --init
 
-# 4. Deploy and start systemd units
+# 4. Install the prompt runtime and dashboard built by xmake/Bun
+python3 scripts/install_prompt.py --data-dir ~/.sgrn
+python3 scripts/install_prompt_dashboard.py --data-dir ~/.sgrn
+
+# 5. Deploy and start the unified systemd/Nginx platform
 sudo sgrn_datastore --config-systemd
 
 # 5. Verify installation & listening ports
@@ -192,14 +245,28 @@ sgrn_datastore --verify-install --allow-insecure
 
 ### How Bootstrapping Works
 
-- **Operation directory**: Stored at `~/.local/share/sgrn` of the invoking user (`SUDO_USER` is respected when invoked via `sudo`, and files are `chown`ed back to that user).
+- **Operation directory**: The supervisor defaults to `~/.sgrn` for the invoking user (`SUDO_USER` is respected when invoked via `sudo`).
 - **PostgreSQL**: Uses the system `postgresql.service` on `127.0.0.1:5432`. When `--init` or `--init-db` runs via `sudo` without `POSTGRES_SUPERUSER_PASSWORD`, it automatically bootstraps via Unix socket `peer` auth as the system `postgres` user (`su -s /bin/sh postgres`), requiring no manual `createuser` or `pg_hba.conf` edits.
 - **NGINX**: `SGRN-nginx.service` runs `/usr/bin/env nginx` using SGRN's staged `${SGRN_DATA_DIR}/nginx/nginx.conf`, with temp buffers (`client_body_temp_path`, `proxy_temp_path`, etc.) directed inside `${SGRN_DATA_DIR}/var/tmp/nginx/` so non-root NGINX works under systemd `ProtectSystem=strict`.
 - **Systemd units deployed**:
   - `SGRN-datastore.service` (`:5000`, requires `postgresql.service`, `SGRN-garage.service`, `SGRN-nginx.service`)
   - `SGRN-garage.service` (`:3900` S3, `:3903` admin)
   - `SGRN-nginx.service` (`:80` redirect, `:443` TLS reverse proxy)
+  - `SGRN-platform.service` (`:8098`, authenticated control-plane front at `/sgrn/`)
+  - `SGRN-prompt.service` (`:8099`, public UI only through `/sgrn/prompt/`)
   - `sgrn.service` (umbrella unit)
+
+The public dashboard namespace is:
+
+```text
+https://host/sgrn/
+https://host/sgrn/gateway/
+https://host/sgrn/datastore/
+```
+
+The prompt sign-in uses the datastore session endpoint. The same Bearer
+session is reused by the datastore and gateway dashboards. Legacy public
+dashboard paths (`/prompt/`, `/gateway/`, `/datastore/`) return 404.
 
 ### Useful Maintenance Flags
 
@@ -207,6 +274,6 @@ sgrn_datastore --verify-install --allow-insecure
 sgrn_datastore --generate-config        # Re-render staged configs & systemd templates without touching .env secrets
 sudo sgrn_datastore --init-db --force   # Drop & recreate database from embedded schema
 sgrn_datastore --rotate POSTGRES_PASSWORD --rotate JWT_SECRET
-sgrn_datastore --backup-db              # pg_dump backup into ~/.local/share/sgrn/backup/
+sgrn_datastore --backup-db              # pg_dump backup into ~/.sgrn/backup/
 sgrn_datastore --backup-garage          # S3 object backup with SHA-512 verification
 ```

@@ -1,0 +1,12 @@
+# Shared SGRN naming contract. scripts/check_conventions.py checks these
+# patterns in Python, TypeScript/TSX, and C++ declarations.
+[naming]
+type = "PascalCase"
+function = "camelCase"
+method = "camelCase"
+variable = "snake_case"
+argument = "t_snake_case"
+pointer_variable = "p_snake_case"
+pointer_argument = "tp_snake_case"
+public_member = "snake_case"
+private_member = "snake_case_"

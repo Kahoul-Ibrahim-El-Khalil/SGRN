@@ -1,0 +1,335 @@
+/* SGRN control-plane skin: datastore administration + gateway TIA chrome. */
+:root {
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #111314;
+  background: #e8eaec;
+  font-synthesis: none;
+  --bg: #e8eaec;
+  --surface: #f0f1f2;
+  --surface-bright: #fff;
+  --line: #b0b3b5;
+  --line-strong: #8e9397;
+  --accent: #006a96;
+  --accent-soft: #e5f2f8;
+  --success: #2e7d32;
+  --warning: #a05000;
+  --danger: #c62828;
+  --text: #111314;
+  --muted: #64686d;
+  --mono: "Consolas", "JetBrains Mono", "Courier New", monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-width: 320px;
+  background: var(--bg);
+}
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+button,
+input {
+  font: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:focus-visible,
+input:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.shell,
+.login {
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: 28px 32px;
+}
+.shell {
+  min-height: 100vh;
+}
+.login {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 56px;
+  align-items: center;
+}
+.login section {
+  max-width: 640px;
+}
+.login h1 {
+  font-size: clamp(2.8rem, 6vw, 5.5rem);
+  line-height: 0.95;
+  letter-spacing: -0.06em;
+  margin: 18px 0;
+}
+.login p,
+header p {
+  color: var(--muted);
+  line-height: 1.55;
+  max-width: 620px;
+}
+small {
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+form,
+.card {
+  background: var(--surface-bright);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+}
+form {
+  display: grid;
+  gap: 12px;
+  padding: 24px;
+}
+input {
+  min-height: 36px;
+  background: var(--surface-bright);
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  color: var(--text);
+  padding: 7px 9px;
+}
+input:focus {
+  border-color: var(--accent);
+}
+textarea {
+  width: 100%;
+  min-height: 180px;
+  resize: vertical;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  padding: 10px;
+  background: #101416;
+  color: #d8f0f2;
+  font: 12px/1.45 var(--mono);
+}
+textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.gateway-admin {
+  grid-column: 1 / -1;
+}
+.profile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin: 18px 0 12px;
+  padding: 16px;
+}
+.profile-bar p {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+.log-panel {
+  margin-top: 12px;
+  padding: 16px;
+}
+.log-panel pre {
+  max-height: 420px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: #101416;
+  color: #d8f0f2;
+  padding: 12px;
+  font: 12px/1.45 var(--mono);
+}
+.gateway-admin label {
+  display: block;
+  margin: 16px 0 6px;
+}
+button {
+  min-height: 34px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: var(--surface-bright);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 12px;
+}
+button:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.login form button {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  border-bottom: 1px solid var(--line-strong);
+  padding: 0 0 22px;
+}
+h1 {
+  font-size: 32px;
+  letter-spacing: -0.04em;
+  margin: 10px 0 6px;
+}
+h2 {
+  font-size: 16px;
+  margin: 12px 0 8px;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.actions a,
+.actions button {
+  border: 1px solid var(--line);
+  padding: 7px 10px;
+}
+.actions a:hover {
+  background: var(--accent-soft);
+  text-decoration: none;
+}
+.summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 18px 0 12px;
+  padding: 11px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.summary.ok {
+  border-left-color: var(--success);
+}
+.summary.degraded {
+  border-left-color: var(--warning);
+}
+.summary span {
+  color: var(--muted);
+}
+.grid,
+.control-grid {
+  display: grid;
+  gap: 10px;
+}
+.grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.control-grid {
+  grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.8fr);
+  margin-top: 10px;
+}
+.card {
+  min-height: 148px;
+  padding: 16px;
+}
+.card > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+}
+.card.healthy {
+  border-top: 3px solid var(--success);
+}
+.card.down,
+.card.degraded {
+  border-top: 3px solid var(--danger);
+}
+.card.down > div:first-child,
+.card.degraded > div:first-child {
+  color: var(--danger);
+}
+.card p {
+  color: var(--muted);
+  line-height: 1.45;
+}
+.card code {
+  color: var(--muted);
+  font: 11px/1.45 var(--mono);
+  overflow-wrap: anywhere;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.banner {
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+  padding: 10px 12px;
+}
+.error {
+  color: var(--danger);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color: #dcdcdc;
+    background: #1c1c1c;
+    --bg: #1c1c1c;
+    --surface: #252525;
+    --surface-bright: #2e2e2e;
+    --line: #484848;
+    --line-strong: #626262;
+    --accent: #0090c4;
+    --accent-soft: rgb(0 144 196 / 12%);
+    --text: #dcdcdc;
+    --muted: #a0a0a0;
+  }
+}
+@media (max-width: 760px) {
+  .shell,
+  .login {
+    padding: 20px 16px;
+  }
+  .login {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  header {
+    display: block;
+  }
+  header .actions {
+    margin-top: 16px;
+  }
+  .control-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  button,
+  a,
+  .card {
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease;
+  }
+}

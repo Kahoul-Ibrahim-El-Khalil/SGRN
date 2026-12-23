@@ -1,5 +1,26 @@
 # SGRN Datastore: Admin Route Authorization Audit
 
+## Verification status (2026-12-20)
+
+This matrix was originally written against the pre-hardening route set. A source
+audit of `AdminApiHandler`, `StorageAdminHandler`, and `IndexingApiHandler`, plus
+`filters/admin.cpp`, confirms two important points:
+
+- `OrgAdminFilter` requires `core.admin_level(...) >= ORG` (level 2). A domain
+  administrator resolves to `DOMAIN` (level 1), so the current routes return
+  403; they do **not** escalate a domain administrator to organisation admin.
+- `core.admin_level()` already enforces a domain-admin assignment's complete
+  descendant subtree using `core.domains.path`. The missing behavior is route
+  admission: the hand-written routes do not provide a safe target-domain
+  resolver for user/service resources, and therefore cannot be changed by
+  replacing `OrgAdminFilter` with `DomainAdminFilter` without risking an
+  overbroad grant.
+
+Accordingly, the “domain admins resolve to org admins” finding is not
+reproducible as stated. The effective minimum level of the hand-written routes
+is the filter shown in the route declarations; domain-admin support remains a
+separate implementation item requiring target-resource resolution.
+
 This document audits all 38 routes under `/api/v1/admin/*` across `AdminApiHandler` and `StorageAdminHandler` to classify their tenant boundary, identify cross-organisation leakage vectors, and specify the concrete authorization enforcement applied.
 
 ## Audit Matrix

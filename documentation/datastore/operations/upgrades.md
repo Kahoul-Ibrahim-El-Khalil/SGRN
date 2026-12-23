@@ -31,7 +31,7 @@ order: 4
 4. **Install** the new `sgrn_datastore` binary (which includes updated embedded dashboard assets).
 5. **Verify & Start**:
    ```bash
-   sgrn_datastore --verify --config /etc/sgrn/sgrn.json
+   sgrn_datastore --verify-install --allow-insecure
    sudo systemctl start SGRN-datastore
    ```
 

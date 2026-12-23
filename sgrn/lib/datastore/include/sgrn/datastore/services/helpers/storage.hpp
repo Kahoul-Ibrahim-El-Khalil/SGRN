@@ -91,6 +91,8 @@ struct FileIdentity {
     std::optional<std::string> compression_algorithm;
     std::optional<uint8_t> compression_level;
 
+    // Return by value: a const reference could dangle if called on a temporary.
+    // cppcheck-suppress returnByReference
     std::string storageExtension() const {
         return extension;
     }
@@ -219,7 +221,7 @@ drogon::Task<Result<void, BackendError>> updateObjectChunking(drogon::orm::DbCli
 drogon::Task<Result<int64_t, BackendError>> insertFile(drogon::orm::DbClientPtr tsp_db_client, std::string t_name, int64_t t_object_id,
     std::optional<int32_t> t_user_id, std::optional<int32_t> t_automated_service_id, int64_t t_session_id, std::string t_extension,
     std::optional<int64_t> t_directory_id = std::nullopt, std::string t_domain = "", std::optional<std::string> t_key_id = std::nullopt,
-    bool t_is_encrypted = false, bool t_versioning_enabled = true);
+    bool t_is_encrypted = false, bool t_versioning_enabled = true, std::optional<std::string> t_organisation = std::nullopt);
 
 drogon::Task<Result<std::optional<int64_t>, BackendError>> resolveDirectoryPath(drogon::orm::DbClientPtr tsp_db_client,
     std::optional<int32_t> t_user_id, std::optional<int32_t> t_automated_service_id, int64_t t_session_id, std::string t_virtual_path,

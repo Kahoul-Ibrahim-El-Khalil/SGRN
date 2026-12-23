@@ -20,15 +20,20 @@
 #include <filesystem>
 #include <iostream>
 
+#ifndef SGRN_TEST_SOURCE_DIR
+#define SGRN_TEST_SOURCE_DIR "."
+#endif
+
 namespace fs = std::filesystem;
 
 int main() {
     // Hook starts disarmed (headless use): loading must not crash and must
     // not touch any engine.
     assert(!static_cast<bool>(::sgrn::plcsim::runtime::g_on_schema_loaded));
+    const auto schema_path = (fs::path(SGRN_TEST_SOURCE_DIR) / "sgrn" / "lib" / "s7shell" / "simulations" / "schema.scl").string();
     {
         ::sgrn::plcsim::runtime::PlcRuntime rt;
-        rt.loadSclSchema((fs::path(__FILE__).parent_path() / ".." / "simulations" / "schema.scl").string());
+        rt.loadSclSchema(schema_path);
     }
 
     asIScriptEngine* p_engine = asCreateScriptEngine(ANGELSCRIPT_VERSION);
@@ -49,7 +54,7 @@ int main() {
     const auto types_before = p_engine->GetObjectTypeCount();
     {
         ::sgrn::plcsim::runtime::PlcRuntime rt;
-        rt.loadSclSchema((fs::path(__FILE__).parent_path() / ".." / "simulations" / "schema.scl").string());
+        rt.loadSclSchema(schema_path);
     }
     const auto types_after = p_engine->GetObjectTypeCount();
     assert(types_after > types_before && "schema reload did not register new DB types on the engine");

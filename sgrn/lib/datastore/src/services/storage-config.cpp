@@ -7,8 +7,8 @@
 #include <mutex>
 
 #ifdef DEBUG_STORAGE_SERVICE
-#define WARN_LOG(msg, ...) SGRN_WARN("StorageService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("StorageService", msg __VA_OPT__(, ) __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("StorageService", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("StorageService", __VA_ARGS__)
 #else
 #define WARN_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)

@@ -1,18 +1,9 @@
 {
   "schema": "./sgrn/lib/gateway/simulations/simple_skid/schema.scl",
-  "state_dir": "/tmp/sgrn-gateway-state",
+  "state_dir": "/tmp/sgrn-simple-skid-state",
   "reconnect_ms": 5000,
   "security_policy": "permissive",
   "security_script": "./sgrn/lib/gateway/simulations/simple_skid/security.as",
-
-  "southbound": {
-    "s7": {
-      "ip": "0.0.0.0",
-      "port": 102,
-      "max_clients": 10,
-      "pdu_size": 960
-    }
-  },
 
   "northbound": {
     "http": {
@@ -22,10 +13,6 @@
     "websocket": {
       "ip": "0.0.0.0",
       "port": 8000
-    },
-    "opcua": {
-      "ip": "0.0.0.0",
-      "port": 4840
     }
   },
 

@@ -17,7 +17,8 @@
     href="/docs/arch"
     use:link
     class="sidebar-link"
-    class:active={router.location === "/docs/arch"}>Architecture &amp; Data Flow</a
+    class:active={router.location === "/docs/arch"}
+    >Architecture &amp; Data Flow</a
   >
 
   <div class="sidebar-section-label">Protocol Reference</div>

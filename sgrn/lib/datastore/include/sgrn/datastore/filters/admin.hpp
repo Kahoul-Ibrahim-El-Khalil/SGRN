@@ -42,9 +42,9 @@ private:
     AdminLevelCache() = default;
 
     struct CacheKey {
-        int32_t user_id;
-        std::string org;
-        int32_t domain_id; // -1 represents NULL (organisation level)
+        int32_t user_id{0};
+        std::string org{};
+        int32_t domain_id{-1}; // -1 represents NULL (organisation level)
 
         bool operator==(const CacheKey& other) const {
             return user_id == other.user_id && org == other.org && domain_id == other.domain_id;
@@ -61,8 +61,8 @@ private:
     };
 
     struct CacheEntry {
-        AdminLevel level;
-        std::chrono::steady_clock::time_point expiry;
+        AdminLevel level{AdminLevel::NONE};
+        std::chrono::steady_clock::time_point expiry{};
     };
 
     std::unordered_map<CacheKey, CacheEntry, CacheKeyHash> m_cache;

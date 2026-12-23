@@ -12,6 +12,7 @@ WorkingDirectory=${SGRN_DATA_DIR}
 EnvironmentFile=${SGRN_DATA_DIR}/.env
 Environment="PATH=${SGRN_BIN_DIR}:/usr/bin:/bin"
 Environment="SGRN_CONFIG_PATH=${SGRN_DATA_DIR}/sgrn.json"
+Environment="SGRN_SEMANTIC_ENABLED_FILE=${SGRN_DATA_DIR}/var/semantic-enabled"
 Environment="DOCLING_RS_MODELS_DIR=${SGRN_DATA_DIR}/docling/models"
 Environment="LD_LIBRARY_PATH=${SGRN_BIN_DIR}/../lib"
 # Readiness gate: After= only orders startup, it never waits for Garage to
@@ -19,7 +20,8 @@ Environment="LD_LIBRARY_PATH=${SGRN_BIN_DIR}/../lib"
 # startup. Address must match api_bind_addr / [admin] in garage.toml.
 # Fails the start (loudly) if Garage is not ready within
 # ~90s instead of booting degraded.
-ExecStartPre=/bin/sh -c 'for i in $(seq 1 180); do /usr/bin/curl -sf http://127.0.0.1:3903/health >/dev/null && exit 0; sleep 0.5; done; echo "SGRN-datastore: Garage not ready after 90s, refusing to start" >&2; exit 1'
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 30); do /usr/bin/curl -fsS --max-time 2 http://127.0.0.1:3903/health >/dev/null && exit 0; sleep 1; done; echo "SGRN-datastore: Garage is not ready after 30s" >&2; /usr/bin/curl -sS --max-time 3 http://127.0.0.1:3903/health >&2 || true; echo >&2; echo "SGRN-datastore: initialize Garage layout/quorum before starting" >&2; exit 1'
+TimeoutStartSec=45
 ExecStart=${SGRN_BIN_DIR}/sgrn_datastore
 
 Restart=on-failure

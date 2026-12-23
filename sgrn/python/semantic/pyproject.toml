@@ -1,0 +1,21 @@
+[project]
+name = "sgrn-semantic-indexer"
+version = "0.1.0"
+description = "Optional SGRN embedding worker for the datastore semantic index"
+requires-python = ">=3.11"
+dependencies = [
+  "boto3>=1.35",
+  "psycopg[binary]>=3.2",
+  "langchain-ollama>=1.0",
+  "langchain-text-splitters>=1.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["sgrn_semantic*"]
+
+[project.scripts]
+sgrn-semantic-index = "sgrn_semantic.__main__:main"

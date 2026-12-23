@@ -17,15 +17,16 @@
 #include <sgrn/utils/compression.hpp>
 #include <sgrn/utils/hashing.hpp>
 #include <sgrn/utils/mime.hpp>
+#include <charconv>
 #include <mutex>
 #include <orm/models/storage/Formats.h>
 #include <orm/models/storage/Objects.h>
 
 #ifdef DEBUG_STORAGE_SERVICE
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("StorageService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("StorageService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("StorageService", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("StorageService", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("StorageService", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("StorageService", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("StorageService", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("StorageService", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)
@@ -38,6 +39,43 @@ namespace sgrn::datastore::services::storage
 
 namespace
 {
+std::optional<std::pair<size_t, size_t>> parseByteRange(std::string_view t_header, size_t t_total_size) {
+    if (t_total_size == 0 || !t_header.starts_with("bytes="))
+        return std::nullopt;
+    const std::string_view spec = t_header.substr(6);
+    const auto dash = spec.find('-');
+    if (dash == std::string_view::npos || spec.find(',', dash + 1) != std::string_view::npos)
+        return std::nullopt;
+
+    const std::string_view first = spec.substr(0, dash);
+    const std::string_view second = spec.substr(dash + 1);
+    auto parse = [](std::string_view t_value, size_t& t_out) {
+        if (t_value.empty())
+            return false;
+        const auto [end, ec] = std::from_chars(t_value.data(), t_value.data() + t_value.size(), t_out);
+        return ec == std::errc{} && end == t_value.data() + t_value.size();
+    };
+
+    size_t start = 0;
+    size_t end = 0;
+    if (first.empty()) {
+        size_t suffix = 0;
+        if (!parse(second, suffix) || suffix == 0)
+            return std::nullopt;
+        suffix = std::min(suffix, t_total_size);
+        start = t_total_size - suffix;
+        end = t_total_size - 1;
+    } else {
+        if (!parse(first, start) || start >= t_total_size)
+            return std::nullopt;
+        end = t_total_size - 1;
+        if (!second.empty() && (!parse(second, end) || end < start))
+            return std::nullopt;
+        end = std::min(end, t_total_size - 1);
+    }
+    return std::pair<size_t, size_t>{start, end};
+}
+
 struct FilePathRow {
     int64_t id{0};
     std::string full_path;
@@ -167,6 +205,8 @@ Task<Result<ScopeContext, BackendError>> StorageService::resolveScopeSession(
 // ============================================================================
 
 Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
+    // Coroutine parameters are copied into the coroutine frame and must own their storage across suspension.
+    // cppcheck-suppress passedByValue
     ::sgrn::datastore::auth::SessionClaims t_session, std::string t_scope, std::string t_file_path, std::string t_range_header) {
     Result<drogon::orm::DbClientPtr, BackendError> db_res = getDbClient();
     if (!db_res.has_value())
@@ -233,6 +273,8 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
         if (!key_store) {
             co_return createTypedResponse(BackendErrorResponse{"Key store unavailable", drogon::k500InternalServerError});
         }
+        // co_return above guarantees key_store is non-null; cppcheck does not model co_return control flow.
+        // cppcheck-suppress nullPointerRedundantCheck
         Result<sgrn::utils::crypto::KeyRecord> key_res = key_store->get(*record_res->key_id);
         if (key_res.hasError()) {
             co_return createTypedResponse(BackendErrorResponse{"Failed to retrieve file decryption key", drogon::k500InternalServerError});
@@ -241,60 +283,42 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
         std::span<const uint8_t> ct_span(reinterpret_cast<const uint8_t*>(file_data.data()), file_data.size());
 
         if (!t_range_header.empty() && t_range_header.starts_with("bytes=")) {
-            std::string range_spec = t_range_header.substr(6);
-            std::string::size_type dash_pos = range_spec.find('-');
-            if (dash_pos != std::string::npos) {
-                size_t start_byte = 0;
-                size_t end_byte = 0;
-                try {
-                    start_byte = std::stoull(range_spec.substr(0, dash_pos));
-                } catch (...) {
-                }
-                std::string end_str = range_spec.substr(dash_pos + 1);
-
-                size_t hdr_len = 0;
-                Result<sgrn::utils::crypto::StreamHeader> hdr_res = sgrn::utils::crypto::StreamHeader::deserialize(ct_span, hdr_len);
-                if (hdr_res.hasError()) {
-                    co_return createTypedResponse(
-                        BackendErrorResponse{"Corrupted encrypted stream header", drogon::k500InternalServerError});
-                }
-                uint64_t total_plain_size = hdr_res.value().total_plaintext_size;
-                if (!end_str.empty()) {
-                    try {
-                        end_byte = std::stoull(end_str);
-                    } catch (...) {
-                    }
-                } else {
-                    end_byte = total_plain_size > 0 ? total_plain_size - 1 : 0;
-                }
-                if (start_byte < total_plain_size) {
-                    if (end_byte >= total_plain_size)
-                        end_byte = total_plain_size - 1;
-                    size_t content_length = end_byte - start_byte + 1;
-                    Result<std::vector<uint8_t>> range_res =
-                        sgrn::utils::crypto::decryptRange(ct_span, key_rec.dek, start_byte, content_length, *record_res->key_id);
-                    if (range_res.hasError()) {
-                        co_return createTypedResponse(BackendErrorResponse{"Range decryption failed", drogon::k500InternalServerError});
-                    }
-                    std::string chunk(reinterpret_cast<const char*>(range_res.value().data()), range_res.value().size());
-                    sp_resp->setStatusCode(k206PartialContent);
-                    sp_resp->addHeader("Content-Range", fmt::format("bytes {}-{}/{}", start_byte, end_byte, total_plain_size));
-                    // NOTE: no manual Content-Length — Drogon derives it from the
-                    // response body; adding it by hand yields a duplicate header
-                    // (nginx rejects upstream responses with double
-                    // Content-Length as "duplicate ... header" → 502/truncated).
-                    if (record_res->is_compressed_) {
-                        sp_resp->setContentTypeString("application/zstd");
-                        sp_resp->addHeader("X-Compressed", "true");
-                    } else {
-                        sp_resp->setContentTypeString(sgrn::utils::mime::inferMimeType(record_res->name));
-                    }
-                    sp_resp->addHeader("Content-Disposition", fmt::format("attachment; filename=\"{}\"", download_name));
-                    sp_resp->addHeader("X-Original-Size", std::to_string(total_plain_size));
-                    sp_resp->setBody(std::move(chunk));
-                    co_return sp_resp;
-                }
+            size_t hdr_len = 0;
+            Result<sgrn::utils::crypto::StreamHeader> hdr_res = sgrn::utils::crypto::StreamHeader::deserialize(ct_span, hdr_len);
+            if (hdr_res.hasError()) {
+                co_return createTypedResponse(BackendErrorResponse{"Corrupted encrypted stream header", drogon::k500InternalServerError});
             }
+            uint64_t total_plain_size = hdr_res.value().total_plaintext_size;
+            const auto range = parseByteRange(t_range_header, static_cast<size_t>(total_plain_size));
+            if (range) {
+                const size_t start_byte = range->first;
+                const size_t end_byte = range->second;
+                size_t content_length = end_byte - start_byte + 1;
+                Result<std::vector<uint8_t>> range_res =
+                    sgrn::utils::crypto::decryptRange(ct_span, key_rec.dek, start_byte, content_length, *record_res->key_id);
+                if (range_res.hasError()) {
+                    co_return createTypedResponse(BackendErrorResponse{"Range decryption failed", drogon::k500InternalServerError});
+                }
+                std::string chunk(reinterpret_cast<const char*>(range_res.value().data()), range_res.value().size());
+                sp_resp->setStatusCode(k206PartialContent);
+                sp_resp->addHeader("Content-Range", fmt::format("bytes {}-{}/{}", start_byte, end_byte, total_plain_size));
+                // NOTE: no manual Content-Length — Drogon derives it from the
+                // response body; adding it by hand yields a duplicate header
+                // (nginx rejects upstream responses with double
+                // Content-Length as "duplicate ... header" → 502/truncated).
+                if (record_res->is_compressed_) {
+                    sp_resp->setContentTypeString("application/zstd");
+                    sp_resp->addHeader("X-Compressed", "true");
+                } else {
+                    sp_resp->setContentTypeString(sgrn::utils::mime::inferMimeType(record_res->name));
+                }
+                sp_resp->addHeader("Content-Disposition", fmt::format("attachment; filename=\"{}\"", download_name));
+                sp_resp->addHeader("X-Original-Size", std::to_string(total_plain_size));
+                sp_resp->setBody(std::move(chunk));
+                co_return sp_resp;
+            }
+            sp_resp->addHeader("Content-Range", fmt::format("bytes */{}", total_plain_size));
+            co_return createTypedResponse(BackendErrorResponse{"Invalid byte range", drogon::k416RequestedRangeNotSatisfiable});
         }
 
         // Full file decryption
@@ -306,32 +330,11 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
     }
 
     if (!t_range_header.empty() && t_range_header.starts_with("bytes=")) {
-        std::string range_spec = t_range_header.substr(6);
         size_t total_size = file_data.size();
-        size_t start_byte = 0;
-        size_t end_byte = total_size > 0 ? total_size - 1 : 0;
-
-        std::string::size_type dash_pos = range_spec.find('-');
-        if (dash_pos != std::string::npos) {
-            std::string start_str = range_spec.substr(0, dash_pos);
-            std::string end_str = range_spec.substr(dash_pos + 1);
-            if (!start_str.empty()) {
-                try {
-                    start_byte = std::stoull(start_str);
-                } catch (...) {
-                }
-            }
-            if (!end_str.empty()) {
-                try {
-                    end_byte = std::stoull(end_str);
-                } catch (...) {
-                }
-            }
-        }
-
-        if (start_byte < total_size) {
-            if (end_byte >= total_size)
-                end_byte = total_size - 1;
+        const auto range = parseByteRange(t_range_header, total_size);
+        if (range) {
+            const size_t start_byte = range->first;
+            const size_t end_byte = range->second;
             size_t content_length = end_byte - start_byte + 1;
             std::string chunk = file_data.substr(start_byte, content_length);
 
@@ -349,6 +352,8 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
             sp_resp->setBody(std::move(chunk));
             co_return sp_resp;
         }
+        sp_resp->addHeader("Content-Range", fmt::format("bytes */{}", total_size));
+        co_return createTypedResponse(BackendErrorResponse{"Invalid byte range", drogon::k416RequestedRangeNotSatisfiable});
     }
 
     sp_resp->setStatusCode(k200OK);
@@ -366,6 +371,8 @@ Task<HttpResponsePtr> StorageService::handleDownloadFileRequest(
 }
 
 Task<HttpResponsePtr> StorageService::handleUploadFileRequest(
+    // Coroutine parameters are copied into the coroutine frame and must own their storage across suspension.
+    // cppcheck-suppress passedByValue
     ::sgrn::datastore::auth::SessionClaims t_session, std::string t_scope, std::string t_file_path, const drogon::HttpFile& t_http_file) {
     StorageScope parsed_scope = parseScope(t_scope);
     Result<ScopeContext, BackendError> scope_res = co_await resolveScopeSession(t_session, parsed_scope, t_file_path);
@@ -585,6 +592,8 @@ Task<HttpResponsePtr> StorageService::handleDeleteObject(
                 co_return createTypedResponse(BackendErrorResponse{"Storage backend unavailable", drogon::k503ServiceUnavailable});
             }
 
+            // co_return above guarantees s3 is non-null; cppcheck does not model co_return control flow.
+            // cppcheck-suppress nullPointerRedundantCheck
             Result<void, BackendError> s3_res = co_await s3->deleteFile(t_bucket, t_key);
 
             if (!s3_res.has_value()) {

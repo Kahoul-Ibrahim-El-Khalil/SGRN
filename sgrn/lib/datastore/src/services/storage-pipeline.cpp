@@ -241,7 +241,8 @@ Task<Result<std::pair<FileIdentity, std::string>, BackendError>> StorageService:
 
     if (!identity.is_compressed &&
         t_thresholds.shouldCompress(t_file_data.size(), sgrn::utils::mime::isCompressibleMimeType(identity.mime_type))) {
-        Result<std::string, BackendError> comp_res = co_await helpers::compressInMemory(std::move(t_file_data), t_compression_level);
+        // Pass a copy: if compression fails we fall back to the original bytes below.
+        Result<std::string, BackendError> comp_res = co_await helpers::compressInMemory(t_file_data, t_compression_level);
         if (comp_res.has_value()) {
             identity.is_compressed = true;
             identity.final_size = comp_res->size();
@@ -452,7 +453,7 @@ Task<Result<void, BackendError>> StorageService::finalizeUpload(drogon::orm::DbC
     const StorageConfig version_cfg = currentStorageConfig();
     Result<int64_t, BackendError> file_res = co_await helpers::insertFile(tsp_transaction, t_context.original_filename,
         *t_context.object_id, t_context.user_id, t_context.automated_service_id, t_context.session_id, declared_ext, t_context.directory_id,
-        t_context.domain, std::nullopt, false, version_cfg.versioning_enabled);
+        t_context.domain, std::nullopt, false, version_cfg.versioning_enabled, t_context.organisation);
     CO_RETURN_ERROR_IF(file_res.hasError(), std::move(file_res).error());
     t_context.file_id = *file_res;
     if (version_cfg.versioning_enabled) {

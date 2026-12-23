@@ -86,12 +86,12 @@ struct UserAuthPayload {
 };
 
 struct SgrnSession {
-    UserRole status;
-    int32_t id;
-    std::string token;
-    std::string email;
+    UserRole status{UserRoleEnum::USER};
+    int32_t id{0};
+    std::string token{};
+    std::string email{};
 
-    uint32_t organisation_id;
+    uint32_t organisation_id{0};
 };
 
 // 3. Strongly-Typed Native Auth Context

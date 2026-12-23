@@ -122,6 +122,7 @@ create table if not exists core.users (
   deleted_at timestamptz default null,
   status text not null default 'active' check (status in ('active', 'suspended', 'invited')),
   is_active boolean not null default true,
+  must_change_password boolean not null default false,
   can_read_personal boolean not null default true,
   can_write_personal boolean not null default true,
   can_delete_personal boolean not null default true,
@@ -587,7 +588,7 @@ begin
   if new.password is not null
     and left(new.password, 4) != '$2a$'
     and left(new.password, 4) != '$2b$' then
-    new.password := crypt(new.password, gen_salt('bf'));
+    new.password := crypt(new.password, gen_salt('bf', 12));
   end if;
   return new;
 end;
@@ -771,7 +772,9 @@ create table if not exists core.sessions (
       'expired',
       'revoked',
       'password_changed',
-      'reconnected'
+      'reconnected',
+      'admin_revoked',
+      'idle_timeout'
     )
   ),
   constraint chk_termination_consistent check (

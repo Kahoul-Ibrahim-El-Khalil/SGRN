@@ -57,6 +57,7 @@ struct GatewayFile {
     std::optional<uint32_t> database_rotation_interval_s;
     std::optional<ThreadingFile> threading;
     std::optional<PersistenceConfig> persistence;
+    std::optional<IdentityConfig> identity;
     std::optional<DatastoreConnectionConfig> datastore;
     std::optional<std::map<std::string, NodeFile>> nodes;
 };
@@ -147,8 +148,9 @@ Result<GatewayConfig> parseNodeConfig(const std::string& t_path) {
         assign(cfg.heavy_threads, f.threading->heavy_threads);
     }
 
-    // ── Persistence & datastore ───────────────────────────────────────────────
+    // ── Persistence, identity & datastore ────────────────────────────────────
     assign(cfg.persistence, f.persistence);
+    assign(cfg.identity, f.identity);
 
     if (const auto& q = quirks_res.value().persistence) {
 

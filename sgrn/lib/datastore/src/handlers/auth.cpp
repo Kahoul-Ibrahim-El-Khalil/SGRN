@@ -2,6 +2,7 @@
 
 #include <drogon/drogon.h>
 #include <sgrn/datastore/error/ApiErrors.hpp>
+#include <sgrn/datastore/filters/admin.hpp>
 #include <sgrn/datastore/services/auth.hpp>
 #include <sgrn/datastore/session/SessionStore.hpp>
 #include <sgrn/datastore/utils/helpers.hpp>
@@ -10,10 +11,10 @@
 #include <sgrn/datastore/wire/auth.hpp>
 
 #ifdef DEBUG_AUTH_HANDLER
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("AuthHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("AuthHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("AuthHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("AuthHandler", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("AuthHandler", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("AuthHandler", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("AuthHandler", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("AuthHandler", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)
@@ -106,12 +107,6 @@ Task<HttpResponsePtr> AuthApiHandler::handleAutomatedServiceSignOut(HttpRequestP
 
     INFO_LOG("AuthApiHandler::handleAutomatedServiceSignOut — automated_service_id={}", automated_service_id);
 
-    Result<drogon::orm::DbClientPtr, sgrn::datastore::BackendError> db_res = sgrn::datastore::core::getDbClient();
-    if (db_res.hasError()) {
-        co_return createTypedResponse(BackendErrorResponse{db_res.error()});
-    }
-    drogon::orm::DbClientPtr db_client = db_res.value();
-
     std::optional<std::string> token_opt = getBearerToken(tsp_req);
     if (token_opt.has_value() == false) {
         co_return createTypedResponse(BackendErrorResponse{AuthApiError::MissingSessionToken});
@@ -119,17 +114,8 @@ Task<HttpResponsePtr> AuthApiHandler::handleAutomatedServiceSignOut(HttpRequestP
     const std::string& token = token_opt.value();
 
     try {
-        // 1. Terminate the session row in the database.
-        co_await db_client->execSqlCoro("UPDATE core.sessions "
-                                        "SET    terminated_at      = NOW(), "
-                                        "       termination_reason = 'logout' "
-                                        "WHERE  automated_service_id = $1 "
-                                        "  AND  token                = $2 "
-                                        "  AND  terminated_at  IS NULL",
-            automated_service_id, token);
-
-        // 2. Evict the token from the in-process RAM cache
-        sgrn::datastore::session::SessionStore::instance().evictLocal(token);
+        // Revoke session: stamps terminated_at='logout', evicts RAM, fires service.signout webhook, sends NOTIFY.
+        co_await sgrn::datastore::session::SessionStore::instance().revokeSession(token, "logout");
 
         co_return createTypedResponse(tsp_req, MessageResponse{"Session terminated successfully"}, k200OK);
 
@@ -146,6 +132,61 @@ Task<HttpResponsePtr> AuthApiHandler::handleGetAutomatedServiceSession(HttpReque
     const SessionClaims& claims = tsp_req->getAttributes()->get<SessionClaims>("session_claims");
     std::optional<int64_t> session_id = claims.session_id != 0 ? std::optional<int64_t>(claims.session_id) : std::nullopt;
     co_return createTypedResponse(tsp_req, AutomatedServiceSessionResponse{automated_service_id, claims.user, session_id}, k200OK);
+}
+
+Task<HttpResponsePtr> AuthApiHandler::handleIntrospect(HttpRequestPtr tsp_req) {
+    std::optional<std::string> token_opt = getBearerToken(tsp_req);
+    if (!token_opt.has_value()) {
+        co_return createTypedResponse(BackendErrorResponse{AuthApiError::MissingSessionToken});
+    }
+
+    const std::string& token = token_opt.value();
+    if (!isValidUuidToken(token)) {
+        co_return createTypedResponse(BackendErrorResponse{AuthApiError::SessionInvalid});
+    }
+
+    std::optional<SessionClaims> session_opt = co_await sgrn::datastore::session::SessionStore::instance().getSession(token);
+    if (!session_opt.has_value()) {
+        co_return createTypedResponse(BackendErrorResponse{AuthApiError::SessionExpired});
+    }
+
+    const SessionClaims& claims = session_opt.value();
+    const bool is_service =
+        (claims.actor_type == "automated_service" || claims.actor_type == "service" || claims.user.automated_service_id.has_value());
+
+    IntrospectResponse resp;
+    if (is_service) {
+        resp.id = claims.user.automated_service_id.value_or(claims.user.id);
+        resp.email = !claims.user.email.empty() ? claims.user.email : claims.user.name;
+        resp.organisation = claims.user.organisation;
+        resp.domain = claims.user.domain;
+        resp.admin_level = 0;
+        resp.is_platform_admin = false;
+        resp.actor_type = "service";
+        resp.expires_at = claims.expires_at;
+    } else {
+        filters::AdminLevel level = static_cast<filters::AdminLevel>(claims.user.admin_level);
+        if (claims.user.id > 0) {
+            level = co_await filters::AdminLevelCache::instance().resolveAdminLevel(
+                claims.user.id, claims.user.organisation, std::nullopt, claims.user.email);
+        }
+        const bool platform = claims.user.is_platform_admin || level == filters::AdminLevel::PLATFORM ||
+                              sgrn::datastore::auth::emailIsConfiguredPlatformAdmin(claims.user.email);
+        int32_t admin_lvl = static_cast<int32_t>(level);
+        if (platform && admin_lvl < static_cast<int32_t>(filters::AdminLevel::PLATFORM)) {
+            admin_lvl = static_cast<int32_t>(filters::AdminLevel::PLATFORM);
+        }
+        resp.id = claims.user.id;
+        resp.email = claims.user.email;
+        resp.organisation = claims.user.organisation;
+        resp.domain = claims.user.domain;
+        resp.admin_level = admin_lvl;
+        resp.is_platform_admin = platform;
+        resp.actor_type = "user";
+        resp.expires_at = claims.expires_at;
+    }
+
+    co_return createTypedResponse(tsp_req, resp, k200OK);
 }
 } // namespace sgrn::datastore::handlers::auth
 

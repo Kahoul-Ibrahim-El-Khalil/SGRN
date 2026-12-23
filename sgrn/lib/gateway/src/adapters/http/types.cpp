@@ -47,6 +47,14 @@ std::vector<std::string> HttpRequest::headerNames() const {
     return out;
 }
 
+std::string HttpRequest::bearerToken() const {
+    const std::string auth = get_header_value("Authorization");
+    if (auth.empty()) {
+        return {};
+    }
+    return sgrn::common::extractBearerToken(auth).value_or(std::string{});
+}
+
 void HttpResponse::set_content(const std::string& t_body, const std::string& t_content_type) {
     body = t_body;
     content_type = t_content_type;
@@ -102,7 +110,7 @@ void applyCors(crow::response& t_res, const crow::request& t_req) {
         t_res.set_header("Vary", "Origin");
     }
     t_res.set_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
-    t_res.set_header("Access-Control-Allow-Headers", "Content-Type");
+    t_res.set_header("Access-Control-Allow-Headers", "Content-Type, Authorization");
 }
 
 } // namespace sgrn::gateway::adapters::http

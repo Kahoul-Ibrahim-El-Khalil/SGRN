@@ -7,7 +7,14 @@
 
 import { authenticatedFetch, processResponse } from "@/backend/api/fetcher";
 import { StorageBackendApiEndpoints } from "@/backend/endpoints";
-import { recordSearchExport, searchDocuments, type IndexedDocumentContent, type SearchHit } from "@/backend/api/indexing";
+import {
+    recordSearchExport,
+    searchDocuments,
+    searchHybridDocuments,
+    searchSemanticDocuments,
+    type IndexedDocumentContent,
+    type SearchHit,
+} from "@/backend/api/indexing";
 
 type Bytes = Uint8Array<ArrayBuffer>;
 
@@ -25,7 +32,7 @@ export interface BundleProgress {
 
 export interface BundleQuery {
     query: string;
-    mode: "fts" | "trigram";
+    mode: "fts" | "trigram" | "semantic" | "hybrid";
     organisation?: string;
     domain?: string;
     path_prefix?: string;
@@ -257,16 +264,37 @@ export async function collectAllHits(
 
     while (hits.length < t_cap) {
         if (t_signal?.aborted) return fail("Cancelled");
-        const res = await searchDocuments({
-            query: t_query.query,
-            organisation: t_query.organisation,
-            domain: t_query.domain,
-            path_prefix: t_query.path_prefix,
-            extension: t_query.extension,
-            mode: t_query.mode,
-            limit: Math.min(SEARCH_PAGE_SIZE, t_cap - hits.length),
-            offset,
-        });
+        const res =
+            t_query.mode === "semantic"
+                ? await searchSemanticDocuments({
+                      query: t_query.query,
+                      organisation: t_query.organisation,
+                      domain: t_query.domain,
+                      path_prefix: t_query.path_prefix,
+                      extension: t_query.extension,
+                      limit: SEARCH_PAGE_SIZE,
+                      offset,
+                  })
+                : t_query.mode === "hybrid"
+                  ? await searchHybridDocuments({
+                        query: t_query.query,
+                        organisation: t_query.organisation,
+                        domain: t_query.domain,
+                        path_prefix: t_query.path_prefix,
+                        extension: t_query.extension,
+                        limit: SEARCH_PAGE_SIZE,
+                        offset,
+                    })
+                  : await searchDocuments({
+                        query: t_query.query,
+                        organisation: t_query.organisation,
+                        domain: t_query.domain,
+                        path_prefix: t_query.path_prefix,
+                        extension: t_query.extension,
+                        mode: t_query.mode,
+                        limit: Math.min(SEARCH_PAGE_SIZE, t_cap - hits.length),
+                        offset,
+                    });
         if (res.error !== undefined) return fail(res.error);
         if (!res.data) return fail("Search failed");
 

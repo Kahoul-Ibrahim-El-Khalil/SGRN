@@ -117,6 +117,13 @@ struct SingleDocRow {
     std::optional<std::string> extracted_at;
     std::optional<std::string> extraction_error;
     int64_t text_length{0};
+    std::string semantic_status{"pending"};
+    std::optional<std::string> semantic_indexer_version;
+    std::optional<std::string> semantic_chunker;
+    std::optional<std::string> semantic_embedding_model;
+    int32_t semantic_chunk_count{0};
+    std::optional<std::string> semantic_indexed_at;
+    std::optional<std::string> semantic_error;
 };
 
 static constexpr char kFileMetaQuery[] =
@@ -141,12 +148,15 @@ static constexpr char kObjectPartsQuery[] = "SELECT o.bucket, o.key, o.is_compre
                                             "JOIN storage.objects o ON o.id = fo.object_id "
                                             "WHERE fo.file_id = $1 ORDER BY fo.part_index";
 
-static constexpr char kExistingSummaryQuery[] = "SELECT d.id, d.file_id, d.organisation, d.domain, d.full_path, d.extraction_status, "
-                                                "       d.extractor_version, d.extracted_at::text AS extracted_at, d.extraction_error, "
-                                                "       coalesce(length(c.content_text), 0)::bigint AS text_length "
-                                                "FROM indexing.documents d "
-                                                "LEFT JOIN indexing.content c ON c.document_id = d.id "
-                                                "WHERE d.organisation = $1 AND d.domain = $2 AND d.file_id = $3";
+static constexpr char kExistingSummaryQuery[] =
+    "SELECT d.id, d.file_id, d.organisation, d.domain, d.full_path, d.extraction_status, "
+    "       d.extractor_version, d.extracted_at::text AS extracted_at, d.extraction_error, "
+    "       coalesce(length(c.content_text), 0)::bigint AS text_length, d.semantic_status, "
+    "       d.semantic_indexer_version, d.semantic_chunker, d.semantic_embedding_model, "
+    "       d.semantic_chunk_count, d.semantic_indexed_at::text AS semantic_indexed_at, d.semantic_error "
+    "FROM indexing.documents d "
+    "LEFT JOIN indexing.content c ON c.document_id = d.id "
+    "WHERE d.organisation = $1 AND d.domain = $2 AND d.file_id = $3";
 
 static constexpr char kRemoveCheckQuery[] = "SELECT d.id, coalesce(dom.organisation, u.organisation, a.organisation) AS organisation, "
                                             "       coalesce(dom.name, f.domain, u.domain, 'default') AS domain, f.domain_id, f.full_path, "
@@ -163,7 +173,9 @@ static constexpr char kSingleDocQuery[] =
     "       coalesce(dom.name, f.domain, u.domain, 'default') AS domain, f.domain_id, f.full_path, "
     "       f.user_id AS owner_user_id, f.automated_service_id AS owner_service_id, "
     "       d.extraction_status, d.extractor_version, d.extracted_at::text AS extracted_at, "
-    "       d.extraction_error, coalesce(length(c.content_text), 0)::bigint AS text_length "
+    "       d.extraction_error, coalesce(length(c.content_text), 0)::bigint AS text_length, d.semantic_status, "
+    "       d.semantic_indexer_version, d.semantic_chunker, d.semantic_embedding_model, d.semantic_chunk_count, "
+    "       d.semantic_indexed_at::text AS semantic_indexed_at, d.semantic_error "
     "FROM indexing.documents d "
     "JOIN storage.files f ON f.id = d.file_id "
     "LEFT JOIN core.users u ON u.id = f.user_id "
@@ -182,7 +194,11 @@ static constexpr char kCountsQuery[] =
     "  count(*) FILTER (WHERE d.extraction_status = 'pending')::bigint AS pending, "
     "  count(*) FILTER (WHERE d.extraction_status = 'extracted')::bigint AS extracted, "
     "  count(*) FILTER (WHERE d.extraction_status = 'failed')::bigint AS failed, "
-    "  count(*) FILTER (WHERE d.extraction_status = 'superseded')::bigint AS superseded "
+    "  count(*) FILTER (WHERE d.extraction_status = 'superseded')::bigint AS superseded, "
+    "  count(*) FILTER (WHERE d.extraction_status = 'extracted' AND d.semantic_status IN ('pending', 'processing'))::bigint AS "
+    "semantic_pending, "
+    "  count(*) FILTER (WHERE d.extraction_status = 'extracted' AND d.semantic_status = 'indexed')::bigint AS semantic_indexed, "
+    "  count(*) FILTER (WHERE d.extraction_status = 'extracted' AND d.semantic_status = 'failed')::bigint AS semantic_failed "
     "FROM indexing.documents d "
     "JOIN storage.files f ON f.id = d.file_id "
     "WHERE ($1 = '' OR d.organisation = $1) "
@@ -702,11 +718,15 @@ drogon::Task<Result<IndexedDocumentSummary, BackendError>> IndexingService::inde
                                                        "    extractor_version = $3, "
                                                        "    extracted_at = now(), "
                                                        "    extraction_error = NULL, "
+                                                       "    semantic_status = 'pending', semantic_error = NULL, semantic_chunk_count = 0, "
+                                                       "    semantic_indexed_at = NULL, "
                                                        "    updated_at = now() "
                                                        "WHERE id = $1 "
                                                        "RETURNING id, file_id, organisation, domain, full_path, extraction_status, "
                                                        "          extractor_version, extracted_at::text AS extracted_at, extraction_error, "
-                                                       "          $4::bigint AS text_length";
+                                                       "          $4::bigint AS text_length, semantic_status, semantic_indexer_version, "
+                                                       "          semantic_chunker, semantic_embedding_model, semantic_chunk_count, "
+                                                       "          semantic_indexed_at::text AS semantic_indexed_at, semantic_error";
 
         // Marking the document extracted prices its index (text + tsvector + GIN
         // weight) and gates it against the owner's storage_limit together with
@@ -829,6 +849,13 @@ drogon::Task<Result<IndexingStatusResponse, BackendError>> IndexingService::getS
                         .extracted_at = row.extracted_at,
                         .extraction_error = row.extraction_error,
                         .text_length = row.text_length,
+                        .semantic_status = row.semantic_status,
+                        .semantic_indexer_version = row.semantic_indexer_version,
+                        .semantic_chunker = row.semantic_chunker,
+                        .semantic_embedding_model = row.semantic_embedding_model,
+                        .semantic_chunk_count = row.semantic_chunk_count,
+                        .semantic_indexed_at = row.semantic_indexed_at,
+                        .semantic_error = row.semantic_error,
                     };
                 }
             }

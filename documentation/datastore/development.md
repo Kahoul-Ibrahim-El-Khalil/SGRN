@@ -37,8 +37,8 @@ postgres/schemas/*.sql                    sgrn/web/datastore/src/
   └─ tables, constraints                    └─ pages, components
 postgres/views/*.sql (optional)           sgrn/web/datastore/src/backend/
 crud/manifest.json                          └─ endpoints.ts, fetcher.ts
-generate_orm.py + generate_views.py       bun run build (via CMake)
-cmake --build → sgrn_datastore            → embedded in same binary
+generate_orm.py + generate_views.py       bun run build (via xmake)
+xmake build sgrn_datastore                → embedded in same binary
 ```
 
 There is **no separate web deploy**: the dashboard is Zstd-compressed into
@@ -91,7 +91,7 @@ clang-format -i sgrn/lib/datastore/src/handlers/generated/*.gen.hpp \
     sgrn/lib/datastore/src/handlers/generated/RegisteredViews.cpp
 ```
 
-Review `git diff`, then `cmake --build <dir> --target sgrn_datastore`.
+Review `git diff`, then run `xmake build sgrn_datastore`.
 
 ### 3. When a SQL view helps (still not a join engine)
 
@@ -152,12 +152,12 @@ clients, not dashboard CRUD — dashboard code uses local types + `fetch`.
 
 ### 4. Rebuild the embedded bundle
 
-Frontend changes do **not** require Python codegen. Rebuild pulls Bun in via CMake:
+Frontend changes do **not** require Python codegen. Rebuild pulls Bun in via xmake:
 
 ```bash
-cmake --build <build-dir> --target sgrn_datastore
-# or explicitly:
-cmake --build <build-dir> --target sgrn_dashboard_assets
+xmake build sgrn_datastore
+# or explicitly build only the prompt web artifact:
+xmake build sgrn_prompt_dashboard
 ```
 
 ---
@@ -211,25 +211,26 @@ Gateway SPA follows the same pattern from `sgrn/web/gateway/dist/` into
 
 ### Why Bun specifically
 
-CMake **invokes Bun directly** — there is no Node/npm fallback in the build
+Xmake **invokes Bun directly** — there is no Node/npm fallback in the build
 graph:
 
-| Step                     | Command (from CMake)                      |
-| ------------------------ | ----------------------------------------- |
-| Install deps (dashboard) | `bun install` in `sgrn/web/datastore/`    |
-| Production bundle        | `VITE_BASE_PATH=/datastore bun run build` |
-| Gateway bundle           | `bun run build` in `sgrn/web/gateway/`    |
+| Step                     | Command (from xmake)                            |
+| ------------------------ | ----------------------------------------------- |
+| Install deps (dashboard) | `bun install` in `sgrn/web/datastore/`          |
+| Production bundle        | `bun run build` (xmake supplies build settings) |
+| Gateway bundle           | `bun run build` in `sgrn/web/gateway/`          |
+| Prompt bundle            | `bun run build` in `sgrn/web/prompt/`           |
 
 You need [Bun](https://bun.sh) on `PATH` when building any target that
 embeds web assets. Python (`zstandard`) is also required for the compression
-step; the SGRN micromamba env covers both.
+step; install `zstandard` in the active Python environment.
 
 ### Runtime behavior
 
 - Lookup keys are **virtual paths with a leading slash** (`/index.html`,
   `/assets/index-abc123.js`) in `EmbeddedAsset::virtual_path`
 - Clients with `Accept-Encoding: zstd` get pre-compressed bytes from `.rodata`
-- Dashboard is mounted under **`/datastore/`** in nginx (`VITE_BASE_PATH` at build time)
+- Dashboard is mounted under **`/sgrn/datastore/`** in nginx (the app detects the unified prefix at runtime)
 - Gateway patches `index.html` at runtime for subpath deploy (`X-Forwarded-Prefix`)
 
 Details: [`generators/README.md` — Embedded VFS](../../sgrn/lib/datastore/scripts/generators/README.md#embedded-vfs-asset-generators-scripts).
@@ -237,7 +238,7 @@ Details: [`generators/README.md` — Embedded VFS](../../sgrn/lib/datastore/scri
 ### Local frontend iteration (optional)
 
 For HMR during UI work you can run Vite dev server in `sgrn/web/datastore/`
-with a proxy to the API — but **shipping** always goes through `cmake --build`
+with a proxy to the API — but **shipping** always goes through `xmake build`
 so the binary and embedded hashes stay aligned.
 
 ---
@@ -253,9 +254,9 @@ Example: expose `core.widgets` in the dashboard.
 | 3    | `sgrn_datastore --init-db`                                                           |
 | 4    | Manifest entry: `operations`, `columns` / `filter_ops`                               |
 | 5    | `generate_orm.py` + `generate_views.py`; review diff                                 |
-| 6    | `cmake --build` → verify `GET /api/v1/widgets`                                       |
+| 6    | `xmake build sgrn_datastore` → verify `GET /api/v1/widgets`                          |
 | 7    | `endpoints.ts` + page/components using `authenticatedFetch`                          |
-| 8    | `cmake --build` again → embedded dashboard includes new JS                           |
+| 8    | `xmake build sgrn_datastore` again → embedded dashboard includes new JS              |
 
 If the feature needs joins, admin cross-tenant lists, or storage semantics →
 stop at step 4 and implement `handlers/*.cpp` instead (document in

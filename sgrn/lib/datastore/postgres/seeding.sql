@@ -651,7 +651,8 @@ insert into
     is_platform_admin,
     role,
     status,
-    is_active
+    is_active,
+    must_change_password
   )
 values
   (
@@ -663,10 +664,12 @@ values
     true,
     'admin',
     'active',
+    true,
     true
   )
 on conflict (email) do update
-set is_platform_admin = true;
+set is_platform_admin = true,
+    must_change_password = true;
 
 -- 6. initial admin assignment
 insert into

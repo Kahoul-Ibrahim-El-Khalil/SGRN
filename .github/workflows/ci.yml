@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, ci/bootstrap, datastore/hardening]
+    branches: [main]
   pull_request:
   schedule:
     - cron: "27 3 * * 1"
@@ -64,11 +64,33 @@ jobs:
       - name: Install Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
-      - name: Build web SPAs once (gateway + datastore)
+      - name: Restore built web SPAs
+        id: web-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            sgrn/web/gateway/dist
+            sgrn/web/datastore/build
+            sgrn/web/platform/build
+            sgrn/web/prompt/build
+          key: web-spa-v1-${{ runner.os }}-${{ hashFiles('sgrn/web/**') }}
+
+      - name: Restore Bun install cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('sgrn/web/gateway/bun.lock', 'sgrn/web/datastore/bun.lock', 'sgrn/web/platform/bun.lock', 'sgrn/web/prompt/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      - name: Build web SPAs once (gateway + datastore + platform + prompt)
+        if: steps.web-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           (cd sgrn/web/gateway && bun install --frozen-lockfile && bun run build)
           (cd sgrn/web/datastore && bun install --frozen-lockfile && VITE_BASE_PATH=/datastore bun run build)
+          (cd sgrn/web/platform && bun install --frozen-lockfile && bun run build)
+          (cd sgrn/web/prompt && bun install --frozen-lockfile && bun run build)
 
       - name: Upload built web SPAs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -77,6 +99,8 @@ jobs:
           path: |
             sgrn/web/gateway/dist
             sgrn/web/datastore/build
+            sgrn/web/platform/build
+            sgrn/web/prompt/build
           if-no-files-found: error
           retention-days: 1
 
@@ -105,6 +129,7 @@ jobs:
           - name: "ASan + UBSan"
             mode: "debug"
             sanitizer: "asan,ubsan"
+            cache_id: "asan-ubsan"
             check_sec: false
             codeql: false
           - name: "TSan"
@@ -115,6 +140,10 @@ jobs:
     defaults:
       run:
         shell: bash -el {0}
+    env:
+      # Bound the cache restored/uploaded per matrix job (GitHub cache limit is 10 GB).
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPRESS: "true"
 
     steps:
       - name: Check out code
@@ -126,7 +155,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sgrn-web-assets
-          path: .
+          path: sgrn/web
 
       - name: Restore Docling cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -141,21 +170,38 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           sudo add-apt-repository -y ppa:xmake-io/xmake
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y \
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config \
             autoconf automake libtool python3 bison flex \
             libreadline-dev libncurses-dev jq checksec \
             libssl-dev zlib1g-dev libzstd-dev libsqlite3-dev \
             libc-ares-dev uuid-dev libpq-dev \
-            libdrogon-dev libtrantor-dev libjsoncpp-dev xmake
+            libdrogon-dev libtrantor-dev libjsoncpp-dev \
+            postgresql postgresql-client ccache xmake
+          # The C++ fixtures create isolated clusters themselves. Keep the
+          # distro service out of the way and expose initdb/postgres explicitly.
+          sudo systemctl stop postgresql || true
+          echo "SGRN_PG_BIN=$(pg_config --bindir)" >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          # A run-scoped key makes each run save its fresh ccache objects;
+          # restore-keys falls back to the most recent cache for this mode.
+          key: ccache-v1-${{ runner.os }}-${{ matrix.mode }}-${{ hashFiles('xmake.lua', 'xmake/**/*.lua', 'deps-versions.lua') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-v1-${{ runner.os }}-${{ matrix.mode }}-
 
       - name: Restore Xmake package cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.xmake/packages
-          key: xmake-pkgs-v3-${{ runner.os }}-${{ matrix.mode }}-${{ matrix.sanitizer || 'none' }}-${{ hashFiles('deps-versions.lua', 'xmake/packages.lua', 'xmake/packages/*.lua') }}
+          # Package binaries do not depend on the SGRN sanitizer option, so
+          # ASan and TSan share the debug cache instead of duplicating builds.
+          key: xmake-pkgs-v3-${{ runner.os }}-${{ matrix.mode }}-${{ matrix.cache_id || matrix.sanitizer || 'none' }}-${{ hashFiles('deps-versions.lua', 'xmake/packages.lua', 'xmake/packages/*.lua') }}
           restore-keys: |
-            xmake-pkgs-v3-${{ runner.os }}-${{ matrix.mode }}-${{ matrix.sanitizer || 'none' }}-
+            xmake-pkgs-v3-${{ runner.os }}-${{ matrix.mode }}-
 
       - name: Configure SGRN (xmake)
         run: |
@@ -164,7 +210,7 @@ jobs:
           if [ -n "${{ matrix.sanitizer }}" ]; then
             EXTRA_ARGS="--sanitize=${{ matrix.sanitizer }}"
           fi
-          xmake f -p linux -m "${{ matrix.mode }}" --datastore=y --tests=y --torch=n --pch=n --web=n --auto_codegen=n \
+          xmake f -p linux -m "${{ matrix.mode }}" --datastore=y --tests=y --torch=n --pch=y --web=n --auto_codegen=n \
             --docling=y --docling_fetch=n --docling_build=n --docling_download_models=n -y $EXTRA_ARGS 2>&1 | tee configure.log
 
       - name: Verify system Drogon (libdrogon-dev) is used
@@ -177,7 +223,7 @@ jobs:
 
       - name: Initialize CodeQL (C/C++)
         if: matrix.codeql && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: c-cpp
           build-mode: manual
@@ -189,12 +235,21 @@ jobs:
 
       - name: Perform CodeQL Analysis (C/C++)
         if: matrix.codeql && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:c-cpp"
 
-      - name: Run unit tests
-        run: xmake test -v
+      - name: Run grouped C++ tests
+        run: |
+          set -euo pipefail
+          xmake test -g tests/unit -v -j"$(nproc)"
+          xmake test -g tests/integration -v -j"$(nproc)"
+          xmake test -g tests/database -v -j"$(nproc)"
+          xmake test -g tests/benchmark -v -j"$(nproc)"
+
+      - name: Show ccache statistics
+        if: always()
+        run: ccache --show-stats
 
       - name: Verify Binary Hardening with checksec
         if: matrix.check_sec
@@ -275,7 +330,7 @@ jobs:
         run: |
           export DEBIAN_FRONTEND=noninteractive
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y cppcheck
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends cppcheck
 
       - name: Check error boundaries and TS/C++ ErrorScope parity
         run: |
@@ -286,10 +341,15 @@ jobs:
         run: |
           set -o pipefail
           cppcheck --version
+          # Gate on correctness/performance/portability findings. The `style`
+          # checks are intentionally not enabled: generated ORM models, implicit
+          # Result conversions, and log/response structs trigger hundreds of
+          # low-signal findings (variableScope, noExplicitConstructor, ...).
           cppcheck \
-            --enable=warning,style,performance,portability \
+            --enable=warning,performance,portability \
             --error-exitcode=1 \
             --inline-suppr \
+            --suppressions-list=scripts/lints/cppcheck-suppressions.txt \
             --suppress=missingIncludeSystem \
             --suppress=unmatchedSuppression \
             -I sgrn/lib/core/include \
@@ -306,7 +366,85 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  # ── 3. CycloneDX SBOM Generation ─────────────────────────────────────────────
+  # ── 3. Python control-plane and semantic service checks ────────────────────
+  python-services:
+    name: Python Services
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash -el {0}
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Python service dependencies
+        run: |
+          python3 -m venv .ci-python
+          . .ci-python/bin/activate
+          python -m pip install --upgrade pip
+          python -m pip install -e 'sgrn/python/prompt[dev]' -e sgrn/python/platform -e sgrn/python/semantic
+
+      - name: Compile Python packages
+        run: |
+          . .ci-python/bin/activate
+          python -m compileall -q sgrn/python/platform sgrn/python/prompt sgrn/python/semantic
+
+      - name: Run prompt service tests
+        run: |
+          . .ci-python/bin/activate
+          pytest -q sgrn/python/tests sgrn/python/prompt/tests
+
+  # ── 4. Cross-compilation smoke build (MinGW x86_64) ─────────────────────────
+  cross-build:
+    name: Cross Build (MinGW x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash -el {0}
+
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install MinGW and Xmake
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          sudo add-apt-repository -y ppa:xmake-io/xmake
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            mingw-w64 python3 xmake
+
+      - name: Restore Xmake package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.xmake/packages
+          key: xmake-mingw-v1-${{ runner.os }}-${{ hashFiles('deps-versions.lua', 'xmake/packages.lua', 'xmake/packages/*.lua') }}
+          restore-keys: |
+            xmake-mingw-v1-${{ runner.os }}-
+
+      - name: Configure MinGW
+        run: |
+          set -euo pipefail
+          xmake f -p mingw -a x86_64 -m release \
+            --datastore=n --torch=n --tests=n --docling=n --web=n --pch=n -y
+
+      - name: Build MinGW smoke target
+        run: xmake -j"$(nproc)" sclc
+
+  # ── 5. CycloneDX SBOM Generation ─────────────────────────────────────────────
   cyclonedx-sbom:
     name: Generate CycloneDX SBOM
     runs-on: ubuntu-24.04
@@ -333,7 +471,7 @@ jobs:
           path: sbom.cyclonedx.json
           retention-days: 30
 
-  # ── 4. GitHub Artifact Attestations (SLSA Provenance + SBOM) ─────────────────
+  # ── 6. GitHub Artifact Attestations (SLSA Provenance + SBOM) ─────────────────
   attest-release:
     name: Attest Build Provenance & SBOM
     needs: [build-and-test, cyclonedx-sbom]

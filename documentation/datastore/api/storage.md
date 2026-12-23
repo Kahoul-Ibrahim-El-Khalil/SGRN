@@ -22,8 +22,10 @@ Returns server limits (`max_file_size_mb`, `preferred_chunk_size_mb`, allowed fo
 
 ## Direct File Upload & Download (User)
 
-- **Upload**: `POST /api/v1/storage/files?path=<remote_path>&scope=<scope>` (`UserAuthFilter` + `DecompressionFilter`)
-  Send raw file bytes (`Content-Type: application/octet-stream` or `Content-Encoding: zstd`).
+- **Upload**: `POST /api/v1/storage/files?scope=<scope>` (`UserAuthFilter` + `DecompressionFilter`)
+  Send `multipart/form-data` with a `path` field containing the complete remote
+  path and a `file` part. The direct endpoint is the recommended default for
+  ordinary files.
 - **Download**: `GET /api/v1/storage/files?path=<remote_path>&scope=<scope>` (`UserAuthFilter`)
   Supports `Range: bytes=<start>-<end>` and returns `206 Partial Content` with `Accept-Ranges: bytes` and `Content-Range`.
 
@@ -49,9 +51,11 @@ All chunked upload routes require `UserAuthFilter`:
 
 ## Presigned URLs
 
-`GET /api/v1/storage/files/presign?path=<remote_path>&scope=<scope>` _(Requires `UserAuthFilter`)_
+`GET /api/v1/storage/files/presign?file_id=<id>&action=get&expiry=<seconds>` _(Requires `UserAuthFilter`)_
 
-Returns a time-limited S3 presigned URL for direct object download.
+Returns a time-limited S3 presigned URL for direct download of an unencrypted
+file owned by the caller. Path-based access should use the normal download
+endpoint; presigning is intended for direct object transfer.
 
 ## Automated-Service Storage & Objects
 

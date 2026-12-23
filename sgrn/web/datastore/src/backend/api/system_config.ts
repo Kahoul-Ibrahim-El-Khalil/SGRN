@@ -41,12 +41,7 @@ const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 function lookupPath(t_root: unknown, t_dotted: string): unknown {
     let node: unknown = t_root;
     for (const part of t_dotted.split(".")) {
-        if (
-            FORBIDDEN_KEYS.has(part) ||
-            node === null ||
-            typeof node !== "object" ||
-            !Object.prototype.hasOwnProperty.call(node, part)
-        ) {
+        if (FORBIDDEN_KEYS.has(part) || node === null || typeof node !== "object" || !Object.prototype.hasOwnProperty.call(node, part)) {
             return undefined;
         }
         node = (node as Record<string, unknown>)[part];

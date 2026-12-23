@@ -56,6 +56,11 @@ void driveEngine(AngelScriptEngine& t_engine, int t_id, std::atomic<int>& t_read
         // Plain valid statement.
         t_engine.execute("print(\"\")");
     }
+
+    // AngelScript stores per-thread execution state in a TLS slot without a
+    // destructor; each worker must release it before exiting or LeakSanitizer
+    // reports the asCThreadLocalData allocations.
+    asThreadCleanup();
 }
 
 void checkEngineFunctional(AngelScriptEngine& t_engine, int t_id) {

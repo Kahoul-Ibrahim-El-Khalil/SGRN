@@ -6,11 +6,11 @@ ROOT = Path(__file__).parent.parent.resolve()
 sys.path.append(str(ROOT))
 
 from scripts.db import buildOrm
-import dev_env
+from scripts.common import getCondaPrefix
 
 def main():
     print("🚀 [SGRN] Generating ORM Models...")
-    prefix = dev_env.get_conda_prefix("linux")
+    prefix = getCondaPrefix("linux")
     buildOrm(ROOT, prefix)
     print("✅ [SGRN] ORM Models generated.")
 

@@ -30,10 +30,10 @@
 #include <unordered_set>
 
 #ifdef DEBUG_STORAGE_HANDLER
-#define DEBUG_LOG(msg, ...) SGRN_DEBUG("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define INFO_LOG(msg, ...) SGRN_INFO("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define WARN_LOG(msg, ...) SGRN_WARN("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
-#define ERROR_LOG(msg, ...) SGRN_ERROR("StorageHandler", msg __VA_OPT__(, ) __VA_ARGS__)
+#define DEBUG_LOG(...) SGRN_DEBUG("StorageHandler", __VA_ARGS__)
+#define INFO_LOG(...) SGRN_INFO("StorageHandler", __VA_ARGS__)
+#define WARN_LOG(...) SGRN_WARN("StorageHandler", __VA_ARGS__)
+#define ERROR_LOG(...) SGRN_ERROR("StorageHandler", __VA_ARGS__)
 #else
 #define DEBUG_LOG(...) ((void)0)
 #define INFO_LOG(...) ((void)0)
@@ -367,6 +367,10 @@ Task<HttpResponsePtr> StorageApiHandler::handleUploadChunk(HttpRequestPtr tsp_re
         const UploadMimeStatusRow upload = sgrn::orm::fromRow<UploadMimeStatusRow, kUploadMimeStatusQuery>(s_rows[0]);
         if (upload.status != "active")
             co_return createTypedResponse(BackendErrorResponse{"Upload session is not active", k400BadRequest});
+        if (chunk_index < 0 || chunk_index >= upload.total_chunks)
+            co_return createTypedResponse(BackendErrorResponse{"chunk_index is outside the upload range", k400BadRequest});
+        if (static_cast<int64_t>(body.size()) > upload.chunk_size)
+            co_return createTypedResponse(BackendErrorResponse{"Chunk payload exceeds the declared chunk size", k413RequestEntityTooLarge});
         const std::string& mime_type = upload.mime_type;
 
         // ── 2. Get-or-create the per-session streaming state ────────────────
@@ -375,7 +379,22 @@ Task<HttpResponsePtr> StorageApiHandler::handleUploadChunk(HttpRequestPtr tsp_re
             co_return createTypedResponse(BackendErrorResponse{"Failed to allocate upload stream state", k500InternalServerError});
         }
 
+        // co_return above guarantees state is non-null; cppcheck does not model
+        // co_return control flow.
+        // cppcheck-suppress nullPointerRedundantCheck
+        if (state->processing.test_and_set(std::memory_order_acquire)) {
+            co_return createTypedResponse(BackendErrorResponse{"Another chunk for this upload is being processed", k409Conflict});
+        }
+        struct ProcessingGuard {
+            std::atomic_flag& flag;
+            ~ProcessingGuard() {
+                flag.clear(std::memory_order_release);
+            }
+        } processing_guard{state->processing};
+
         // ── 2b. Streaming state is strictly sequential (hash + zstd + seg_buf) ──
+        // co_return above guarantees state is non-null; cppcheck does not model co_return control flow.
+        // cppcheck-suppress nullPointerRedundantCheck
         if (chunk_index < state->processed_chunks) {
             // client retry after a lost response: already consumed, do NOT feed it twice
             co_return createTypedResponse(tsp_req,
@@ -394,6 +413,9 @@ Task<HttpResponsePtr> StorageApiHandler::handleUploadChunk(HttpRequestPtr tsp_re
                     state->processed_chunks),
                 k409Conflict});
         }
+        if (state->original_bytes > upload.total_size || static_cast<int64_t>(body.size()) > upload.total_size - state->original_bytes)
+            co_return createTypedResponse(
+                BackendErrorResponse{"Chunk payload exceeds the declared upload size", k413RequestEntityTooLarge});
 
         Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res = storage_service_.S3Client();
         CO_RETURN_IF(s3_res.hasError(),

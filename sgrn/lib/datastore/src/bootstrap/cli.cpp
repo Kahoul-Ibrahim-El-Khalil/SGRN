@@ -69,6 +69,9 @@ std::optional<int> dispatch(int t_argc, char** tp_argv) {
     // so commands like --init and --init-db work correctly when invoked via sudo
     // (they should operate on the real user's ~/.local/share/sgrn, not root's).
     auto base_dir = [&]() {
+        const char* configured = std::getenv("SGRN_DATA_DIR");
+        if (configured && *configured)
+            return std::string(configured);
 #if !defined(_WIN32)
         // If running under sudo, use the invoking user's home directory.
         std::string sudo_user = sgrn::utils::process::resolveSudoUser();

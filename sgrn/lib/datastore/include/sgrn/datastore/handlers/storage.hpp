@@ -6,6 +6,7 @@
 #include <sgrn/datastore/utils/IHandler.hpp>
 #include <sgrn/debug.hpp>
 #include <array>
+#include <atomic>
 #include <json/json.h>
 #include <mutex>
 #include <openssl/evp.h>
@@ -150,6 +151,8 @@ private:
         bool server_compressed{false};
         // Uploaded chunks that have been processed into segments.
         int32_t processed_chunks{0};
+
+        std::atomic_flag processing = ATOMIC_FLAG_INIT;
 
         // Encryption fields
         bool is_encrypted{false};

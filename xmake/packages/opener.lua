@@ -127,9 +127,12 @@ static const MilliSeconds kOpenerTimerTickInMilliSeconds = 10;
 ]]
         io.writefile(path.join(gen_dir, "opener_user_conf.h"), user_conf)
 
-        -- Platform port selection (matching cmake/deps/opener.cmake)
-        local is_win = package:is_plat("windows", "mingw")
-        local port_dir = is_win and path.join(srcdir, "ports/WIN32") or path.join(srcdir, "ports/POSIX")
+        -- Platform port selection (matching cmake/deps/opener.cmake).  MinGW
+        -- has its own port with case-correct header includes for cross builds.
+        local port_name = package:is_plat("mingw") and "MINGW"
+                          or (package:is_plat("windows") and "WIN32" or "POSIX")
+        local is_win = port_name ~= "POSIX"
+        local port_dir = path.join(srcdir, "ports", port_name)
 
         local sources = {}
         for _, f in ipairs(os.files(path.join(srcdir, "cip/*.c"))) do table.insert(sources, f) end
@@ -150,7 +153,7 @@ static const MilliSeconds kOpenerTimerTickInMilliSeconds = 10;
             gen_dir
         }
 
-        local cc = package:build_getenv("CC") or os.getenv("CC") or
+        local cc = package:build_getenv("cc") or os.getenv("CC") or
                    (package:is_plat("linux") and not package:is_cross() and "/usr/bin/gcc") or "gcc"
         local cflags = {
             "-std=c99",
@@ -163,6 +166,7 @@ static const MilliSeconds kOpenerTimerTickInMilliSeconds = 10;
         }
 
         if is_win then
+            table.insert(cflags, "-DWIN32")
             table.insert(cflags, "-DRESTRICT=__restrict")
             table.insert(cflags, "-D_CRT_SECURE_NO_WARNINGS")
         else
@@ -192,7 +196,7 @@ static const MilliSeconds kOpenerTimerTickInMilliSeconds = 10;
         os.mkdir(libdir)
         os.mkdir(incdir)
         os.mkdir(incdir_sub)
-        local ar = package:build_getenv("AR") or os.getenv("AR") or "ar"
+        local ar = package:build_getenv("ar") or os.getenv("AR") or "ar"
         os.vrunv(ar, table.join({"rcs", path.join(libdir, "libopener.a")}, objs))
 
         -- Install subdirectories preserving layout: include/cip, include/ports, etc.

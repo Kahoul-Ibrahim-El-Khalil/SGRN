@@ -10,7 +10,12 @@ async function fetchJson<T>(
   t_path: string,
   t_error_prefix: string,
 ): Promise<T> {
-  const res = await fetch(api(t_path));
+  const token =
+    sessionStorage.getItem("SGRN-TOKEN") || localStorage.getItem("SGRN-TOKEN");
+  const headers: HeadersInit = token
+    ? { Authorization: `Bearer ${token}` }
+    : {};
+  const res = await fetch(api(t_path), { headers });
   if (!res.ok) {
     throw new Error(`${t_error_prefix}: ${res.status}`);
   }

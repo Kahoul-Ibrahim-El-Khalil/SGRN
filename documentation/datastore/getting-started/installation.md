@@ -58,7 +58,7 @@ sgrn_datastore --config-gen
 sgrn_datastore --init-db --config /etc/sgrn/sgrn.json
 
 # 3. Verify connectivity, schema, and Garage S3 bucket
-sgrn_datastore --verify --config /etc/sgrn/sgrn.json
+sgrn_datastore --verify-install --allow-insecure
 ```
 
 ## Development Environment (`bun run dev`)

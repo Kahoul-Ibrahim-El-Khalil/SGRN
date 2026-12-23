@@ -17,12 +17,13 @@ _Blue boxes exist today, orange are prototypes, red dotted are to build, and gra
 
 ## Status
 
-| Works today                                                | Not built yet                                                       |
-| :--------------------------------------------------------- | :------------------------------------------------------------------ |
-| Gateway with typed digital twin and embedded web dashboard | LLM agent                                                           |
-| Datastore (storage of documents and datasets)              | Indexing of documents, Checker and dispatcher                       |
-| S7Shell soft-PLC and plant simulator                       | S7Shell as the runtime through which approved actions reach a plant |
-| Autoencoder and split-conformal detector (simulated data)  | Validation on a live plant                                          |
+| Works today                                                                                      | In progress / not yet validated                                     |
+| :----------------------------------------------------------------------------------------------- | :------------------------------------------------------------------ |
+| Gateway with typed digital twin and embedded web dashboard                                       | LLM agent                                                           |
+| Datastore with document storage, indexing, search, and audit                                     | Live-plant validation                                               |
+| S7Shell soft-PLC and plant simulator                                                             | S7Shell as the runtime through which approved actions reach a plant |
+| Composable native supervisor, dashboards, platform/prompt services, and semantic indexing worker | Production-scale indexing and model operations                      |
+| Autoencoder and split-conformal detector (simulated data)                                        |                                                                     |
 
 All results so far use simulated plant data and Siemens PLCSIM Advanced. SGRN has not been validated on a live plant.
 
@@ -39,6 +40,10 @@ All results so far use simulated plant data and Siemens PLCSIM Advanced. SGRN ha
 ---
 
 ## Codebase Architecture
+
+The detailed architecture reference is [**`docs/platform/architecture.md`**](./docs/platform/architecture.md).
+It explains the repository layers, runtime topology, data ownership, document
+and telemetry flows, identity boundaries, and deployment model.
 
 The repository is organized into distinct, cohesive layers:
 
@@ -105,7 +110,12 @@ Coupling SGRN's telemetry with `sgrn.ml` enables unsupervised manifold anomaly d
 
 ### 6. Embedded observability
 
-Both `gateway` and `datastore` embed compiled web dashboards (Svelte/React, compressed with Zstandard, baked into C++ binary headers). Pointing a browser at the gateway gives live visibility without external dependencies or cloud connectivity.
+`gateway` and `datastore` embed compiled web dashboards (Svelte/React,
+compressed with Zstandard, baked into C++ binary headers). The prompt React
+dashboard is built by xmake and served by the separate Python prompt service.
+The authenticated platform front is `/sgrn/`; it reports health and links to
+the independently deployable `/sgrn/prompt/`, `/sgrn/gateway/`, and
+`/sgrn/datastore/` applications.
 
 ## Optional features
 
@@ -158,28 +168,140 @@ Docling is enabled by default. During the first build, xmake clones `docling.rs`
 
 ---
 
-## Deploying & Bootstrapping `sgrn_datastore`
+## Installing the SGRN stack
 
-`sgrn_datastore` embeds the React dashboard, SQL schema, and systemd/NGINX templates directly in the binary (no `aws-sdk-cpp` or Micromamba runtime required). On any target Linux machine:
+The supported installation path is the native `sgrn` supervisor. It assembles
+separate components; it does not merge them into one process.
 
-1. Install runtime prerequisites:
-   ```bash
-   # Debian / Ubuntu
-   sudo apt install postgresql nginx
-   # Also place the `garage` binary (v2.x) in /usr/local/bin/
-   ```
-2. Copy `.dist/linux-static/bin/sgrn_datastore` to `/usr/local/bin/` (or run it directly from `.dist/linux-static/bin/`).
-3. Bootstrap secrets, configs, database, and systemd units:
-   ```bash
-   # Interactive setup (or pass --non-interactive to auto-generate all secrets)
-   sudo sgrn_datastore --init
+| Component        | Installation/runtime role                                                |
+| ---------------- | ------------------------------------------------------------------------ |
+| `sgrn`           | Supervisor, deployment journal, lifecycle commands, model provisioning   |
+| `sgrn_datastore` | C++ API, identity, documents, storage, search, audit, embedded dashboard |
+| Garage           | S3-compatible object storage for uploaded files and derived content      |
+| PostgreSQL       | Host-managed relational database and vector/full-text indexes            |
+| Nginx            | TLS termination and `/sgrn/*` reverse-proxy boundary                     |
+| `gateway`        | Separate C++ telemetry/digital-twin process on `127.0.0.1:8000`          |
+| Platform API     | Optional Python control plane on `127.0.0.1:8098`                        |
+| Prompt service   | Optional Python assistant/UI on `127.0.0.1:8099`                         |
+| Semantic worker  | Optional Python indexing worker scheduled by systemd                     |
+| Ollama           | External local chat and embedding runtime                                |
 
-   # Install/enable systemd services (SGRN-datastore, SGRN-garage, SGRN-nginx, sgrn)
-   sudo sgrn_datastore --config-systemd
+### 1. Prepare the target host
 
-   # Verify deployment (add --allow-insecure when using the auto-generated self-signed TLS cert)
-   sgrn_datastore --verify-install --allow-insecure
-   ```
+Install these before running the supervisor:
+
+- Linux with systemd and sudo
+- PostgreSQL with `pgvector` available, and the system `postgresql.service` running
+- Nginx and `curl`
+- Garage v2.x available as `garage` on the systemd service `PATH`
+- Ollama, if prompt or semantic indexing is required
+- Python 3, `venv`, and pip for the optional Python services
+
+The build machine prerequisites are listed above; the complete target-host
+requirements are in the [platform deployment guide](docs/platform/deployment.md).
+
+### 2. Build the native artifacts
+
+```bash
+xmake f -p linux -m release -y
+xmake
+```
+
+The release artifacts are staged under `.dist/linux-static/bin/`, including
+`sgrn`, `sgrn_datastore`, `gateway`, `s7shell`, replay/dataset tools, and
+related utilities. Keep `sgrn` and `sgrn_datastore` together when deploying.
+
+### 3. Install the core stack
+
+Run the supervisor as the regular deployment user:
+
+```bash
+.dist/linux-static/bin/sgrn install --data-dir "$HOME/.sgrn"
+.dist/linux-static/bin/sgrn status
+```
+
+The first install creates secrets/configuration, initializes the database,
+stages TLS and service configuration, deploys Garage/Nginx/datastore units,
+starts the managed stack, and pulls the configured Ollama models.
+
+Garage bootstrap is performed by `sgrn install`: it discovers the local node,
+applies the single-node layout, imports the configured SGRN access key, creates
+the upload bucket, and grants its permissions. If Garage is reachable but
+reports `503`, the supervisor performs this bootstrap before starting the
+datastore.
+
+### 4. Add optional platform services
+
+The platform, prompt, and semantic Python package sources are embedded as
+compressed assets in the native `sgrn` supervisor. `sgrn install` extracts them
+atomically, creates their venvs, installs the packages, and stages their
+configuration. The standalone installer scripts remain available for
+development or partial installations:
+
+```bash
+DATA_DIR="$HOME/.sgrn"
+python3 scripts/install_platform.py --data-dir "$DATA_DIR"
+python3 scripts/install_platform_dashboard.py --data-dir "$DATA_DIR"
+python3 scripts/install_prompt.py --data-dir "$DATA_DIR"
+python3 scripts/install_prompt_dashboard.py --data-dir "$DATA_DIR"
+python3 scripts/install_semantic_indexer.py --data-dir "$DATA_DIR"
+
+# Reconcile their systemd units after installing the runtimes.
+sudo .dist/linux-static/bin/sgrn_datastore --config-systemd
+sudo .dist/linux-static/bin/sgrn start
+```
+
+Start the `gateway` separately with its gateway configuration when telemetry
+or gateway routes are needed. It is intentionally not started by the current
+`sgrn` service stack.
+
+### What is assembled, and what remains deployment-specific?
+
+The repository has a composable source-to-artifact path: xmake builds the C++
+binaries, embeds their web/configuration assets, builds the prompt React
+dashboard into `prompt_web_assets.hpp`, and packages the Python service
+sources for extraction by `sgrn install`. This produces a coherent bundle of
+build artifacts.
+
+The bundle is not a complete appliance. Deployment still supplies PostgreSQL
+with pgvector, Garage, Nginx, Ollama and its models, systemd, secrets, and a
+gateway configuration/process. The gateway is the main remaining lifecycle
+ambiguity: it is built and routed by Nginx, but the current supervisor does not
+start it. Treat gateway enablement, optional Python services, model/provider
+selection, and database migrations as explicit deployment choices.
+
+See [the deployment guide](docs/platform/deployment.md) for the service graph,
+composition boundary, and operational definition of done.
+
+### 5. Track and recover deployment
+
+Installation is resumable and recorded atomically in:
+
+```text
+$HOME/.sgrn/var/deployment.state
+```
+
+The phases are:
+
+```text
+preflight → initialize → render → deploy → start → models → complete
+```
+
+The journal also records binary fingerprints, Docling model SHA-256 values,
+individual Ollama model status, and the generated systemd service set. Use:
+
+```bash
+.dist/linux-static/bin/sgrn status
+cat "$HOME/.sgrn/var/deployment.state"
+```
+
+If installation stops, rerun the same `sgrn install` command. Existing
+`.env` configuration causes database initialization to be skipped, preserving
+the database. Do not use datastore `--init` or `--init-db` for routine service
+restarts; those are initialization paths and can be destructive.
+
+For the complete service graph, data ownership, backup requirements, Garage
+setup, and troubleshooting, see [platform deployment](docs/platform/deployment.md).
 
 ---
 
@@ -194,7 +316,8 @@ python3 demos/gateway.py --list
 python3 demos/gateway.py simple_skid
 ```
 
-Open the embedded dashboard at `http://localhost:8000/`, or use the native UI that the launcher opens.
+Open the unified platform at `https://localhost/sgrn/` after deployment.
+The prompt workspace links to the gateway and datastore dashboards.
 
 **If the gateway does not start:** in this scenario `s7shell` and the gateway talk over the S7 protocol on port 102, which is a privileged port on Linux. Either run the demo with elevated rights:
 

@@ -6,11 +6,14 @@
 #include <sgrn/gateway/adapters/websocket/WebSocketAdapter.hpp>
 #include <sgrn/gateway/common/SchemaResolver.hpp>
 #include <sgrn/gateway/common/SecurityHelper.hpp>
+#include <sgrn/gateway/core/GlobalContext.hpp>
 #include <sgrn/gateway/core/TelemetryBroker.hpp>
 #include <sgrn/gateway/twin/LeafDictionary.hpp>
 #include <sgrn/utils/json-dom.hpp>
 #include <sgrn/utils/strings.hpp>
 #include <sgrn/utils/time.hpp>
+#include <asio/steady_timer.hpp>
+#include <cctype>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -97,28 +100,62 @@ void WebSocketAdapter::registerRoutes(GatewayApp& t_app) {
     if (broker_sub_id_ == 0) {
         broker_sub_id_ = TelemetryBroker::instance().subscribe([this](const TelemetryEvent& t_event) { handleTelemetryEvent(t_event); });
     }
+    if (!timer_started_.exchange(true, std::memory_order_acq_rel) && revalidate_interval_s_ > 0) {
+        scheduleRevalidationTick();
+    }
 
     struct HandshakeInfo {
         std::string ip;
         std::string origin;
         std::vector<std::string> headers;
+        std::string bearer_token;
+        sgrn::common::IdentityLookup identity;
     };
 
     CROW_WEBSOCKET_ROUTE(t_app, "/ws")
         .onaccept([this](const crow::request& t_req, std::optional<crow::response>& t_res, void** tp_userdata) {
             std::vector<std::string> header_names;
             std::string origin;
+            std::string bearer_token;
             for (const auto& [k, v] : t_req.headers) {
                 header_names.push_back(k);
-                if (k == "Origin" || k == "origin")
+                std::string lower_k;
+                lower_k.reserve(k.size());
+                for (unsigned char ch : k) {
+                    lower_k.push_back(static_cast<char>(std::tolower(ch)));
+                }
+                if (lower_k == "origin")
                     origin = v;
+                else if (lower_k == "authorization") {
+                    if (auto tok = sgrn::common::extractBearerToken(v)) {
+                        bearer_token = *tok;
+                    }
+                }
             }
+            if (bearer_token.empty()) {
+                if (char* qtok = t_req.url_params.get("token")) {
+                    bearer_token = qtok;
+                }
+            }
+
+            sgrn::common::IdentityLookup identity_lookup;
             if (security_manager_) {
+                identity_lookup = security_manager_->resolveIdentity(bearer_token);
+                if (identity_lookup.status == sgrn::common::IdentityStatus::Invalid) {
+                    SGRN_WARN_LOG("WebSocket connection from {} rejected: invalid/expired token", t_req.remote_ip_address);
+                    t_res = crow::response(401);
+                    return;
+                }
+                if (identity_lookup.status == sgrn::common::IdentityStatus::Unavailable) {
+                    SGRN_WARN_LOG("WebSocket connection from {} rejected: identity provider unavailable", t_req.remote_ip_address);
+                    t_res = crow::response(503);
+                    return;
+                }
                 // Common SecurityHelper for connection authorization.
                 // Rejecting here fails the handshake instead of closing
                 // right after it (the old post-Open close()).
                 auto auth = SecurityHelper::authorizeConnection(
-                    *security_manager_, security::Protocol::WebSocket, t_req.remote_ip_address, std::nullopt, origin);
+                    *security_manager_, security::Protocol::WebSocket, t_req.remote_ip_address, std::nullopt, origin, &identity_lookup);
                 if (auth.hasError()) {
                     SGRN_WARN_LOG("WebSocket connection from {} denied", t_req.remote_ip_address);
                     t_res = crow::response(403);
@@ -129,13 +166,16 @@ void WebSocketAdapter::registerRoutes(GatewayApp& t_app) {
             // onclose(); Crow never touches it. (If the TCP connection dies
             // between accept and open, one small struct leaks — negligible
             // and unavoidable without a pre-open teardown hook.)
-            *tp_userdata = new HandshakeInfo{t_req.remote_ip_address, std::move(origin), std::move(header_names)};
+            *tp_userdata = new HandshakeInfo{
+                t_req.remote_ip_address, std::move(origin), std::move(header_names), std::move(bearer_token), std::move(identity_lookup)};
         })
         .onopen([this](crow::websocket::connection& t_conn) {
             auto* p_info = static_cast<HandshakeInfo*>(t_conn.userdata());
             std::string ip = p_info ? p_info->ip : t_conn.get_remote_ip();
             std::string origin = p_info ? p_info->origin : "";
             std::vector<std::string> headers = p_info ? p_info->headers : std::vector<std::string>{};
+            std::string bearer_token = p_info ? p_info->bearer_token : "";
+            sgrn::common::IdentityLookup identity = p_info ? p_info->identity : sgrn::common::IdentityLookup{};
 
             // The client is NOT registered in clients_ until the seed frames
             // below are queued, guaranteeing that the delta stream
@@ -187,7 +227,14 @@ void WebSocketAdapter::registerRoutes(GatewayApp& t_app) {
             // time (see onaccept above) — Crow does not retain them on the
             // connection itself.
             std::lock_guard<std::mutex> lk(clients_mutex_);
-            clients_[&t_conn] = ClientContext{std::move(ip), std::move(origin), std::move(headers), {}, {}, false, {}};
+            ClientContext ctx;
+            ctx.ip = std::move(ip);
+            ctx.origin = std::move(origin);
+            ctx.headers = std::move(headers);
+            ctx.bearer_token = std::move(bearer_token);
+            ctx.identity = std::move(identity);
+            ctx.last_validated = std::chrono::steady_clock::now();
+            clients_[&t_conn] = std::move(ctx);
         })
         .onmessage([this](crow::websocket::connection& t_conn, const std::string& t_data, bool t_is_binary) {
             if (t_is_binary)
@@ -208,6 +255,11 @@ void WebSocketAdapter::registerRoutes(GatewayApp& t_app) {
 }
 
 void WebSocketAdapter::stop() {
+    if (alive_flag_) {
+        alive_flag_->store(false, std::memory_order_release);
+        alive_flag_ = std::make_shared<std::atomic<bool>>(true);
+    }
+    timer_started_.store(false, std::memory_order_release);
     if (broker_sub_id_ != 0) {
         TelemetryBroker::instance().unsubscribe(broker_sub_id_);
         broker_sub_id_ = 0;
@@ -221,6 +273,167 @@ void WebSocketAdapter::stop() {
     // belonging to it are dropped by Crow's own onclose during shutdown.
     std::lock_guard<std::mutex> lk(clients_mutex_);
     clients_.clear();
+}
+
+void WebSocketAdapter::evictToken(const std::string& t_token) {
+    if (t_token.empty()) {
+        return;
+    }
+    std::vector<crow::websocket::connection*> to_close;
+    {
+        std::lock_guard<std::mutex> lk(clients_mutex_);
+        for (auto it = clients_.begin(); it != clients_.end();) {
+            if (it->second.bearer_token == t_token) {
+                to_close.push_back(it->first);
+                it = clients_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (auto* conn : to_close) {
+        if (conn) {
+            try {
+                conn->close("Session revoked");
+            } catch (...) {
+            }
+        }
+    }
+}
+
+void WebSocketAdapter::revalidateSessions() {
+    if (!security_manager_) {
+        return;
+    }
+    struct Probe {
+        crow::websocket::connection* conn;
+        std::string token;
+        std::string ip;
+        std::string origin;
+    };
+    std::vector<Probe> probes;
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::lock_guard<std::mutex> lk(clients_mutex_);
+        for (const auto& [conn, ctx] : clients_) {
+            if (!ctx.bearer_token.empty() &&
+                (revalidate_interval_s_ == 0 || std::chrono::duration_cast<std::chrono::seconds>(now - ctx.last_validated).count() >=
+                                                    static_cast<int64_t>(revalidate_interval_s_))) {
+                probes.push_back({conn, ctx.bearer_token, ctx.ip, ctx.origin});
+            }
+        }
+    }
+    if (probes.empty()) {
+        return;
+    }
+
+    std::vector<crow::websocket::connection*> to_close;
+    for (const auto& p : probes) {
+        auto lookup = security_manager_->resolveIdentity(p.token);
+        const bool invalid =
+            (lookup.status == sgrn::common::IdentityStatus::Invalid || lookup.status == sgrn::common::IdentityStatus::Unavailable);
+        const bool policy_ok = !invalid && !SecurityHelper::authorizeConnection(
+                                               *security_manager_, security::Protocol::WebSocket, p.ip, std::nullopt, p.origin, &lookup)
+                                                .hasError();
+
+        std::lock_guard<std::mutex> lk(clients_mutex_);
+        auto it = clients_.find(p.conn);
+        if (it == clients_.end()) {
+            continue;
+        }
+        if (invalid || !policy_ok) {
+            to_close.push_back(p.conn);
+            clients_.erase(it);
+        } else {
+            it->second.identity = std::move(lookup);
+            it->second.last_validated = std::chrono::steady_clock::now();
+        }
+    }
+    for (auto* conn : to_close) {
+        if (conn) {
+            try {
+                conn->close("Session expired or revoked");
+            } catch (...) {
+            }
+        }
+    }
+}
+
+bool WebSocketAdapter::ensureClientSessionValid(crow::websocket::connection& t_conn) {
+    if (!security_manager_) {
+        return true;
+    }
+    std::string token;
+    std::string ip;
+    std::string origin;
+    {
+        std::lock_guard<std::mutex> lk(clients_mutex_);
+        auto it = clients_.find(&t_conn);
+        if (it == clients_.end()) {
+            return false;
+        }
+        if (it->second.bearer_token.empty()) {
+            return true;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (revalidate_interval_s_ > 0 && std::chrono::duration_cast<std::chrono::seconds>(now - it->second.last_validated).count() <
+                                              static_cast<int64_t>(revalidate_interval_s_)) {
+            return true;
+        }
+        token = it->second.bearer_token;
+        ip = it->second.ip;
+        origin = it->second.origin;
+    }
+
+    auto lookup = security_manager_->resolveIdentity(token);
+    const bool invalid =
+        (lookup.status == sgrn::common::IdentityStatus::Invalid || lookup.status == sgrn::common::IdentityStatus::Unavailable);
+    const bool policy_ok = !invalid && !SecurityHelper::authorizeConnection(
+                                           *security_manager_, security::Protocol::WebSocket, ip, std::nullopt, origin, &lookup)
+                                            .hasError();
+
+    {
+        std::lock_guard<std::mutex> lk(clients_mutex_);
+        auto it = clients_.find(&t_conn);
+        if (it == clients_.end()) {
+            return false;
+        }
+        if (!invalid && policy_ok) {
+            it->second.identity = std::move(lookup);
+            it->second.last_validated = std::chrono::steady_clock::now();
+            return true;
+        }
+        clients_.erase(it);
+    }
+    try {
+        t_conn.close("Session expired or revoked");
+    } catch (...) {
+    }
+    return false;
+}
+
+void WebSocketAdapter::logWriteIdentity(
+    const std::string& t_ip, const sgrn::common::IdentityLookup& t_ident, const std::string& t_target) const {
+    const std::string actor = sgrn::common::formatIdentityForLog(&t_ident, t_ip);
+    SGRN_INFO_LOG("[write] {} target={}", actor, t_target);
+    if (write_log_cb_) {
+        write_log_cb_(t_ip, actor + " target=" + t_target);
+    }
+}
+
+void WebSocketAdapter::scheduleRevalidationTick() {
+    if (revalidate_interval_s_ == 0) {
+        return;
+    }
+    auto alive = alive_flag_;
+    auto timer = std::make_shared<asio::steady_timer>(GlobalContext::instance().io_context(), std::chrono::seconds(revalidate_interval_s_));
+    timer->async_wait([this, alive, timer](const asio::error_code& t_ec) {
+        if (t_ec || !alive || !alive->load(std::memory_order_acquire)) {
+            return;
+        }
+        revalidateSessions();
+        scheduleRevalidationTick();
+    });
 }
 
 void WebSocketAdapter::sendText(crow::websocket::connection& t_conn, const std::string& t_payload) {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from "@sgrn/gateway";
   // ReplayControl.svelte — runtime replay pacing for sgrn_replay gateways.
   // SIMULATED DATA ONLY. Talks to /replay/* on the same HTTP listener
   // (see HttpAdapter::registerRoutes). 404 = normal gateway, hide control.
@@ -10,7 +11,7 @@
 
   async function refresh(): Promise<void> {
     try {
-      const r = await fetch("/replay/status");
+      const r = await fetch(api("/replay/status"), { headers: authHeaders() });
       if (r.status === 404) {
         available = false;
         return;
@@ -27,19 +28,27 @@
   }
 
   async function applySpeed(v: number | string): Promise<void> {
-    await fetch("/replay/speed", {
+    await fetch(api("/replay/speed"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify({ speed: v }),
     });
     await refresh();
   }
 
   async function togglePause(): Promise<void> {
-    await fetch(paused ? "/replay/resume" : "/replay/pause", {
+    await fetch(api(paused ? "/replay/resume" : "/replay/pause"), {
       method: "POST",
+      headers: authHeaders(),
     });
     await refresh();
+  }
+
+  function authHeaders(): HeadersInit {
+    const token =
+      sessionStorage.getItem("SGRN-TOKEN") ||
+      localStorage.getItem("SGRN-TOKEN");
+    return token ? { Authorization: `Bearer ${token}` } : {};
   }
 
   setInterval(refresh, 1000);

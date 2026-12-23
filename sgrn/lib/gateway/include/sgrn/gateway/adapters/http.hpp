@@ -106,6 +106,17 @@ public:
         replay_control_ = std::move(t_control);
     }
 
+    /// Optional HMAC-SHA256 secret for `POST /api/identity/webhook` (`user.signout` / `service.signout`).
+    void setWebhookSecret(std::string t_secret) {
+        webhook_secret_ = std::move(t_secret);
+    }
+
+    /// Callback invoked when a token is evicted via webhook (used to close matching WebSocket sessions).
+    using TokenRevokedFn = std::function<void(const std::string& t_token)>;
+    void setTokenRevokedCallback(TokenRevokedFn t_cb) {
+        on_token_revoked_ = std::move(t_cb);
+    }
+
     /// Discrete (TIA-style) tag access for /tags/*. The twin is DB-only, so
     /// tag memory lives wherever a PlcRuntime exists (s7shell bindings hook
     /// these to it); without hookup /tags lists empty and reads 404.
@@ -135,7 +146,10 @@ public:
     }
 
 private:
-    // ── ACL helpers ─────────────────────────────────────────────────────────
+    // ── ACL & Identity helpers ──────────────────────────────────────────────
+    const sgrn::common::IdentityLookup* resolveRequestIdentity(const http::HttpRequest& t_req) const;
+    int authFailureStatus(const http::HttpRequest& t_req) const;
+    void logWriteIdentity(const http::HttpRequest& t_req, const std::string& t_target) const;
     bool isAuthorized(const http::HttpRequest& t_req, std::optional<uint16_t> t_db_number = std::nullopt) const;
     bool isAuthorizedField(
         const http::HttpRequest& t_req, std::optional<uint16_t> t_db_number, const std::string& t_field_path, bool t_is_write) const;
@@ -180,6 +194,8 @@ private:
     void handleGetDbLogs(const http::HttpRequest& t_req, http::HttpResponse& t_res);
     void handleGetEndpoints(const http::HttpRequest& t_req, http::HttpResponse& t_res);
     void handleGetPolicy(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGetIdentityMe(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleIdentityWebhook(const http::HttpRequest& t_req, http::HttpResponse& t_res);
     void registerWebAssets(GatewayApp& t_app);
 
     // ── Replay pacing (sgrn_replay only; 404 when replay_control_ == null) ──
@@ -210,6 +226,8 @@ private:
     BoundRefs refs_;
 
     ReplayControlPtr replay_control_{nullptr};
+    std::string webhook_secret_;
+    TokenRevokedFn on_token_revoked_;
     std::string tls_cert_path_;
     std::string tls_key_path_;
 };

@@ -27,6 +27,7 @@ SGRN_WIRE_CHECK(auth::UserInfo);
 SGRN_WIRE_CHECK(auth::UserSignInResponse);
 SGRN_WIRE_CHECK(auth::AutomatedServiceDetails);
 SGRN_WIRE_CHECK(auth::ServiceSignInResponse);
+SGRN_WIRE_CHECK(auth::IntrospectResponse);
 
 SGRN_WIRE_CHECK(admin::AdminUserEntry);
 SGRN_WIRE_CHECK(admin::ServiceEntry);

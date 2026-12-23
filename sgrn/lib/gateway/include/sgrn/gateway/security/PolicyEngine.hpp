@@ -11,11 +11,13 @@
 //   * Protocol-specific builders (S7Rules, HttpRules, etc.) present a typed API
 //     to AngelScript — each exposes only the predicates valid for that protocol.
 // =============================================================================
+#include <sgrn/common/IdentityPort.hpp>
 #include <sgrn/scripting/ScriptHost.hpp>
 
 #include <sgrn/utils/network.hpp>
 #include <array>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -71,6 +73,15 @@ struct Rule {
     };
     std::vector<FieldRule> field_rules;
 
+    // --- Identity predicates (Phase 1 Unified Identity) ---
+    bool require_auth{false};
+    std::optional<int32_t> require_user_id;
+    std::vector<std::string> allow_organisations;
+    std::vector<std::string> allow_domains;
+    std::optional<int32_t> min_admin_level;
+    std::vector<std::string> allow_actor_types;
+    std::string as_predicate; // optional AngelScript bool fn()
+
     // --- Action ---
     bool allow{true}; // true = ALLOW, false = DENY
 
@@ -89,6 +100,8 @@ struct RequestContext {
     std::string_view opc_session_name;            // OPC-UA session name
     std::string_view field_path;                  // empty for whole-DB ops
     bool is_write{false};                         // read vs write
+    const sgrn::common::ResolvedIdentity* identity{nullptr};
+    sgrn::common::IdentityStatus identity_status{sgrn::common::IdentityStatus::Anonymous};
 
     // LIFETIME CONTRACT: RequestContext is a transient view structure and MUST NOT
     // outlive the synchronous authorize() call stack frame.
@@ -98,11 +111,13 @@ struct RequestContext {
 
 class RuleTable {
 public:
+    using PredicateEvalFn = std::function<bool(const std::string& t_fn_name, const RequestContext& t_ctx)>;
+
     void addRule(Rule t_r);
     void clear();
 
     /// Returns true if request is authorized. Deny-by-default.
-    bool authorize(const RequestContext& t_ctx) const;
+    bool authorize(const RequestContext& t_ctx, const PredicateEvalFn& t_eval = {}) const;
 
     std::size_t size() const {
         std::size_t total = 0;
@@ -150,6 +165,13 @@ public:
     PolicyBuilder* allowFieldReadArray(CScriptArray* tp_patterns);
     PolicyBuilder* denyFieldWrite(const std::string& t_pattern);
     PolicyBuilder* denyFieldWriteArray(CScriptArray* tp_patterns);
+    PolicyBuilder* requireAuth();
+    PolicyBuilder* allowUserId(int t_user_id);
+    PolicyBuilder* allowOrg(const std::string& t_org);
+    PolicyBuilder* allowDomain(const std::string& t_domain);
+    PolicyBuilder* minAdminLevel(int t_level);
+    PolicyBuilder* allowActorType(const std::string& t_actor_type);
+    PolicyBuilder* when(const std::string& t_fn_name);
     void commit(bool t_allow_action = true);
 
     // ref-counting for AS
@@ -172,6 +194,8 @@ private:
 
 class PolicyEngine {
 public:
+    struct CompiledPolicy;
+
     PolicyEngine();
     ~PolicyEngine() = default;
 
@@ -182,7 +206,10 @@ public:
     /// Thread-safe: replaces table atomically via swap.
     sgrn::Result<void> loadScript(const std::string& t_path);
 
-    /// Authorize a request. Wait-free read path.
+    /// Compile and activate a policy script from an in-memory string (useful for tests).
+    sgrn::Result<void> loadScriptFromString(const std::string& t_code, const std::string& t_section = "inline");
+
+    /// Authorize a request. Wait-free read path for static RuleTable rules.
     bool authorize(const RequestContext& t_ctx) const;
 
     std::size_t ruleCount() const;
@@ -191,7 +218,7 @@ public:
     std::string policyToJson() const;
 
 private:
-    std::atomic<std::shared_ptr<const RuleTable>> active_table_;
+    std::atomic<std::shared_ptr<const CompiledPolicy>> active_policy_;
 };
 
 /// Register all PolicyEngine AS types into an existing ScriptHost.

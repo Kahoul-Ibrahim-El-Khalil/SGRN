@@ -29,6 +29,11 @@ using ::sgrn::datastore::services::search::IndexedDocumentContent;
 using ::sgrn::datastore::services::search::SearchActor;
 using ::sgrn::datastore::services::search::SearchQuery;
 using ::sgrn::datastore::services::search::SearchResponse;
+using ::sgrn::datastore::services::search::SemanticChunkContent;
+
+struct BatchChunkRequest {
+    std::vector<int64_t> chunk_ids;
+};
 
 namespace
 {
@@ -188,6 +193,7 @@ Task<HttpResponsePtr> SearchApiHandler::handleSearch(HttpRequestPtr tsp_req) {
     q.file_id = parseIntParam<int64_t>(tsp_req, "file_id");
     q.extension = tsp_req->getOptionalParameter<std::string>("extension");
     q.mode = tsp_req->getOptionalParameter<std::string>("mode").value_or("fts");
+    q.embedding = tsp_req->getOptionalParameter<std::string>("embedding");
     if (std::optional<int32_t> lim = parseIntParam<int32_t>(tsp_req, "limit")) {
         q.limit = *lim;
     }
@@ -260,6 +266,31 @@ Task<HttpResponsePtr> SearchApiHandler::handleGetDocument(HttpRequestPtr tsp_req
         CO_RETURN_IF(
             !audited, createTypedResponse(BackendErrorResponse{"Audit log unavailable; export withheld", k500InternalServerError}));
     }
+    co_return createTypedResponse(res.value(), negotiateFormat(tsp_req));
+}
+
+Task<HttpResponsePtr> SearchApiHandler::handleGetChunk(HttpRequestPtr tsp_req) {
+    std::optional<SearchActor> actor_opt = extractActor(tsp_req);
+    CO_RETURN_IF(!actor_opt.has_value(), createTypedResponse(BackendErrorResponse{"No valid hydrated session found", k401Unauthorized}));
+    std::optional<int64_t> chunk_id = parseIntParam<int64_t>(tsp_req, "chunk_id");
+    CO_RETURN_IF(!chunk_id || *chunk_id <= 0, createTypedResponse(BackendErrorResponse{"Missing or invalid 'chunk_id'", k400BadRequest}));
+    Result<SemanticChunkContent, BackendError> res = co_await search_service_.getSemanticChunk(*actor_opt, *chunk_id);
+    CO_RETURN_IF(res.hasError(), createTypedResponse(BackendErrorResponse{res.error()}));
+    co_return createTypedResponse(res.value(), negotiateFormat(tsp_req));
+}
+
+Task<HttpResponsePtr> SearchApiHandler::handleGetChunks(HttpRequestPtr tsp_req) {
+    std::optional<SearchActor> actor_opt = extractActor(tsp_req);
+    CO_RETURN_IF(!actor_opt.has_value(), createTypedResponse(BackendErrorResponse{"No valid hydrated session found", k401Unauthorized}));
+    BatchChunkRequest request;
+    if (tsp_req->body().empty() || glz::read_json(request, tsp_req->body()))
+        co_return createTypedResponse(BackendErrorResponse{"Invalid JSON chunk batch request", k400BadRequest});
+    std::sort(request.chunk_ids.begin(), request.chunk_ids.end());
+    request.chunk_ids.erase(std::unique(request.chunk_ids.begin(), request.chunk_ids.end()), request.chunk_ids.end());
+    CO_RETURN_IF(request.chunk_ids.empty() || request.chunk_ids.size() > 64,
+        createTypedResponse(BackendErrorResponse{"chunk_ids must contain between 1 and 64 ids", k400BadRequest}));
+    Result<std::vector<SemanticChunkContent>, BackendError> res = co_await search_service_.getSemanticChunks(*actor_opt, request.chunk_ids);
+    CO_RETURN_IF(res.hasError(), createTypedResponse(BackendErrorResponse{res.error()}));
     co_return createTypedResponse(res.value(), negotiateFormat(tsp_req));
 }
 

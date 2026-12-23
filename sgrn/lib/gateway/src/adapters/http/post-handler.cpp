@@ -566,7 +566,7 @@ void HttpAdapter::handlePostMultiDb(const http::HttpRequest& request, http::Http
                     return;
 
                 if (!isAuthorizedField(request, db_num, leaf_path, true)) {
-                    response.status = 403;
+                    response.status = authFailureStatus(request);
                     response.set_content(fmt::format(R"({{"error":"Forbidden: IP {} is not authorised to write path '{}' in DB{}"}})",
                                              client_ip, leaf_path, db_num),
                         "application/json");
@@ -614,6 +614,8 @@ void HttpAdapter::handlePostMultiDb(const http::HttpRequest& request, http::Http
 
     memory.processor()->processCommands();
 
+    logWriteIdentity(request, fmt::format("/data/multi_db({} fields)", written));
+
     response.status = 200;
 
     response.set_content(fmt::format(R"({{"fields_written":{}}})", written), "application/json");
@@ -660,7 +662,7 @@ void HttpAdapter::handlePostStructArrayElement(const http::HttpRequest& request,
     }
 
     if (!isAuthorizedField(request, db_num, field_path, true)) {
-        response.status = 403;
+        response.status = authFailureStatus(request);
 
         response.set_content(fmt::format(R"({{"error":"Forbidden: Not authorised to write path '{}'"}})", field_path), "application/json");
 
@@ -753,6 +755,8 @@ void HttpAdapter::handlePostStructArrayElement(const http::HttpRequest& request,
 
     memory.processor()->processCommands();
 
+    logWriteIdentity(request, fmt::format("/data/{}", url_path));
+
     // Read back the element for response
     sgrn::json::dom::Document updated_array_doc;
     updated_array_doc.parse(new_array_json.c_str());
@@ -793,7 +797,7 @@ void HttpAdapter::handlePostScalarArrayElement(const http::HttpRequest& request,
     }
 
     if (!isAuthorizedField(request, db_num, field_path, true)) {
-        response.status = 403;
+        response.status = authFailureStatus(request);
 
         response.set_content(fmt::format(R"({{"error":"Forbidden: Not authorised to write path '{}'"}})", field_path), "application/json");
 
@@ -848,6 +852,8 @@ void HttpAdapter::handlePostScalarArrayElement(const http::HttpRequest& request,
     }
 
     memory.processor()->processCommands();
+
+    logWriteIdentity(request, fmt::format("/data/{}", url_path));
 
     response.status = 200;
 
@@ -910,7 +916,7 @@ void HttpAdapter::handlePostLeafField(const http::HttpRequest& request, http::Ht
 
     for (const auto& [path, value] : leaves) {
         if (!isAuthorizedField(request, db_num, path, true)) {
-            response.status = 403;
+            response.status = authFailureStatus(request);
 
             response.set_content(fmt::format(R"({{"error":"Forbidden: Not authorised to write path '{}'"}})", path), "application/json");
 
@@ -950,6 +956,8 @@ void HttpAdapter::handlePostLeafField(const http::HttpRequest& request, http::Ht
     // -------------------------------------------------------------------------
 
     memory.processor()->processCommands();
+
+    logWriteIdentity(request, fmt::format("/data/{}", url_path.empty() ? std::to_string(db_num) : url_path));
 
     std::string current_value;
 

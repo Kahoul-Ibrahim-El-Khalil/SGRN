@@ -13,7 +13,9 @@ const config = {
     mdsvex({
       extensions: [".md"],
       layout: {
-        _: path.resolve(__dirname, "src/layouts/DocsLayout.svelte").replace(/\\/g, "/"),
+        _: path
+          .resolve(__dirname, "src/layouts/DocsLayout.svelte")
+          .replace(/\\/g, "/"),
       },
     }),
   ],

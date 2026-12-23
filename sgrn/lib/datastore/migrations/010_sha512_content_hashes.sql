@@ -250,7 +250,10 @@ begin
   where f.id = p_file_id;
   v_prev_id := v_prev.id;
 
-  if v_prev_id is not null and v_prev.content_sha512 = p_content_sha512 then
+  if v_prev_id is not null
+     and v_prev.content_sha512 = p_content_sha512
+     and v_prev.is_encrypted = p_is_encrypted
+     and v_prev.key_id is not distinct from p_key_id then
     return query select v_prev.id, v_prev.version_no, v_prev.id, false;
     return;
   end if;

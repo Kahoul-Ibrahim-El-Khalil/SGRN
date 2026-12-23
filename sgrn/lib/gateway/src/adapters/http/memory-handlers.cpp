@@ -233,7 +233,7 @@ void HttpAdapter::handleGetMemoryBinary(const http::HttpRequest& t_req, http::Ht
     // IP ACL check
     const std::string& client_ip = t_req.remote_ip;
     if (!isAuthorized(t_req, db_num)) {
-        t_res.status = 403;
+        t_res.status = authFailureStatus(t_req);
         t_res.set_content(fmt::format(R"({{"error":"IP {} is not authorised to read DB{}"}})", client_ip, db_num), "application/json");
         return;
     }
@@ -281,7 +281,7 @@ void HttpAdapter::handlePutMemoryBinary(const http::HttpRequest& t_req, http::Ht
     // IP ACL check
     const std::string& client_ip = t_req.remote_ip;
     if (!isAuthorized(t_req, db_num)) {
-        t_res.status = 403;
+        t_res.status = authFailureStatus(t_req);
         t_res.set_content(fmt::format(R"({{"error":"IP {} is not authorised to write DB{}"}})", client_ip, db_num), "application/json");
         return;
     }
@@ -293,6 +293,8 @@ void HttpAdapter::handlePutMemoryBinary(const http::HttpRequest& t_req, http::Ht
         t_res.set_content(fmt::format(R"({{"error":"{}"}})", r.error()), "application/json");
         return;
     }
+
+    logWriteIdentity(t_req, fmt::format("/memory/db/{}/offset/{}/size/{}", db_num, offset, size));
 
     // Echo written bytes (S7 semantics: confirm write)
     t_res.set_content(reinterpret_cast<const char*>(p_payload), size, "application/octet-stream");
@@ -364,7 +366,7 @@ void HttpAdapter::handlePutMemoryBatch(const http::HttpRequest& t_req, http::Htt
         // IP ACL check
         const std::string& client_ip = t_req.remote_ip;
         if (!isAuthorized(t_req, db_num)) {
-            t_res.status = 403;
+            t_res.status = authFailureStatus(t_req);
             t_res.set_content(fmt::format(R"({{"error":"IP {} is not authorised to write DB{}"}})", client_ip, db_num), "application/json");
             return;
         }
@@ -410,6 +412,8 @@ void HttpAdapter::handlePutMemoryBatch(const http::HttpRequest& t_req, http::Htt
 
         response.pushBack(res_item, alloc);
     }
+
+    logWriteIdentity(t_req, fmt::format("/memory/batch({} spans)", write_spans.size()));
 
     t_res.status = 200;
     t_res.set_content(sgrn::utils::json::serializeCompact(response), "application/json");

@@ -1,5 +1,6 @@
 #include <sgrn/gateway/adapters/rate-limit.hpp>
 #include <sgrn/gateway/gateway.hpp>
+#include <sgrn/gateway/security/DatastoreIdentityProvider.hpp>
 
 #include <sgrn/scl/schema/SchemaSerializer.hpp>
 #include <algorithm>
@@ -175,6 +176,17 @@ Result<void, std::string> GatewayApplication::initSecurity() {
     security_manager_->setPolicy(config_.security_policy);
     for (const auto& [db, ip] : config_.db_acls) {
         security_manager_->setAllowedIp(db, ip);
+    }
+
+    if (sgrn::utils::strings::toLower(config_.identity.provider) == "datastore") {
+        config::IdentityConfig id_cfg = config_.identity;
+        if (id_cfg.datastore_url.empty() && config_.datastore.has_value()) {
+            id_cfg.datastore_url = config_.datastore->url;
+        }
+        security_manager_->setIdentityProvider(std::make_shared<security::DatastoreIdentityProvider>(std::move(id_cfg)));
+        SGRN_INFO_LOG("Identity provider: datastore (unreachable_policy={})", config_.identity.unreachable_policy);
+    } else {
+        SGRN_INFO_LOG("Identity provider: local");
     }
     return {};
 }
@@ -534,6 +546,9 @@ Result<void, std::string> GatewayApplication::startAdapters() {
                 config_.http->rate_limit_max_requests, config_.http->rate_limit_window_s);
             auto vmap = modbus_adapter_ ? &modbus_adapter_->virtualMap() : nullptr;
             http_adapter_->configure(symbolic_store_, server_, node_db_, security_manager_, vmap);
+            if (!config_.identity.webhook_secret.empty()) {
+                http_adapter_->setWebhookSecret(config_.identity.webhook_secret);
+            }
             if (replay_control_)
                 http_adapter_->setReplayControl(replay_control_);
             http_adapter_->registerRoutes(northbound_server_.app());
@@ -542,6 +557,19 @@ Result<void, std::string> GatewayApplication::startAdapters() {
         if (config_.websocket.has_value()) {
             ws_facade_.emplace();
             ws_facade_->setLeafDictionary(leaf_dict_);
+            ws_facade_->setRevalidateIntervalSeconds(config_.identity.ws_revalidate_interval_s);
+            if (node_db_) {
+                auto db_ptr = node_db_;
+                ws_facade_->setWriteLogCallback(
+                    [db_ptr](const std::string& t_ip, const std::string& t_details) { (void)db_ptr->logEvent("write", t_ip, t_details); });
+            }
+            if (http_adapter_) {
+                http_adapter_->setTokenRevokedCallback([this](const std::string& t_token) {
+                    if (ws_facade_) {
+                        ws_facade_->evictToken(t_token);
+                    }
+                });
+            }
             // Seed every connecting client with the current full plant state
             // (which includes the state recovered from disk at boot), so the
             // WebSocket stream reclaims the twin's initial state instead of

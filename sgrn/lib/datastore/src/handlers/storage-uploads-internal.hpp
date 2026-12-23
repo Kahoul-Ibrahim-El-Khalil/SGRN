@@ -128,6 +128,9 @@ struct DomainEncryptionPolicyRow {
 struct UploadMimeStatusRow {
     std::string mime_type;
     std::string status;
+    int64_t total_size{0};
+    int64_t chunk_size{0};
+    int32_t total_chunks{0};
 };
 
 struct UploadSessionCompletionRow {
@@ -166,7 +169,8 @@ static constexpr char kUploadUserQuotaQuery[] =
     "SELECT storage_limit, total_real_size, max_file_size_mb, preferred_chunk_size_mb FROM core.users WHERE id = $1";
 static constexpr char kDomainEncryptionPolicyQuery[] = "SELECT encryption_policy FROM core.domains WHERE name = $1 AND organisation = $2";
 static constexpr char kUploadMimeStatusQuery[] =
-    "SELECT mime_type, status FROM storage.upload_sessions WHERE id = $1 AND (user_id = $2 OR automated_service_id = $3)";
+    "SELECT mime_type, status, total_size, chunk_size, total_chunks FROM storage.upload_sessions "
+    "WHERE id = $1 AND (user_id = $2 OR automated_service_id = $3)";
 static constexpr char kUploadStatusQuery[] =
     "SELECT filename, target_path, total_size, chunk_size, total_chunks, uploaded_chunks_count, status "
     "FROM storage.upload_sessions WHERE id = $1 AND (user_id = $2 OR automated_service_id = $3)";

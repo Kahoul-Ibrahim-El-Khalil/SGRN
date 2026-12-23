@@ -99,7 +99,7 @@ inline std::string collapseWhitespace(std::string_view t_str) {
  * @brief Normalize a name: trim, collapse multiple internal spaces, and convert to uppercase.
  *        Example: "  kahoul   ibrahim el-khalil  " -> "KAHOUL IBRAHIM EL-KHALIL"
  */
-inline std::string normalizeName(std::string t_str) {
+inline std::string normalizeName(const std::string& t_str) {
     return toUpper(collapseWhitespace(t_str));
 }
 

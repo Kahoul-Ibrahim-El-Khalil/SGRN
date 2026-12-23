@@ -34,4 +34,4 @@ pg_dump -Fc -U sgrn_datastore -d sgrn -f /var/backups/sgrn_$(date +%F).dump
 sgrn_datastore --backup --config /etc/sgrn/sgrn.json
 ```
 
-After restoring to a host, always run `sgrn_datastore --verify --config /etc/sgrn/sgrn.json` before starting the service.
+After restoring to a host, always run `sgrn_datastore --verify-install --allow-insecure` before starting the service.

@@ -152,9 +152,9 @@ Task<Result<std::string, BackendError>> loadFullVersionBytes(DbClientPtr t_db, S
 Task<Result<std::string, BackendError>> loadVersionContent(
     DbClientPtr t_db, S3Client* t_s3, const std::string& t_bucket, int64_t t_version_id) {
     try {
-        drogon::orm::Result plan = co_await t_db->execSqlCoro(
-            "SELECT step, version_id, storage_kind, delta_object_key, delta_is_encrypted, delta_key_id, original_size, content_sha512 "
-            "FROM storage.version_plan($1)",
+        drogon::orm::Result plan = co_await t_db->execSqlCoro("SELECT step, version_id, storage_kind, delta_object_key, delta_hash, "
+                                                              "delta_is_encrypted, delta_key_id, original_size, content_sha512 "
+                                                              "FROM storage.version_plan($1)",
             t_version_id);
         if (plan.empty()) {
             co_return BackendError(BackendErrorKind::Runtime, "Version not found");
@@ -173,6 +173,9 @@ Task<Result<std::string, BackendError>> loadVersionContent(
 
         std::string content = std::move(cur.value());
 
+        CO_RETURN_IF(sha512Hex(content) != plan[0]["content_sha512"].as<std::string>(),
+            BackendError(BackendErrorKind::Runtime, "Base version integrity check failed"));
+
         for (size_t i = 0; i + 1 < plan.size(); ++i) {
             Result<std::string, BackendError> blob =
                 co_await t_s3->getObjectContent(t_bucket, plan[i]["delta_object_key"].as<std::string>());
@@ -180,6 +183,8 @@ Task<Result<std::string, BackendError>> loadVersionContent(
                 co_return BackendError(BackendErrorKind::Runtime, "Failed to read delta from storage");
             }
             std::string delta = *blob;
+            CO_RETURN_IF(sha512Hex(delta) != plan[i]["delta_hash"].as<std::string>(),
+                BackendError(BackendErrorKind::Runtime, "Delta integrity check failed"));
             if (plan[i]["delta_is_encrypted"].as<bool>()) {
                 Result<std::string, BackendError> dec = decryptWithKey(delta, plan[i]["delta_key_id"].as<std::string>());
                 if (dec.hasError()) {
@@ -197,11 +202,8 @@ Task<Result<std::string, BackendError>> loadVersionContent(
             content = std::move(next);
         }
 
-        if (plan.size() > 1) { // integrity check whenever at least one delta was applied
-            const std::string want = plan[plan.size() - 1]["content_sha512"].as<std::string>();
-
-            CO_RETURN_IF(sha512Hex(content) != want, BackendError(BackendErrorKind::Runtime, "Version integrity check failed"));
-        }
+        const std::string want = plan[plan.size() - 1]["content_sha512"].as<std::string>();
+        CO_RETURN_IF(sha512Hex(content) != want, BackendError(BackendErrorKind::Runtime, "Version integrity check failed"));
         co_return content;
     } catch (const std::exception& ex) {
         co_return BackendError(BackendErrorKind::Database, ex.what());
@@ -242,6 +244,7 @@ Task<void> deleteBlobsIfRowGone(DbClientPtr t_db, S3Client* t_s3, const std::str
     if (del_res.hasError()) {
         SGRN_WARN("StorageVersioning", "Blob cleanup failed for bucket '{}': {}", t_bucket, del_res.error().message);
     }
+    co_return;
 }
 
 // Returns true when a delta was stored, false when the version was kept full.
@@ -304,25 +307,16 @@ Task<Result<versioning::DeltaStorageStatus, BackendError>> compactVersion(
 
         CO_RETURN_IF(result.hasError(), BackendError(BackendErrorKind::Runtime, "Delta generation failed: " + result.error()));
 
-        // Not worth it (already-compressed / unrelated content): keep the full copy.
-        // Compare against the bytes the full version actually occupies, not the
-        // logical size: a delta that only beats the uncompressed target can
-        // still be larger than the compressed object that would replace it.
-        const drogon::orm::Field stored_size_json = meta[0]["stored_size"];
-        const uint64_t stored_size = stored_size_json.isNull() ? 0 : static_cast<uint64_t>(stored_size_json.as<int64_t>());
-        const uint64_t full_size = stored_size > 0 ? stored_size : static_cast<uint64_t>(target.value().size());
-        if (static_cast<uint64_t>(delta.size()) * 100 > full_size * (100 - t_cfg.delta_min_saving_pct)) {
-            co_await keep_full();
-            co_return DeltaStorageStatus::DeltaWasNotStored;
-        }
         // Prove the delta round-trips BEFORE the full copy is released.
         std::string rebuilt;
 
         const Result<void, std::string> result_delta = co_await drogon::queueInLoopCoro<Result<void, std::string>>(
             compactorLoop(), [&] { return delta::applyDelta(base.value(), delta, target.value().size(), rebuilt); });
 
-        CO_RETURN_IF(result_delta.hasError() || sha512Hex(rebuilt) != target_sha,
-            BackendError(BackendErrorKind::Runtime, "Delta verification failed: " + result_delta.error()));
+        CO_RETURN_IF(
+            result_delta.hasError(), BackendError(BackendErrorKind::Runtime, "Delta verification failed: " + result_delta.error()));
+        CO_RETURN_IF(sha512Hex(rebuilt) != target_sha,
+            BackendError(BackendErrorKind::Runtime, "Delta verification failed: reconstructed content hash mismatch"));
 
         const int64_t plain_delta_size = static_cast<int64_t>(delta.size());
 
@@ -334,6 +328,16 @@ Task<Result<versioning::DeltaStorageStatus, BackendError>> compactVersion(
             CO_IF_ERROR_PROPAGATE(sealed);
 
             blob = std::move(sealed.value());
+        }
+
+        // Compare after encryption because encryption framing/authentication
+        // overhead is part of the stored delta size.
+        const drogon::orm::Field stored_size_json = meta[0]["stored_size"];
+        const uint64_t stored_size = stored_size_json.isNull() ? 0 : static_cast<uint64_t>(stored_size_json.as<int64_t>());
+        const uint64_t full_size = stored_size > 0 ? stored_size : static_cast<uint64_t>(target.value().size());
+        if (static_cast<uint64_t>(blob.size()) * 100 > full_size * (100 - t_cfg.delta_min_saving_pct)) {
+            co_await keep_full();
+            co_return DeltaStorageStatus::DeltaWasNotStored;
         }
         const std::string blob_sha = sha512Hex(blob);
         const std::string blob_key = fmt::format("deltas/{}/{}-{}", file_id, t_target_id, blob_sha.substr(0, 16));
@@ -493,6 +497,8 @@ Task<Result<RestoreResult, BackendError>> restoreVersion(StorageService& t_svc, 
             CO_RETURN_ERROR_IF(!ks, BackendError(BackendErrorKind::Runtime, "Key store unavailable"));
 
             obj_key = "enc/restore-" + drogon::utils::getUuid() + "/0";
+            // CO_RETURN_ERROR_IF above guarantees ks is non-null; cppcheck does not model coroutine early exits.
+            // cppcheck-suppress nullPointerRedundantCheck
             Result<sgrn::utils::crypto::KeyRecord> pending = ks->createPending(obj_key);
 
             CO_RETURN_ERROR_IF(pending.hasError(), BackendError(BackendErrorKind::Runtime, "Failed to create key"));

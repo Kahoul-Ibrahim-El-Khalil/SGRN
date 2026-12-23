@@ -2,6 +2,7 @@
 
 #include <sgrn/gateway/config/datastore.hpp>
 #include <sgrn/gateway/config/http.hpp>
+#include <sgrn/gateway/config/identity.hpp>
 #include <sgrn/gateway/config/opcua.hpp>
 #include <sgrn/gateway/config/persistence.hpp>
 #include <sgrn/gateway/config/s7.hpp>
@@ -77,6 +78,7 @@ struct GatewayConfig {
     std::optional<EthernetIpConfig> ethernetip;
 
     PersistenceConfig persistence;
+    IdentityConfig identity;
 
     ::sgrn::scl::SecurityPolicy security_policy{::sgrn::scl::SecurityPolicy::Relaxed};
     std::string security_script{""};

@@ -55,11 +55,103 @@ def deploySystemd(root: Path):
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
-        for svc in src_dir.glob("*.service"):
-            content = svc.read_text().replace(f"User={TEMPLATE_USER}", f"User={user}").replace(f"Group={TEMPLATE_USER}", f"Group={user}").replace(TEMPLATE_HOME, home)
+        data_dir = Path.home() / ".local" / "share" / "sgrn"
+        for svc in [*src_dir.glob("*.service"), *src_dir.glob("*.timer")]:
+            content = (svc.read_text()
+                       .replace(f"User={TEMPLATE_USER}", f"User={user}")
+                       .replace(f"Group={TEMPLATE_USER}", f"Group={user}")
+                       .replace(TEMPLATE_HOME, home)
+                       .replace("${SGRN_USER}", user)
+                       .replace("${SGRN_DATA_DIR}", str(data_dir)))
             processed_svc = tmp_path / svc.name; processed_svc.write_text(content)
             run(["sudo", "cp", str(processed_svc), str(dst_dir / svc.name)], label=f"deploy {svc.name}")
     run(["sudo", "systemctl", "daemon-reload"], label="daemon-reload")
+
+def deployPrompt(root: Path, data_dir: Path | None = None):
+    """Install the optional prompt runtime and its Python-served dashboard.
+
+    The prompt process is deliberately not a dependency of datastore. This
+    helper is part of the platform deployment flow, while the prompt unit can
+    still be omitted with ``--no-prompt`` or managed independently.
+    """
+    data_dir = data_dir or (Path.home() / ".local" / "share" / "sgrn")
+    install = root / "scripts" / "install_prompt.py"
+    install_dashboard = root / "scripts" / "install_prompt_dashboard.py"
+    if not install.exists() or not install_dashboard.exists():
+        raise FileNotFoundError("prompt installation scripts are missing")
+
+    run([sys.executable, str(install), "--data-dir", str(data_dir)], label="install prompt runtime")
+    run([sys.executable, str(install_dashboard), "--data-dir", str(data_dir)], label="install prompt dashboard")
+
+    # The datastore's embedded config generator is the authoritative systemd
+    # installer. For this legacy deployment helper, install the same unit so
+    # both deployment paths produce the same service set.
+    unit = root / "sgrn" / "lib" / "datastore" / "configs" / "systemd" / "SGRN-prompt.service"
+    if unit.exists():
+        user, home = getCurrentUser(), getCurrentHome()
+        content = unit.read_text().replace("${SGRN_USER}", user).replace("${SGRN_USER_HOME}", home).replace("${SGRN_DATA_DIR}", str(data_dir))
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            staged = Path(tmp_dir) / unit.name
+            staged.write_text(content)
+            run(["sudo", "cp", str(staged), "/etc/systemd/system/" + unit.name], label="deploy SGRN-prompt.service")
+        run(["sudo", "systemctl", "daemon-reload"], label="daemon-reload")
+        run(["sudo", "systemctl", "enable", "--now", unit.name], label="enable SGRN-prompt.service")
+
+def deployPlatform(root: Path, data_dir: Path | None = None):
+    data_dir = data_dir or (Path.home() / ".local" / "share" / "sgrn")
+    run([sys.executable, str(root / "scripts" / "install_platform.py"), "--data-dir", str(data_dir)], label="install platform runtime")
+    run([sys.executable, str(root / "scripts" / "install_platform_dashboard.py"), "--data-dir", str(data_dir)], label="install platform dashboard")
+    deployPrompt(root, data_dir)
+    run([sys.executable, str(root / "scripts" / "install_semantic_indexer.py"), "--data-dir", str(data_dir)], label="install semantic indexer")
+    run([sys.executable, str(root / "scripts" / "provision_models.py"), "--data-dir", str(data_dir)], label="provision runtime models")
+    unit = root / "sgrn/lib/datastore/configs/systemd/SGRN-platform.service"
+    user, home = getCurrentUser(), getCurrentHome()
+    content = unit.read_text().replace("${SGRN_USER}", user).replace("${SGRN_USER_HOME}", home).replace("${SGRN_DATA_DIR}", str(data_dir))
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        staged = Path(tmp_dir) / unit.name; staged.write_text(content)
+        run(["sudo", "cp", str(staged), "/etc/systemd/system/" + unit.name], label="deploy SGRN-platform.service")
+    control_unit = root / "sgrn/lib/datastore/configs/systemd/SGRN-platform-control.service"
+    if control_unit.exists():
+        control_content = (control_unit.read_text()
+                           .replace("${SGRN_USER}", user)
+                           .replace("${SGRN_USER_HOME}", home)
+                           .replace("${SGRN_DATA_DIR}", str(data_dir)))
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            staged = Path(tmp_dir) / control_unit.name; staged.write_text(control_content)
+            run(["sudo", "cp", str(staged), "/etc/systemd/system/" + control_unit.name], label="deploy SGRN-platform-control.service")
+    # Install the gateway supervisor alongside the platform control plane. The
+    # unit is conditional on a gateway.json, so platform-only deployments stay
+    # healthy until an operator provisions a gateway profile.
+    gateway_unit = root / "sgrn/lib/datastore/configs/systemd/SGRN-gateway.service"
+    if gateway_unit.exists():
+        gateway_content = (gateway_unit.read_text()
+                           .replace("${SGRN_USER}", user)
+                           .replace("${SGRN_USER_HOME}", home)
+                           .replace("${SGRN_DATA_DIR}", str(data_dir)))
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            staged = Path(tmp_dir) / gateway_unit.name; staged.write_text(gateway_content)
+            run(["sudo", "cp", str(staged), "/etc/systemd/system/" + gateway_unit.name], label="deploy SGRN-gateway.service")
+    sudoers = root / "sgrn/lib/datastore/configs/sudoers.d/SGRN-platform"
+    if sudoers.exists():
+        content = sudoers.read_text().replace("__SGRN_USER__", user)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            staged = Path(tmp_dir) / sudoers.name
+            staged.write_text(content)
+            staged.chmod(0o440)
+            run(["sudo", "cp", str(staged), "/etc/sudoers.d/" + sudoers.name], label="deploy SGRN platform service policy")
+    run(["sudo", "systemctl", "daemon-reload"], label="daemon-reload")
+    run(["sudo", "systemctl", "enable", "--now", unit.name], label="enable SGRN-platform.service")
+    semantic_timer = root / "sgrn/lib/datastore/configs/systemd/SGRN-semantic-index.timer"
+    semantic_service = root / "sgrn/lib/datastore/configs/systemd/SGRN-semantic-index.service"
+    if semantic_timer.exists() and semantic_service.exists():
+        user = getCurrentUser()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            for source in (semantic_service, semantic_timer):
+                staged = Path(tmp_dir) / source.name
+                staged.write_text(source.read_text().replace("${SGRN_USER}", user).replace("${SGRN_DATA_DIR}", str(data_dir)))
+                run(["sudo", "cp", str(staged), "/etc/systemd/system/" + staged.name], label=f"deploy {source.name}")
+        run(["sudo", "systemctl", "daemon-reload"], label="reload semantic timer")
+        run(["sudo", "systemctl", "enable", "--now", semantic_timer.name], label="enable semantic timer")
 
 def ensureGarage(root: Path) -> bool:
     """Check the prebuilt `garage` binary is on PATH (https://garagehq.deuxfleurs.fr,

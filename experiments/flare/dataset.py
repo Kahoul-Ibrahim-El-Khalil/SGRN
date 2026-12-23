@@ -39,7 +39,10 @@ from pathlib import Path
 from typing import Tuple
 
 import numpy as np
-import pandas as pd
+try:
+    import pandas as pd
+except ImportError:  # optional [ml] extra; tests without it skip pandas cases
+    pd = None
 
 from config_loader import loadConfig, getConfigPath, getWindowRows
 
@@ -220,6 +223,9 @@ def resolveModelDir(model_dir: Path) -> Path:
 
 def loadDatasetDf(csv_path: Path, features: Optional[list[str]] = None,
                     fillLimit: Optional[int] = 5) -> Tuple[pd.DataFrame, pd.Series]:
+    csv_path = Path(csv_path)
+    if not csv_path.is_file():
+        raise FileNotFoundError(f"Dataset CSV not found: {csv_path}")
     df = pd.read_csv(csv_path)
     # Drop startup empty frame (row 0)
     df = df.iloc[1:].reset_index(drop=True)

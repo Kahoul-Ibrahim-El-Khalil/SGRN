@@ -1,0 +1,21 @@
+// PC-01 edge-computer monitoring scenario.
+// This is a read-only telemetry asset for development and demonstrations.
+
+DATA_BLOCK "PCStatus" DB 1
+VAR
+    cpu_util_pct       : Real #UNIT("%");
+    load_1m            : Real #UNIT("load");
+    memory_util_pct    : Real #UNIT("%");
+    disk_util_pct      : Real #UNIT("%");
+    disk_read_mb_s     : Real #UNIT("MB/s");
+    disk_write_mb_s    : Real #UNIT("MB/s");
+    network_rx_mb_s    : Real #UNIT("MB/s");
+    network_tx_mb_s    : Real #UNIT("MB/s");
+    process_count      : UDInt;
+    uptime_s           : UDInt #UNIT("s");
+    temperature_c      : Real #UNIT("degC");
+    temperature_valid  : Bool;
+    collector_healthy  : Bool;
+    sample_sequence    : UDInt;
+END_VAR
+END_DATA_BLOCK

@@ -202,6 +202,10 @@ const std::vector<FieldSpec>& systemConfigSchema() {
         {"custom_config.rate_limiting.upload_endpoint_limit", FieldType::UInt, true, "Rate limiting", "Upload limit", 1, 1000000},
         {"custom_config.rate_limiting.upload_endpoint_window_s", FieldType::UInt, true, "Rate limiting", "Upload window (s)", 1, 3600},
         {"custom_config.rate_limiting.burst_allowance", FieldType::UInt, true, "Rate limiting", "Burst allowance", 0, 10000},
+        // --- Authentication protection (hot via config holder) ---
+        {"custom_config.auth_protection.max_failures", FieldType::UInt, true, "Authentication", "Failures before lockout", 1, 1000},
+        {"custom_config.auth_protection.lockout_minutes", FieldType::UInt, true, "Authentication", "Initial lockout (minutes)", 1, 1440},
+        {"custom_config.auth_protection.exponential_backoff", FieldType::Bool, true, "Authentication", "Exponential lockout backoff"},
         // --- Server (app.*): restart (drogon listeners are immutable at runtime) ---
         {"app.client_max_body_size", FieldType::UInt, false, "Server", "Max request body (bytes)", 1048576, 8589934592ULL},
         {"app.max_connections", FieldType::UInt, false, "Server", "Max connections", 1, 100000},

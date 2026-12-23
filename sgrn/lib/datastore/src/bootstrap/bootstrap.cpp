@@ -95,6 +95,9 @@ std::string replaceTemplateVars(std::string t_text, const std::string& t_pg_db, 
     replace_all(t_text, "${GARAGE_SECRET_KEY}", t_garage_secret);
     replace_all(t_text, "${GARAGE_RPC_SECRET}", t_garage_rpc);
     replace_all(t_text, "${GARAGE_ADMIN_TOKEN}", t_garage_admin);
+    // Development-only SQL seeds are inert unless the supervisor explicitly
+    // asks for the dev profile. Keep the switch out of normal config files.
+    replace_all(t_text, "${SGRN_DEV_INSTALL}", envOrDefault("SGRN_DEV_INSTALL", "0"));
     return t_text;
 }
 
@@ -330,8 +333,11 @@ void initDatabaseOnly(const std::string& t_base_dir, bool t_allow_insecure, bool
     }
 
     if (use_root_peer) {
-        SGRN_INFO("DatastoreInit", "Executing flattened schema via psql (postgres peer auth)...");
-        if (runPsqlAsPostgres(pg_db, {}, schema_path.string()) != 0) {
+        // init.sql drops/recreates POSTGRES_DB and then switches into it with
+        // `\\connect`. Start from the maintenance database so it never tries
+        // to drop the database to which psql is currently connected.
+        SGRN_INFO("DatastoreInit", "Executing flattened schema via psql from maintenance database (postgres peer auth)...");
+        if (runPsqlAsPostgres("postgres", {}, schema_path.string()) != 0) {
             SGRN_ERROR("DatastoreInit", "Failed to execute schema via postgres user.");
             std::exit(EXIT_FAILURE);
         }
@@ -347,8 +353,29 @@ void initDatabaseOnly(const std::string& t_base_dir, bool t_allow_insecure, bool
             ::setenv("SGRN_ADMIN_BOOTSTRAP", "1", 1);
         SGRN_INFO("DatastoreInit", "Admin account password applied (bootstrap consumed and removed).");
     } else if (warn_seed_password && !t_allow_insecure) {
-        SGRN_WARN("DatastoreInit", "The seeded admin account keeps its default password (postgres/seeding.sql). "
-                                   "Change it immediately from the dashboard, or re-run --init to let the wizard master one.");
+        SGRN_WARN("DatastoreInit", "The seeded admin account was not replaced by the bootstrap wizard.");
+    }
+
+    // A successful --init-db must never leave the known shipped credential
+    // usable.  Check through the same database connection used for the schema
+    // and fail closed without exposing the stored hash.
+    try {
+        std::string check_conn = fmt::format("host={} port={} dbname={} user={}", effective_host, pg_port, pg_db, pg_superuser);
+        if (p_su_pass != nullptr && *p_su_pass != '\0')
+            check_conn += fmt::format(" password={}", p_su_pass);
+        std::shared_ptr<drogon::orm::DbClient> check_client =
+            use_root_peer ? nullptr : drogon::orm::DbClient::newPgClient(check_conn, 1, loop_thread.getLoop());
+        const std::string query = "SELECT 1 FROM core.users WHERE email = 'admin@local.com' "
+                                  "AND password = crypt('adminroot', password)";
+        const bool known_password =
+            use_root_peer ? capturePsqlAsPostgres(pg_db, query) == "1" : (check_client && !check_client->execSqlSync(query).empty());
+        if (known_password) {
+            SGRN_ERROR("DatastoreInit", "Refusing to complete: admin@local.com still accepts the shipped password.");
+            std::exit(EXIT_FAILURE);
+        }
+    } catch (const std::exception& e) {
+        SGRN_ERROR("DatastoreInit", "Could not verify seeded-admin password removal: {}", e.what());
+        std::exit(EXIT_FAILURE);
     }
     chownDirToSudoUser(t_base_dir);
 }
@@ -372,7 +399,8 @@ void configureSystemd() {
     gid_t user_gid = p_pw->pw_gid;
 
     namespace fs = std::filesystem;
-    fs::path base_dir = fs::path(user_home) / ".local" / "share" / "sgrn";
+    const char* configured_data = std::getenv("SGRN_DATA_DIR");
+    fs::path base_dir = configured_data && *configured_data ? fs::path(configured_data) : fs::path(user_home) / ".local" / "share" / "sgrn";
     fs::path env_path = base_dir / ".env";
     if (!fs::exists(env_path)) {
         SGRN_ERROR("DatastoreInit", "Error: Environment configuration file not found at {}. Please run --generate-config first.",
@@ -407,7 +435,7 @@ void configureSystemd() {
     bool has_units = false;
     if (fs::exists(systemd_src)) {
         for (const fs::directory_entry& entry : fs::directory_iterator(systemd_src)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".service") {
+            if (entry.is_regular_file() && (entry.path().extension() == ".service" || entry.path().extension() == ".timer")) {
                 has_units = true;
                 break;
             }
@@ -427,7 +455,23 @@ void configureSystemd() {
 
     if (fs::exists(systemd_src)) {
         for (const fs::directory_entry& entry : fs::directory_iterator(systemd_src)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".service") {
+            if (entry.is_regular_file() && (entry.path().extension() == ".service" || entry.path().extension() == ".timer")) {
+                // Prompt is an optional Python service. Its unit is staged by
+                // the datastore so one deployment contains the whole
+                // platform, but do not install/start it until the separate
+                // prompt installer has created its virtual environment.
+                if (entry.path().filename() == "SGRN-prompt.service" &&
+                    !fs::exists(fs::path(sgrn_data) / "venv" / "prompt" / "bin" / "sgrn-prompt")) {
+                    SGRN_INFO("DatastoreInit",
+                        "  Skipping SGRN-prompt.service: prompt runtime is not installed (run actions/config-sync.py --systemd).");
+                    continue;
+                }
+                if (entry.path().filename() == "SGRN-platform.service" &&
+                    !fs::exists(fs::path(sgrn_data) / "venv" / "platform" / "bin" / "sgrn-platform")) {
+                    SGRN_INFO("DatastoreInit",
+                        "  Skipping SGRN-platform.service: platform runtime is not installed (run actions/config-sync.py --systemd).");
+                    continue;
+                }
                 if (entry.path().filename() == "nginx.service" && fs::file_size(entry.path()) == 0)
                     continue;
                 fs::path dest = systemd_dst / entry.path().filename();
@@ -441,7 +485,13 @@ void configureSystemd() {
                         SGRN_ERROR("DatastoreInit", "Failed to copy {} to {}: {}", entry.path().string(), dest.string(), ec.message());
                         copy_failed = true;
                     } else {
-                        changed_services.push_back(dest.filename().string());
+                        // The semantic worker is a oneshot indexing batch.
+                        // Its timer should be activated here; running the
+                        // service during deployment makes `systemctl restart`
+                        // wait for the full batch (and can look like install
+                        // is hung).
+                        if (dest.filename() != "SGRN-semantic-index.service")
+                            changed_services.push_back(dest.filename().string());
                     }
                 }
             }
@@ -472,6 +522,19 @@ void configureSystemd() {
     if (copy_failed) {
         SGRN_ERROR("DatastoreInit", "Error: one or more service files could not be deployed. Nothing was restarted.");
         std::exit(EXIT_FAILURE);
+    }
+
+    // The native `sgrn install` supervisor performs its own ordered startup:
+    // Garage quorum/layout, Nginx, datastore, then optional services. Install
+    // the unit files and reload systemd here, but do not start anything before
+    // the supervisor has completed the Garage bootstrap transaction.
+    if (envOrDefault("SGRN_DEFER_SERVICES", "") == "1") {
+        if (sgrn::utils::process::execute("systemctl daemon-reload") != 0) {
+            SGRN_ERROR("DatastoreInit", "systemctl daemon-reload failed while deferring service startup.");
+            std::exit(EXIT_FAILURE);
+        }
+        SGRN_INFO("DatastoreInit", "Service startup deferred to the SGRN supervisor.");
+        return;
     }
 
     changed_services = orderServicesForRestart(std::move(changed_services));

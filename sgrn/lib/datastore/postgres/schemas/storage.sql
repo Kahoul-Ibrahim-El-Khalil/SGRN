@@ -933,7 +933,7 @@ begin
       select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0),
              storage_limit, total_entry_count, entry_count_limit
       into v_usage, v_limit, v_entry_count, v_entry_limit
-      from core.users where id = v_user_id;
+      from core.users where id = v_user_id for update;
 
       if v_limit is not null and coalesce(v_usage, 0) > v_limit then
         raise exception 'Actor storage quota exceeded'
@@ -944,7 +944,7 @@ begin
       select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0),
              storage_limit, total_entry_count, entry_count_limit
       into v_usage, v_limit, v_entry_count, v_entry_limit
-      from core.automated_services where id = v_service_id;
+      from core.automated_services where id = v_service_id for update;
 
       if v_limit is not null and coalesce(v_usage, 0) > v_limit then
         raise exception 'Actor storage quota exceeded'
@@ -958,7 +958,7 @@ begin
       select coalesce(total_virtual_size, 0) + coalesce(total_index_virtual_size, 0),
              storage_limit
       into v_org_usage, v_org_limit
-      from core.organisations where name = v_org;
+      from core.organisations where name = v_org for update;
 
       if v_org_limit is not null and coalesce(v_org_usage, 0) > v_org_limit then
         raise exception 'Organisation storage quota exceeded'
@@ -970,7 +970,7 @@ begin
 
     -- domain byte cap
     if v_domain_id is not null then
-      select storage_limit into v_limit from core.domains where id = v_domain_id;
+      select storage_limit into v_limit from core.domains where id = v_domain_id for update;
 
       if v_limit is not null then
         select u.virtual_size + coalesce((select i.virtual_size from indexing.domain_index_usage(v_domain_id) i), 0)
@@ -1029,11 +1029,11 @@ begin
   if new.user_id is not null then
     select total_entry_count, entry_count_limit, organisation
     into v_entry_count, v_entry_limit, v_org
-    from core.users where id = new.user_id;
+    from core.users where id = new.user_id for update;
   elsif new.automated_service_id is not null then
     select total_entry_count, entry_count_limit, organisation
     into v_entry_count, v_entry_limit, v_org
-    from core.automated_services where id = new.automated_service_id;
+    from core.automated_services where id = new.automated_service_id for update;
   end if;
 
   if v_org is null then
@@ -1052,7 +1052,7 @@ begin
   --    row is not yet counted at BEFORE INSERT, hence the +1.
   select total_entry_count, entry_count_limit
   into v_org_file_count, v_org_file_limit
-  from core.organisations where name = v_org;
+  from core.organisations where name = v_org for update;
 
   if v_org_file_limit is not null and (coalesce(v_org_file_count, 0) + 1) > v_org_file_limit then
     raise exception 'Organisation entry count limit exceeded'
@@ -1167,9 +1167,14 @@ begin
   end if;
 
   if TG_TABLE_NAME = 'files' and new.domain_id is not null then
+    -- Lock quota rows in organisation-then-domain order, matching the byte
+    -- quota trigger and the indexing quota trigger.
+    select entry_count_limit into v_org_entry_limit
+      from core.organisations where name = v_org for update;
+
     -- domain entry cap: live count of rows in this namespace (directories
     -- count as entries too, mirroring the actor-level counting)
-    select entry_count_limit into v_entry_limit from core.domains where id = new.domain_id;
+    select entry_count_limit into v_entry_limit from core.domains where id = new.domain_id for update;
 
     if v_entry_limit is not null then
       v_entry_count := (select count(*) from storage.files f where f.domain_id = new.domain_id)
@@ -1187,8 +1192,6 @@ begin
     -- no actor, so storage.enforce_storage_limit skips them; the org total
     -- (synced by core.sync_org_totals_for, counting domain rows live) does
     -- not include the row being inserted yet, hence the +1 here as well.
-    select entry_count_limit into v_org_entry_limit from core.organisations where name = v_org;
-
     if v_org_entry_limit is not null then
       v_org_entry_count := (
         select total_entry_count from core.organisations where name = v_org
@@ -1296,11 +1299,11 @@ execute function storage.update_owner_directory_count ();
 -- ===========================================================================
 
 -- 3. Unique indices for domain-scoped directories and files
-create unique index if not exists uq_directories_root_domain on storage.directories (domain, path) where domain is not null;
-create unique index if not exists uq_directories_child_domain on storage.directories (domain, parent_id, name) where domain is not null;
+create unique index if not exists uq_directories_root_domain on storage.directories (domain_id, path) where domain_id is not null;
+create unique index if not exists uq_directories_child_domain on storage.directories (domain_id, parent_id, name) where domain_id is not null;
 
-create unique index if not exists uq_files_root_domain on storage.files (domain, name) where domain is not null and directory_id is null;
-create unique index if not exists uq_files_directory_domain on storage.files (domain, directory_id, name) where domain is not null;
+create unique index if not exists uq_files_root_domain on storage.files (domain_id, name) where domain_id is not null and directory_id is null;
+create unique index if not exists uq_files_directory_domain on storage.files (domain_id, directory_id, name) where domain_id is not null;
 
 -- 4. Overloaded domain-aware ensure_directory_path function
 create or replace function storage.ensure_directory_path (
@@ -1810,7 +1813,10 @@ begin
   where f.id = p_file_id;
   v_prev_id := v_prev.id;
 
-  if v_prev_id is not null and v_prev.content_sha512 = p_content_sha512 then
+  if v_prev_id is not null
+     and v_prev.content_sha512 = p_content_sha512
+     and v_prev.is_encrypted = p_is_encrypted
+     and v_prev.key_id is not distinct from p_key_id then
     return query select v_prev.id, v_prev.version_no, v_prev.id, false;
     return;
   end if;

@@ -147,4 +147,18 @@ struct ServiceSignInResponse {
     AutomatedServiceDetails automated_service;
 };
 
+/// GET /api/v1/auth/introspect
+/// Minimal claims projection shared across datastore, gateway, and prompt-service.
+/// Never carries password hashes, service secrets, or raw bearer tokens.
+struct IntrospectResponse {
+    int32_t id{0};
+    std::string email;
+    std::string organisation;
+    std::string domain;
+    int32_t admin_level{0};
+    bool is_platform_admin{false};
+    std::string actor_type{"user"};
+    std::string expires_at;
+};
+
 } // namespace sgrn::datastore::auth

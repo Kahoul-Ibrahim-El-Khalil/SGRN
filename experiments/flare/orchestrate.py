@@ -29,8 +29,10 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-import pandas as pd
-from tqdm import tqdm
+try:
+    import pandas as pd
+except ImportError:  # optional [ml] extra; only needed for dataframe helpers
+    pd = None
 
 # Ensure sgrn python modules are importable
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,7 +53,10 @@ from sgrn.ml.manifold import ProcessManifoldDetector
 from evaluate import runEvaluation
 from evaluation_common import configureSeeds
 
-import torch
+try:
+    import torch
+except ImportError:  # optional [ml] extra; only referenced in type annotations
+    torch = None
 
 FLARE_DIR = Path(__file__).resolve().parent
 BASE_CONFIG_PATH = FLARE_DIR / "config.json"
@@ -160,6 +165,7 @@ def stage1Ingestion(output_dir: Path, run_capture: bool, config_path: Path, loca
                "--out", str(output_dir), "--config", str(config_path)]
         if local_capture:
             cmd.append("--local")
+        from tqdm import tqdm
         pbar = tqdm(total=100, desc="  Capturing Soft-PLC Telemetry", bar_format="{l_bar}{bar:30}{r_bar}")
         res = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
         pbar.update(100)

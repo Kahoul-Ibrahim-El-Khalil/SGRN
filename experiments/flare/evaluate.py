@@ -33,11 +33,17 @@ import json
 import sys
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
-import pandas as pd
+try:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+except ImportError:  # optional plotting dependency; metrics work without it
+    plt = None
+try:
+    import pandas as pd
+except ImportError:  # optional [ml] extra; tests without it skip pandas cases
+    pd = None
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "sgrn/python") not in sys.path:
@@ -75,11 +81,37 @@ def epochMsUtc(dt) -> int:
     HOST timezone and skews delays by the UTC offset on non-UTC machines.
     """
     import calendar
+    import datetime as _dt
 
-    tt = pd.to_datetime(dt)
-    if getattr(tt, "tzinfo", None) is not None:
-        tt = tt.tz_convert("UTC").tz_localize(None)
+    if pd is not None:
+        tt = pd.to_datetime(dt)
+        if getattr(tt, "tzinfo", None) is not None:
+            tt = tt.tz_convert("UTC").tz_localize(None)
+        return calendar.timegm(tt.timetuple()) * 1000 + int(tt.microsecond / 1000)
+    if isinstance(dt, _dt.datetime):
+        tt = dt.astimezone(_dt.timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+    elif isinstance(dt, _dt.date):
+        tt = _dt.datetime(dt.year, dt.month, dt.day)
+    elif isinstance(dt, str):
+        text = dt[:-1] + "+00:00" if dt.endswith(("Z", "z")) else dt
+        parsed = _dt.datetime.fromisoformat(text)
+        tt = parsed.astimezone(_dt.timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
+    else:
+        raise ValueError(f"Cannot interpret timestamp {dt!r}")
     return calendar.timegm(tt.timetuple()) * 1000 + int(tt.microsecond / 1000)
+
+
+def _parseIsoNaiveUtc(value):
+    """Parse an ISO timestamp to a naive UTC datetime (pandas or stdlib)."""
+    import datetime as _dt
+
+    if pd is not None:
+        parsed = pd.to_datetime(value)
+        return (parsed.tz_convert("UTC").tz_localize(None)
+                if getattr(parsed, "tzinfo", None) else parsed.tz_localize(None))
+    text = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+    parsed = _dt.datetime.fromisoformat(text)
+    return parsed.astimezone(_dt.timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
 
 
 def parseEvaluationTimestamps(meta: dict):
@@ -92,8 +124,7 @@ def parseEvaluationTimestamps(meta: dict):
         if key not in meta:
             raise ValueError(f"Experiment metadata is missing required key '{key}'")
     try:
-        _dt = pd.to_datetime(meta["fault_onset_iso"])
-        fault_onset_dt = _dt.tz_convert(None) if getattr(_dt, "tzinfo", None) else _dt.tz_localize(None)
+        fault_onset_dt = _parseIsoNaiveUtc(meta["fault_onset_iso"])
     except Exception as e:
         raise ValueError(f"Invalid fault_onset_iso {meta['fault_onset_iso']!r}: {e}") from e
     try:
@@ -613,6 +644,8 @@ def printEvaluationSummary(metrics: dict, splits: dict, meta: dict) -> None:
 def renderEvaluationPlot(metrics: dict, splits: dict, detector, meta: dict,
                          output_dir: Path) -> None:
     """Reconstruction-score timeline with thresholds, onset, ESD, detections."""
+    if plt is None:
+        raise ImportError("matplotlib is required to render the evaluation plot")
     plot_path = Path(output_dir) / "evaluation_plot.png"
     timeline_raw = np.asarray(splits["timeline_values"], dtype=np.float32)
     timestamps = splits["timestamps"]
