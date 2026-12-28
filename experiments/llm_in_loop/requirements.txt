@@ -2,7 +2,7 @@
 # Install with: pip install -r requirements.txt
 
 # Core LLM integration
-langchain>=1.7.0
+langchain>=1.7.1
 langchain-openai>=1.8.11
 langchain-core>=1.9.5
 
