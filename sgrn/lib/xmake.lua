@@ -91,6 +91,8 @@ target("sgrn_utils")
     add_defines("ASIO_STANDALONE", {public = true})
     add_packages("xml_h")
     if winlibs then add_syslinks("ws2_32", "crypt32", "advapi32", {public = true}) end
+    add_rules("sgrn.pch")
+    set_values("sgrn.pch", "std")
 
 -- ── 3. scl / scripting ──────────────────────────────────────────────────────
 target("sgrn_scl")
@@ -105,6 +107,8 @@ target("sgrn_scl")
     add_deps("sgrn_core", "sgrn_utils", "sgrn_s7codec", {public = true})
     add_packages("fmt", "open62541", {public = true})
     add_packages("xml_h")
+    add_rules("sgrn.pch")
+    set_values("sgrn.pch", "std")
 
 target("sgrn_scripting")
     set_kind("static")
@@ -262,6 +266,8 @@ target("sgrn_gateway")
     add_packages("unordered_dense")
     add_defines("ASIO_STANDALONE", "CROW_ENABLE_SSL", {public = true})
     if winlibs then add_syslinks("mswsock", "ws2_32", {public = true}) end
+    add_rules("sgrn.pch")
+    set_values("sgrn.pch", "gateway")
     before_build(function (target)
         import("sgrn.assets")
         assets.gateway_web()
@@ -314,6 +320,8 @@ target("sgrn_s7shell")
     add_deps("sgrn_gateway", "sgrn_gateway_twin", "sgrn_gateway_s7", "sgrn_plcsim", "sgrn_scl", "sgrn_scripting", {public = true})
     add_packages("angelscript", "ixwebsocket", "cxxopts", {public = true})
     add_packages("cpp-httplib")
+    add_rules("sgrn.pch")
+    set_values("sgrn.pch", "s7shell")
     before_build(function (target)
         import("sgrn.assets")
         assets.s7shell_doc()
@@ -327,7 +335,7 @@ target("sgrn_ml")
     add_deps("sgrn_core", "sgrn_utils", "sgrn_scl", "sgrn_s7codec")
     add_packages("fmt", {public = true})
     add_rules("sgrn.pch")
-    set_values("sgrn.pch", "third")
+    set_values("sgrn.pch", "ml")
 
 target("sgrn_ml_bridge")
     set_kind("$(kind)")
@@ -335,8 +343,6 @@ target("sgrn_ml_bridge")
     add_includedirs("ml_bridge/include", {public = true})
     add_deps("sgrn_ml", "sgrn_core", "sgrn_utils", "sgrn_gateway_twin", "sgrn_s7codec")
     add_packages("fmt", {public = true})
-    add_rules("sgrn.pch")
-    set_values("sgrn.pch", "third")
 
 if has_config("torch") then
     target("sgrn_ml_torch")
@@ -351,7 +357,7 @@ if has_config("torch") then
             add_defines("TORCH_USE_CPU", {public = true})
         end
         add_rules("sgrn.pch")
-        set_values("sgrn.pch", "third")
+        set_values("sgrn.pch", "ml")
 end
 
 -- ── 8. docling (document conversion for the storage index) ──────────────────

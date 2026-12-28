@@ -13,8 +13,10 @@ only wire entrypoints to libraries. Or run
 2. `sgrn/apps/<name>/CMakeLists.txt`:
    - `sgrn_add_component_executable(TARGET <name> SOURCES main.cpp ...)`
      (target name = binary name; user-facing, don't prefix).
-   - `PRIVATE_LIBS` for everything it links; `PCH` only if it needs
-     `sgrn_pch_s7`/`sgrn_pch_net` (most apps don't).
+   - `PRIVATE_LIBS` for everything it links; PCH is attached to multi-TU
+     libraries in `sgrn/lib/` (`sgrn_pch_datastore`, `sgrn_pch_gateway`,
+     `sgrn_pch_s7shell`, `sgrn_pch_ml`, `sgrn_pch_std`) — single-file apps
+     should not enable `sgrn.pch`.
    - `sgrn_target(<name>)` then
      `sgrn_install_component_executable(TARGET <name> COMPONENT <comp>)`.
    - `target_include_directories` with `${CMAKE_SOURCE_DIR}`-absolute

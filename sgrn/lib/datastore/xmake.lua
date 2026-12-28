@@ -103,7 +103,8 @@ if has_config("datastore") then
             add_includedirs("$(projectdir)/sgrn/lib/docling/include", {public = true})
             add_defines("SGRN_HAS_DOCLING", {public = true})
         end
-        add_rules("sgrn.datastore")
+        add_rules("sgrn.datastore", "sgrn.pch")
+        set_values("sgrn.pch", "datastore")
         before_build(function (target)
             import("sgrn.assets")
             assets.datastore_sql()

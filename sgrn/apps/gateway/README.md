@@ -39,4 +39,4 @@ security policy script, persistence). Schema example:
 Links `sgrn_gateway` (orchestration + HTTP/WebSocket), `sgrn_gateway_modbus`
 and `sgrn_gateway_ethernetip` (linked explicitly so their static
 registrations survive `--as-needed`), plus Threads, zstd and OpenSSL.
-Builds with the `sgrn_pch_s7` precompiled header.
+PCH (`sgrn_pch_gateway`) is applied to the `sgrn_gateway` library target.

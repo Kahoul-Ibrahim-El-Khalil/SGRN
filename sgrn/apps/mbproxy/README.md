@@ -57,5 +57,5 @@ all sessions; a missing client or empty session list exits non-zero.
 ## Dependencies
 
 Links `sgrn_gateway` (config parsing) and `sgrn::wrappers::modbus`
-(Modbus TCP client), plus Threads. Builds with the `sgrn_pch_s7`
-precompiled header.
+(Modbus TCP client), plus Threads. PCH (`sgrn_pch_gateway`) is applied to
+the `sgrn_gateway` library target.

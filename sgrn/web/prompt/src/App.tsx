@@ -8,10 +8,92 @@ import {
   signIn,
   streamChat,
 } from "./api";
+import {
+  clearStoredToken,
+  readStoredToken,
+  saveStoredToken,
+  USER_KEY,
+} from "../../shared/auth";
 import type { ChatEvent, ChatMessage, Health, Proposal } from "./types";
 
-const tokenKey = "SGRN-TOKEN";
-const userKey = "user_info";
+const themeKey = "theme";
+const THEMES = [
+  { id: "light", name: "Light" },
+  { id: "dark", name: "Dark" },
+  { id: "jet-black", name: "Slate" },
+  { id: "ayu-dark", name: "Ayu Dark" },
+  { id: "nord", name: "Nord" },
+  { id: "dracula", name: "Dracula" },
+  { id: "catppuccin", name: "Catppuccin" },
+  { id: "gruvbox", name: "Gruvbox" },
+  { id: "tokyo-night", name: "Tokyo Night" },
+  { id: "retro", name: "Retro" },
+] as const;
+
+type ThemeId = (typeof THEMES)[number]["id"];
+const THEME_IDS: string[] = THEMES.map((t) => t.id);
+
+function readTheme(): ThemeId {
+  const saved = localStorage.getItem(themeKey);
+  return saved && THEME_IDS.includes(saved) ? (saved as ThemeId) : "light";
+}
+
+function applyTheme(theme: ThemeId) {
+  const root = document.documentElement;
+  for (const id of THEME_IDS) root.classList.remove(id);
+  root.classList.add(theme);
+  root.dataset.theme = theme;
+  root.style.colorScheme = theme === "light" ? "light" : "dark";
+  localStorage.setItem(themeKey, theme);
+}
+
+applyTheme(readTheme());
+
+function useClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const timeStr = now.toLocaleTimeString([], {
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const dateStr = now
+    .toLocaleDateString([], {
+      weekday: "long",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    })
+    .toUpperCase();
+  return { timeStr, dateStr };
+}
+
+function ThemeSelect({
+  theme,
+  onChange,
+}: {
+  theme: ThemeId;
+  onChange: (next: ThemeId) => void;
+}) {
+  return (
+    <select
+      aria-label="Theme"
+      className="sgrn-theme-select"
+      value={theme}
+      onChange={(e) => onChange(e.target.value as ThemeId)}
+    >
+      {THEMES.map((item) => (
+        <option key={item.id} value={item.id}>
+          {item.name}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 function formatTime(timestamp: number): string {
   return new Intl.DateTimeFormat(undefined, {
@@ -21,15 +103,13 @@ function formatTime(timestamp: number): string {
 }
 
 function App() {
-  const [token, setToken] = useState(
-    () =>
-      sessionStorage.getItem(tokenKey) ?? localStorage.getItem(tokenKey) ?? "",
-  );
+  const [theme, setTheme] = useState<ThemeId>(readTheme);
+  const [token, setToken] = useState(readStoredToken);
   const [userLabel, setUserLabel] = useState(() => {
     try {
       const user = JSON.parse(
-        sessionStorage.getItem(userKey) ??
-          localStorage.getItem(userKey) ??
+        sessionStorage.getItem(USER_KEY) ??
+          localStorage.getItem(USER_KEY) ??
           "null",
       );
       return user?.first_name || user?.email || "Operator";
@@ -54,6 +134,11 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
+
+  function handleThemeChange(next: ThemeId) {
+    setTheme(next);
+    applyTheme(next);
+  }
 
   const refresh = useCallback(async () => {
     try {
@@ -97,13 +182,8 @@ function App() {
     try {
       const result = await signIn(email.trim(), password);
       setToken(result.token);
-      sessionStorage.setItem(tokenKey, result.token);
-      localStorage.setItem(tokenKey, result.token);
-      document.cookie = `SGRN_SESSION=${encodeURIComponent(result.token)}; Path=/; Secure; SameSite=Strict`;
+      saveStoredToken(result.token, result.user);
       if (result.user) {
-        const serialized = JSON.stringify(result.user);
-        sessionStorage.setItem(userKey, serialized);
-        localStorage.setItem(userKey, serialized);
         setUserLabel(result.user.first_name || result.user.email || "Operator");
       }
       setPassword("");
@@ -117,12 +197,7 @@ function App() {
   }
 
   function signOut() {
-    sessionStorage.removeItem(tokenKey);
-    localStorage.removeItem(tokenKey);
-    sessionStorage.removeItem(userKey);
-    localStorage.removeItem(userKey);
-    document.cookie =
-      "SGRN_SESSION=; Path=/; Max-Age=0; Secure; SameSite=Strict";
+    clearStoredToken();
     setToken("");
   }
 
@@ -205,6 +280,8 @@ function App() {
   if (!token)
     return (
       <LoginScreen
+        theme={theme}
+        onThemeChange={handleThemeChange}
         email={email}
         password={password}
         busy={loginBusy}
@@ -216,221 +293,229 @@ function App() {
     );
 
   return (
-    <main className="app-shell">
-      <header className="topbar">
-        <div>
-          <p className="eyebrow">SGRN / OPERATIONS PLATFORM</p>
-          <h1>Welcome, {userLabel}</h1>
-          <p className="subtitle">
-            One authenticated workspace for plant state, documents, gateway
-            control, and maintenance intelligence.
-          </p>
-        </div>
-        <div className="topbar-actions">
-          <nav className="platform-nav" aria-label="SGRN services">
-            <a className="nav-active" href="/sgrn/prompt/">
-              Prompt
-            </a>
-            <a href="/sgrn/gateway/">Gateway</a>
-            <a href="/sgrn/datastore/drive">Datastore</a>
-          </nav>
-          <button className="button button-quiet" onClick={signOut}>
+    <>
+      <header className="sgrn-topbar">
+        <nav className="sgrn-topbar-nav" aria-label="SGRN services">
+          <span className="sgrn-topbar-brand">
+            <span className="sgrn-topbar-brand-mark">S</span>
+            SGRN
+          </span>
+          <a className="sgrn-topbar-link" href="/sgrn/">
+            Platform
+          </a>
+          <a
+            className="sgrn-topbar-link active"
+            href="/sgrn/prompt/"
+            aria-current="page"
+          >
+            Prompt
+          </a>
+          <a className="sgrn-topbar-link" href="/sgrn/datastore/drive">
+            Datastore
+          </a>
+          <a className="sgrn-topbar-link" href="/sgrn/gateway/">
+            Gateway
+          </a>
+        </nav>
+        <div className="sgrn-topbar-actions">
+          <ThemeSelect theme={theme} onChange={handleThemeChange} />
+          <div className="sgrn-topbar-sep" aria-hidden="true" />
+          <div className="sgrn-topbar-user">
+            <span className="sgrn-topbar-user-name">{userLabel}</span>
+            <span className="sgrn-topbar-user-role">Operator</span>
+          </div>
+          <button type="button" className="sgrn-btn" onClick={signOut}>
             Sign out
           </button>
         </div>
       </header>
 
-      <section className="service-cards" aria-label="SGRN services">
-        <a className="service-card service-card-active" href="/sgrn/prompt/">
-          <span className="service-kicker">INTELLIGENCE</span>
-          <strong>Prompt console</strong>
-          <span>
-            Search indexed maintenance records and ask about live plant state.
-          </span>
-        </a>
-        <a className="service-card" href="/sgrn/gateway/">
-          <span className="service-kicker">CONTROL</span>
-          <strong>Gateway dashboard</strong>
-          <span>
-            Connect to plant scenarios, monitor signals, and supervise gateway
-            activity.
-          </span>
-        </a>
-        <a className="service-card" href="/sgrn/datastore/drive">
-          <span className="service-kicker">KNOWLEDGE</span>
-          <strong>Datastore drive</strong>
-          <span>
-            Upload documents, manage indexes, search records, and administer
-            storage.
-          </span>
-        </a>
-      </section>
-
-      <div className="health-strip" aria-label="Service health">
-        <HealthPill label="Prompt" active={!healthError} />
-        <HealthPill
-          label="Knowledge"
-          active={health?.knowledge_base === true}
-        />
-        <HealthPill label="Gateway" active={health?.gateway === true} />
-        <HealthPill label="Datastore" active={health?.datastore === true} />
-      </div>
-
-      <section className="control-bar" aria-label="Connection status">
-        <div className="runtime-note">
-          {healthError ? (
-            <span className="status-bad">{healthError}</span>
-          ) : health ? (
-            `Execution ${health.execution_enabled ? "enabled" : "read-only"}`
-          ) : (
-            "Checking service…"
-          )}
-        </div>
-        <div className="runtime-actions">
-          {llmMessage && <span className="muted">{llmMessage}</span>}
-          <button
-            className="button button-quiet"
-            onClick={handleLoadLlm}
-            disabled={llmBusy || !token}
-          >
-            {llmBusy ? "Loading model…" : "Load model"}
-          </button>
-        </div>
-      </section>
-
-      <div className="workspace">
-        <section
-          className="conversation panel"
-          aria-label="Plant assistant conversation"
-        >
-          <div className="panel-heading">
-            <div>
-              <p className="eyebrow">CONVERSATION</p>
-              <h2>Plant assistant</h2>
-            </div>
-            {busy && (
-              <button className="button button-quiet" onClick={stopMessage}>
-                Stop
-              </button>
-            )}
+      <main className="sgrn-page">
+        <section className="sgrn-page-header">
+          <div>
+            <h1 className="sgrn-page-title">Plant assistant</h1>
+            <p className="sgrn-page-subtitle">
+              Search indexed maintenance records and ask about live plant state.
+            </p>
           </div>
-          <div className="transcript" aria-live="polite">
-            {messages.length === 0 && (
-              <div className="empty-state">
-                <span className="empty-mark">?</span>
-                <h3>Start with a plant question</h3>
-                <p>
-                  Try “What is the current plant state?” or “Find previous
-                  maintenance reports for pump 204.”
-                </p>
-              </div>
-            )}
-            {messages.map((message, index) => (
-              <article
-                className={`message message-${message.role}`}
-                key={`${message.role}-${index}`}
-              >
-                <span className="message-label">
-                  {message.role === "user" ? "YOU" : "SGRN"}
-                </span>
-                <p>{message.content}</p>
-              </article>
-            ))}
-            {busy && (
-              <div className="typing" role="status">
-                <span /> <span /> <span /> Consulting connected systems…
-              </div>
-            )}
-            <div ref={transcriptEndRef} />
+          <div className="runtime-bar">
+            {llmMessage && <span className="muted">{llmMessage}</span>}
+            <button
+              type="button"
+              className="sgrn-btn"
+              onClick={handleLoadLlm}
+              disabled={llmBusy || !token}
+            >
+              {llmBusy ? "Loading model…" : "Load model"}
+            </button>
           </div>
-          <form className="composer" onSubmit={sendMessage}>
-            <label className="visually-hidden" htmlFor="question">
-              Ask the plant assistant
-            </label>
-            <textarea
-              id="question"
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-              placeholder={
-                token
-                  ? "Ask a question about the plant…"
-                  : "Connect a token to begin…"
-              }
-              disabled={!token || busy}
-              rows={3}
-            />
-            <div className="composer-footer">
-              <span>Read-only by default · actions require approval</span>
-              <button
-                className="button button-primary"
-                type="submit"
-                disabled={!token || !input.trim() || busy}
-              >
-                Send question
-              </button>
-            </div>
-          </form>
         </section>
 
-        <aside className="side-column">
-          <section className="panel trace-panel">
-            <div className="panel-heading">
-              <div>
-                <p className="eyebrow">TRACE</p>
-                <h2>Connected evidence</h2>
-              </div>
-              <span className="count-badge">{currentTrace.length}</span>
-            </div>
-            {currentTrace.length === 0 ? (
-              <p className="muted">
-                Tool calls and retrieval evidence will appear here.
-              </p>
+        <section className="prompt-status-strip" aria-label="Service health">
+          <div className="health-strip">
+            <HealthPill label="Prompt" active={!healthError} />
+            <HealthPill
+              label="Knowledge"
+              active={health?.knowledge_base === true}
+            />
+            <HealthPill label="Gateway" active={health?.gateway === true} />
+            <HealthPill label="Datastore" active={health?.datastore === true} />
+          </div>
+          <div className="runtime-note">
+            {healthError ? (
+              <span className="status-bad">{healthError}</span>
+            ) : health ? (
+              `Execution ${health.execution_enabled ? "enabled" : "read-only"}`
             ) : (
-              <div className="trace-list">
-                {currentTrace.map((event, index) => (
-                  <TraceItem event={event} key={`${event.type}-${index}`} />
-                ))}
-              </div>
+              "Checking service…"
             )}
-          </section>
-          <section className="panel proposal-panel">
-            <div className="panel-heading">
-              <div>
-                <p className="eyebrow">HUMAN GATE</p>
-                <h2>Pending proposals</h2>
-              </div>
-              <span className="count-badge">{proposals.length}</span>
+          </div>
+        </section>
+
+        <div className="workspace">
+          <section
+            className="sgrn-panel"
+            aria-label="Plant assistant conversation"
+          >
+            <div className="sgrn-panel-header">
+              <h2 className="sgrn-panel-title">Conversation</h2>
+              {busy && (
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={stopMessage}
+                >
+                  Stop
+                </button>
+              )}
             </div>
-            {proposals.length === 0 ? (
-              <p className="muted">No pending plant actions.</p>
-            ) : (
-              <div className="proposal-list">
-                {proposals.map((proposal) => (
-                  <ProposalCard
-                    key={proposal.id}
-                    proposal={proposal}
-                    busy={proposalBusy === proposal.id}
-                    onDecide={decide}
-                  />
-                ))}
+            <div className="transcript" aria-live="polite">
+              {messages.length === 0 && (
+                <div className="empty-state">
+                  <h3>Start with a plant question</h3>
+                  <p>
+                    Try “What is the current plant state?” or “Find previous
+                    maintenance reports for pump 204.”
+                  </p>
+                </div>
+              )}
+              {messages.map((message, index) => (
+                <article
+                  className={`message message-${message.role}`}
+                  key={`${message.role}-${index}`}
+                >
+                  <div className="message-header">
+                    <span>{message.role === "user" ? "Operator" : "SGRN Assistant"}</span>
+                    <span>{message.role === "user" ? "YOU" : "AI"}</span>
+                  </div>
+                  <p>{message.content}</p>
+                </article>
+              ))}
+              {busy && (
+                <div className="typing" role="status">
+                  <span /> <span /> <span /> Consulting connected systems…
+                </div>
+              )}
+              <div ref={transcriptEndRef} />
+            </div>
+            <form className="composer" onSubmit={sendMessage}>
+              <label className="visually-hidden" htmlFor="question">
+                Ask the plant assistant
+              </label>
+              <textarea
+                id="question"
+                className="sgrn-input"
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    !event.shiftKey &&
+                    !event.nativeEvent.isComposing
+                  ) {
+                    event.preventDefault();
+                    if (token && input.trim() && !busy) {
+                      event.currentTarget.form?.requestSubmit();
+                    }
+                  }
+                }}
+                placeholder={
+                  token
+                    ? "Ask a question about the plant…"
+                    : "Connect a token to begin…"
+                }
+                disabled={!token || busy}
+                rows={3}
+              />
+              <div className="composer-footer">
+                <span>Enter to send · Shift+Enter for new line</span>
+                <button
+                  className="sgrn-btn sgrn-btn-primary"
+                  type="submit"
+                  disabled={!token || !input.trim() || busy}
+                >
+                  Send question
+                </button>
               </div>
-            )}
+            </form>
           </section>
-        </aside>
-      </div>
-      {error && (
-        <div className="error-banner" role="alert">
-          {error}
-          <button onClick={() => setError(null)} aria-label="Dismiss error">
-            ×
-          </button>
+
+          <aside className="side-column">
+            <section className="sgrn-panel">
+              <div className="sgrn-panel-header">
+                <h2 className="sgrn-panel-title">Connected Evidence</h2>
+                <span className="count-badge">{currentTrace.length}</span>
+              </div>
+              {currentTrace.length === 0 ? (
+                <p className="side-empty">
+                  Tool calls and retrieval evidence will appear here.
+                </p>
+              ) : (
+                <div className="trace-list">
+                  {currentTrace.map((event, index) => (
+                    <TraceItem event={event} key={`${event.type}-${index}`} />
+                  ))}
+                </div>
+              )}
+            </section>
+            <section className="sgrn-panel">
+              <div className="sgrn-panel-header">
+                <h2 className="sgrn-panel-title">Pending Proposals</h2>
+                <span className="count-badge">{proposals.length}</span>
+              </div>
+              {proposals.length === 0 ? (
+                <p className="side-empty">No pending plant actions.</p>
+              ) : (
+                <div className="proposal-list">
+                  {proposals.map((proposal) => (
+                    <ProposalCard
+                      key={proposal.id}
+                      proposal={proposal}
+                      busy={proposalBusy === proposal.id}
+                      onDecide={decide}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          </aside>
         </div>
-      )}
-    </main>
+        {error && (
+          <div className="error-banner" role="alert">
+            {error}
+            <button onClick={() => setError(null)} aria-label="Dismiss error">
+              ×
+            </button>
+          </div>
+        )}
+      </main>
+    </>
   );
 }
 
 function LoginScreen({
+  theme,
+  onThemeChange,
   email,
   password,
   busy,
@@ -439,6 +524,8 @@ function LoginScreen({
   onPassword,
   onSubmit,
 }: {
+  theme: ThemeId;
+  onThemeChange: (next: ThemeId) => void;
   email: string;
   password: string;
   busy: boolean;
@@ -447,69 +534,91 @@ function LoginScreen({
   onPassword: (value: string) => void;
   onSubmit: (event: FormEvent) => void;
 }) {
+  const { timeStr, dateStr } = useClock();
+
   return (
-    <main className="login-shell">
-      <section className="login-brand">
-        <p className="eyebrow">SGRN / OPERATIONS PLATFORM</p>
-        <h1>Plant intelligence, unified.</h1>
-        <p>
-          Securely move between the prompt service, gateway supervision, and
-          indexed operational knowledge.
-        </p>
-        <div className="login-services">
-          <span>Prompt</span>
-          <span>Gateway</span>
-          <span>Datastore</span>
+    <div className="sgrn-signin-root">
+      <div className="sgrn-signin-window">
+        <div className="sgrn-signin-titlebar">
+          <span className="sgrn-signin-titlebar-label">
+            <span className="sgrn-topbar-brand-mark">S</span>
+            SGRN — Operator Sign In
+          </span>
+          <ThemeSelect theme={theme} onChange={onThemeChange} />
         </div>
-      </section>
-      <form className="login-card" onSubmit={onSubmit}>
-        <p className="eyebrow">SECURE ACCESS</p>
-        <h2>Sign in to SGRN</h2>
-        <label htmlFor="login-email">Email</label>
-        <input
-          id="login-email"
-          type="email"
-          value={email}
-          onChange={(event) => onEmail(event.target.value)}
-          autoComplete="username"
-          required
-        />
-        <label htmlFor="login-password">Password</label>
-        <input
-          id="login-password"
-          type="password"
-          value={password}
-          onChange={(event) => onPassword(event.target.value)}
-          autoComplete="current-password"
-          required
-        />
-        {error && (
-          <p className="login-error" role="alert">
-            {error}
+        <div className="sgrn-signin-body">
+          <h1 className="sgrn-signin-brand-title">Sign in</h1>
+          <p className="sgrn-signin-brand-desc">
+            Access Prompt, Datastore, and Platform with one account.
           </p>
-        )}
-        <button
-          className="button button-primary login-submit"
-          type="submit"
-          disabled={busy}
-        >
-          {busy ? "Signing in…" : "Sign in"}
-        </button>
-        <small>
-          Authentication is provided by the SGRN datastore. Your session is
-          shared with the other dashboards.
-        </small>
-      </form>
-    </main>
+          <form className="sgrn-signin-form" onSubmit={onSubmit}>
+            <div className="sgrn-signin-field">
+              <label className="sgrn-signin-label" htmlFor="login-email">
+                Email address
+              </label>
+              <input
+                id="login-email"
+                className="sgrn-input"
+                type="email"
+                placeholder="operator@domain.com"
+                value={email}
+                onChange={(event) => onEmail(event.target.value)}
+                autoComplete="username"
+                disabled={busy}
+                required
+              />
+            </div>
+            <div className="sgrn-signin-field">
+              <label className="sgrn-signin-label" htmlFor="login-password">
+                Password
+              </label>
+              <input
+                id="login-password"
+                className="sgrn-input"
+                type="password"
+                placeholder="••••••••••••"
+                value={password}
+                onChange={(event) => onPassword(event.target.value)}
+                autoComplete="current-password"
+                disabled={busy}
+                required
+              />
+            </div>
+            {error && (
+              <p className="sgrn-signin-error" role="alert">
+                {error}
+              </p>
+            )}
+            <button
+              className="sgrn-btn sgrn-btn-primary sgrn-signin-submit"
+              type="submit"
+              disabled={busy}
+            >
+              {busy ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
+          <small className="sgrn-signin-note">
+            Authentication is provided by the SGRN datastore. Your session is
+            shared with the other dashboards.
+          </small>
+        </div>
+        <div className="sgrn-signin-statusbar">
+          <span className="sgrn-signin-online">
+            <span className="sgrn-signin-clock-dot" aria-hidden="true" />
+            SYSTEM ONLINE
+          </span>
+          <span>
+            {timeStr} · {dateStr}
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }
 
 function HealthPill({ label, active }: { label: string; active: boolean }) {
   return (
-    <span
-      className={`health-pill ${active ? "health-active" : "health-inactive"}`}
-    >
-      <i aria-hidden="true" />
+    <span className={`sgrn-badge ${active ? "sgrn-badge-ok" : ""}`}>
       {label}
     </span>
   );
@@ -574,14 +683,14 @@ function ProposalCard({
       <small>By {proposal.created_by}</small>
       <div className="proposal-actions">
         <button
-          className="button button-danger"
+          className="sgrn-btn sgrn-btn-danger"
           disabled={busy}
           onClick={() => onDecide(proposal.id, "reject")}
         >
           Reject
         </button>
         <button
-          className="button button-primary"
+          className="sgrn-btn sgrn-btn-primary"
           disabled={busy}
           onClick={() => onDecide(proposal.id, "approve")}
         >

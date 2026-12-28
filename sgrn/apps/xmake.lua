@@ -59,8 +59,6 @@ sgrn_app("gateway")
     add_includedirs("../lib/gateway/include", "../lib/scl/include")
     add_deps("sgrn_gateway", "sgrn_gateway_modbus", "sgrn_gateway_ethernetip", "sgrn_utils")
     add_packages("cxxopts", "zstd", "openssl", "opener")
-    add_rules("sgrn.pch")
-    set_values("sgrn.pch", "s7")
 
 sgrn_app("mbproxy")
     add_files("mbproxy/main.cpp")
@@ -68,8 +66,6 @@ sgrn_app("mbproxy")
     add_deps("sgrn_gateway", "sgrn_wrappers_modbus", "sgrn_utils")
     add_packages("asio", "fmt")
     add_defines("ASIO_STANDALONE")
-    add_rules("sgrn.pch")
-    set_values("sgrn.pch", "s7")
 
 sgrn_app("sgrn_wal_dump")
     add_files("wal_dump/main.cpp")
@@ -135,22 +131,17 @@ if has_config("datastore") then
                         "$(projectdir)/$(buildir)/gen/datastore/sql",
                         "$(projectdir)/$(buildir)/gen/datastore/config")
         add_deps("sgrn_datastore_lib")
+        if get_config("prompt_dashboard") ~= false then
+            add_deps("sgrn_prompt_dashboard")
+        end
         if has_config("docling") then
             add_deps("sgrn_docling")
         end
         -- keep Drogon controller/plugin static initializers (former --whole-archive)
         add_linkgroups("sgrn_datastore_lib", {whole = true})
-        add_rules("sgrn.datastore", "sgrn.pch")
-        set_values("sgrn.pch", "net")
+        add_rules("sgrn.datastore")
         before_build(function (target)
             import("sgrn.assets")
-            -- The prompt service remains a separate Python process, but its
-            -- dashboard is part of the datastore deployment artifact. This
-            -- makes `xmake build sgrn_datastore` sufficient for a full Linux
-            -- deployment without embedding the dashboard into C++.
-            if get_config("prompt_dashboard") ~= false then
-                assets.prompt_dashboard()
-            end
             local outdir = assets.datastore_dashboard()
             local header = outdir and path.join(outdir, "web_assets.hpp") or nil
             local bin = target:targetfile()

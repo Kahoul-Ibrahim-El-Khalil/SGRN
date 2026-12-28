@@ -14,7 +14,15 @@ products only under the authenticated `/sgrn/` namespace.
 | ---------------- | ------------- | ------------------------- | ---------- | ----------------------------------------------- |
 | **`datastore/`** | React + Vite  | Drogon (`sgrn_datastore`) | `build/`   | `.build/gen/datastore/dashboard/web_assets.hpp` |
 | **`gateway/`**   | Svelte + Vite | Crow (`gateway`)          | `dist/`    | `.build/gen/gateway/web/web_assets.hpp`         |
-| **`prompt/`**    | React + Vite  | Python (`sgrn-prompt`)    | `build/`   | Python static files                             |
+| **`platform/`**  | React + Vite  | Drogon (`sgrn_platform`)  | `build/`   | `.build/gen/platform/dashboard/web_assets.hpp`  |
+| **`prompt/`**    | React + Vite  | Python (`sgrn-prompt`)    | `build/`   | `.build/gen/prompt/dashboard/prompt_web_assets.hpp` |
+| **`shared/`**    | CSS + TS      | Imported by `platform/` and `prompt/` | — | Tracked via `extra_dirs` in `xmake/modules/sgrn/assets.lua` |
+
+`platform/`, `prompt/`, and `datastore/` share the same industrial design system (sharp `0px` corners, `52px` top toolbar, compact centered Sign-In window, synced `localStorage["theme"]`). `gateway/` remains intentionally independent.
+
+`sgrn/web/shared/` provides:
+- `sgrn-ui.css` — shared tokens (mirroring `datastore/src/layers/tokens.css`), topbar, buttons, inputs, panels, badges, and centered Sign-In window.
+- `auth.ts` — `readStoredToken()`, `saveStoredToken()`, and `clearStoredToken()` keeping `sessionStorage`, `localStorage`, and `SGRN_SESSION` cookie in sync.
 
 TypeScript bindings consumed at build time:
 

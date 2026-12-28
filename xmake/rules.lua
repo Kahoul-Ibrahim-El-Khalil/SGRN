@@ -163,24 +163,41 @@ rule("sgrn.base")
         _apply_gnu_diagnostics(target, win)
         _apply_hardening_flags(target, win)
         _apply_sanitizer_flags(target)
+        if is_mode("debug") then
+            -- Work around GCC 15 at -O0 failing to fold the template immediate
+            -- in glaze/simd/utf8_validation.hpp (_mm256_alignr_epi8) when the
+            -- runner toolchain enables AVX2 by default (e.g. ubuntu-26.04).
+            target:add("defines", "GLZ_DISABLE_SIMD")
+        end
     end)
 
     after_build(_stage_target)
 
 -- ── sgrn.pch: opt-in precompiled headers (`xmake f --pch=y`) ────────────────
--- Usage: add_rules("sgrn.pch"); set_values("sgrn.pch", "s7")   -- std|third|s7|net
+-- Usage: add_rules("sgrn.pch"); set_values("sgrn.pch", "gateway")
+-- GCC/Clang receive `-include <pch.hpp>` implicitly, so matching #include lines
+-- in target .cpp files hit #pragma once without requiring source edits (and
+-- `--pch=n` keeps building cleanly).
+local PCH_PACKAGES = {
+    std       = {},
+    ml        = {"fmt"},
+    datastore = {"fmt", "jsoncpp", "openssl", "zstd", "drogon"},
+    gateway   = {"fmt", "jsoncpp", "zstd", "crow", "asio", "sqlite_modern_cpp"},
+    s7shell   = {"fmt", "jsoncpp", "angelscript", "ixwebsocket", "cpp-httplib"},
+    -- legacy aliases kept for compatibility
+    s7        = {"fmt", "jsoncpp", "zstd", "cxxopts", "snap7", "open62541", "xml_h"},
+    net       = {"fmt", "jsoncpp", "openssl", "zstd", "drogon"},
+    third     = {"fmt", "jsoncpp", "openssl", "zstd", "cxxopts", "sqlite_modern_cpp", "glaze",
+                 "cpp-httplib", "crow", "angelscript", "ixwebsocket", "asio"},
+}
+
 rule("sgrn.pch")
     on_load(function (target)
         if not has_config("pch") then return end
         local tier = target:values("sgrn.pch")
         if type(tier) == "table" then tier = tier[1] end
         tier = tier or "std"
-        local third = {"fmt", "jsoncpp", "openssl", "zstd", "cxxopts", "sqlite_modern_cpp", "glaze",
-                       "cpp-httplib", "crow", "angelscript", "ixwebsocket", "asio"}
-        local pkgs = {}
-        if tier == "third" or tier == "s7" or tier == "net" then pkgs = table.clone(third) end
-        if tier == "s7" then table.join2(pkgs, {"snap7", "open62541", "xml_h"}) end
-        if tier == "net" then table.insert(pkgs, "drogon") end
+        local pkgs = PCH_PACKAGES[tier] or {}
         for _, p in ipairs(pkgs) do target:add("packages", p) end
         target:set("pcxxheader", path.join(os.projectdir(), "xmake", "pch", "sgrn_pch_" .. tier .. ".hpp"))
     end)

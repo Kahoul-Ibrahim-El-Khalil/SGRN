@@ -1,0 +1,784 @@
+/* ============================================================================
+   SGRN SHARED INDUSTRIAL UI — Clean, calm workstation design system
+   Used by Datastore, Platform, and Prompt (Gateway intentionally independent).
+   Tokens mirror sgrn/web/datastore/src/layers/tokens.css 1:1.
+   ============================================================================ */
+
+:root {
+  --background: 210 6% 92%;
+  --foreground: 210 5% 8%;
+  --card: 0 0% 100%;
+  --card-foreground: 210 5% 8%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 210 5% 8%;
+  --primary: 197 100% 29%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 210 5% 95%;
+  --secondary-foreground: 210 5% 8%;
+  --muted: 210 5% 95%;
+  --muted-foreground: 210 3% 40%;
+  --accent: 262 62% 52%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 0 72% 46%;
+  --destructive-foreground: 0 0% 100%;
+  --success: 152 69% 31%;
+  --success-foreground: 0 0% 100%;
+  --warning: 38 92% 42%;
+  --warning-foreground: 0 0% 100%;
+  --info: 210 85% 45%;
+  --info-foreground: 0 0% 100%;
+  --surface-elevated: 210 8% 97%;
+  --border: 210 3% 70%;
+  --input: 0 0% 100%;
+  --ring: 197 100% 29%;
+  --radius: 0px;
+  --toolbar-bg: 210 5% 84%;
+  --toolbar-border: 210 3% 65%;
+  --th-bg: 210 5% 84%;
+  --row-hover: 197 50% 92%;
+  --sgrn-font: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --sgrn-mono: "Consolas", "JetBrains Mono", "Courier New", monospace;
+  color-scheme: light;
+}
+
+.light {
+  --primary-foreground: 0 0% 100%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 0 68% 44%;
+  --destructive-foreground: 0 0% 100%;
+  --th-bg: 210 10% 93%;
+  --row-hover: 199 48% 95%;
+  color-scheme: light;
+}
+
+.jet-black {
+  --background: 222 47% 7%;
+  --foreground: 210 25% 95%;
+  --card: 222 40% 10%;
+  --card-foreground: 210 25% 95%;
+  --popover: 222 40% 11%;
+  --popover-foreground: 210 25% 95%;
+  --primary: 213 94% 58%;
+  --primary-foreground: 222 47% 7%;
+  --secondary: 222 32% 14%;
+  --secondary-foreground: 210 25% 95%;
+  --muted: 222 28% 13%;
+  --muted-foreground: 215 14% 64%;
+  --accent: 174 72% 48%;
+  --accent-foreground: 222 47% 7%;
+  --destructive: 0 72% 58%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 222 22% 19%;
+  --input: 222 28% 8%;
+  --ring: 213 94% 58%;
+}
+
+.dark {
+  --background: 0 0% 11%;
+  --foreground: 0 0% 89%;
+  --card: 0 0% 14%;
+  --card-foreground: 0 0% 89%;
+  --popover: 0 0% 14%;
+  --popover-foreground: 0 0% 89%;
+  --primary: 196 92% 44%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 0 0% 18%;
+  --secondary-foreground: 0 0% 89%;
+  --muted: 0 0% 17%;
+  --muted-foreground: 0 0% 62%;
+  --accent: 162 65% 46%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 0 72% 58%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 0 0% 24%;
+  --input: 0 0% 10%;
+  --ring: 196 92% 44%;
+}
+
+.ayu-dark {
+  --background: 210 25% 8%;
+  --foreground: 210 10% 90%;
+  --card: 210 25% 11%;
+  --card-foreground: 210 10% 90%;
+  --popover: 210 25% 11%;
+  --popover-foreground: 210 10% 90%;
+  --primary: 36 100% 66%;
+  --primary-foreground: 210 25% 8%;
+  --secondary: 210 20% 15%;
+  --secondary-foreground: 210 10% 90%;
+  --muted: 210 20% 13%;
+  --muted-foreground: 210 10% 60%;
+  --accent: 187 72% 58%;
+  --accent-foreground: 210 25% 8%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 210 20% 19%;
+  --input: 210 25% 7%;
+  --ring: 36 100% 66%;
+}
+
+.catppuccin {
+  --background: 240 21% 15%;
+  --foreground: 226 64% 88%;
+  --card: 240 21% 12%;
+  --card-foreground: 226 64% 88%;
+  --popover: 240 21% 12%;
+  --popover-foreground: 226 64% 88%;
+  --primary: 267 84% 81%;
+  --primary-foreground: 240 21% 15%;
+  --secondary: 240 21% 20%;
+  --secondary-foreground: 226 64% 88%;
+  --muted: 240 21% 18%;
+  --muted-foreground: 240 14% 62%;
+  --accent: 183 74% 69%;
+  --accent-foreground: 240 21% 15%;
+  --destructive: 343 81% 75%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 240 21% 24%;
+  --input: 240 21% 10%;
+  --ring: 267 84% 81%;
+}
+
+.dracula {
+  --background: 231 15% 18%;
+  --foreground: 60 30% 96%;
+  --card: 231 15% 21%;
+  --card-foreground: 60 30% 96%;
+  --popover: 231 15% 21%;
+  --popover-foreground: 60 30% 96%;
+  --primary: 265 89% 78%;
+  --primary-foreground: 231 15% 18%;
+  --secondary: 231 15% 26%;
+  --secondary-foreground: 60 30% 96%;
+  --muted: 231 15% 24%;
+  --muted-foreground: 231 15% 66%;
+  --accent: 326 100% 74%;
+  --accent-foreground: 231 15% 18%;
+  --destructive: 0 100% 67%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 231 10% 30%;
+  --input: 231 15% 14%;
+  --ring: 265 89% 78%;
+}
+
+.gruvbox {
+  --background: 0 0% 15%;
+  --foreground: 45 35% 81%;
+  --card: 0 0% 12%;
+  --card-foreground: 45 35% 81%;
+  --popover: 0 0% 12%;
+  --popover-foreground: 45 35% 81%;
+  --primary: 43 74% 58%;
+  --primary-foreground: 0 0% 15%;
+  --secondary: 0 0% 19%;
+  --secondary-foreground: 45 35% 81%;
+  --muted: 0 0% 18%;
+  --muted-foreground: 45 10% 60%;
+  --accent: 142 40% 55%;
+  --accent-foreground: 0 0% 15%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 0 0% 25%;
+  --input: 0 0% 10%;
+  --ring: 43 74% 58%;
+}
+
+.nord {
+  --background: 220 16% 22%;
+  --foreground: 210 15% 95%;
+  --card: 220 16% 25%;
+  --card-foreground: 210 15% 95%;
+  --popover: 220 16% 25%;
+  --popover-foreground: 210 15% 95%;
+  --primary: 193 43% 67%;
+  --primary-foreground: 220 16% 22%;
+  --secondary: 220 16% 29%;
+  --secondary-foreground: 210 15% 95%;
+  --muted: 220 16% 27%;
+  --muted-foreground: 210 15% 68%;
+  --accent: 179 25% 65%;
+  --accent-foreground: 220 16% 22%;
+  --destructive: 354 70% 64%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 220 16% 32%;
+  --input: 220 16% 18%;
+  --ring: 193 43% 67%;
+}
+
+.tokyo-night {
+  --background: 235 24% 13%;
+  --foreground: 228 89% 86%;
+  --card: 235 24% 10%;
+  --card-foreground: 228 89% 86%;
+  --popover: 235 24% 10%;
+  --popover-foreground: 228 89% 86%;
+  --primary: 221 100% 72%;
+  --primary-foreground: 235 24% 13%;
+  --secondary: 235 24% 17%;
+  --secondary-foreground: 228 89% 86%;
+  --muted: 235 24% 15%;
+  --muted-foreground: 228 30% 62%;
+  --accent: 290 80% 72%;
+  --accent-foreground: 235 24% 13%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 235 24% 22%;
+  --input: 235 24% 9%;
+  --ring: 221 100% 72%;
+}
+
+.retro {
+  --background: 120 100% 2%;
+  --foreground: 135 100% 50%;
+  --card: 120 100% 3%;
+  --card-foreground: 135 100% 50%;
+  --popover: 120 100% 3%;
+  --popover-foreground: 135 100% 50%;
+  --primary: 135 100% 50%;
+  --primary-foreground: 120 100% 2%;
+  --secondary: 120 80% 6%;
+  --secondary-foreground: 135 100% 50%;
+  --muted: 120 80% 5%;
+  --muted-foreground: 135 60% 45%;
+  --accent: 165 100% 45%;
+  --accent-foreground: 120 100% 2%;
+  --destructive: 0 100% 50%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 135 80% 18%;
+  --input: 120 100% 2%;
+  --ring: 135 100% 50%;
+}
+
+.jet-black,
+.dark,
+.ayu-dark,
+.catppuccin,
+.dracula,
+.gruvbox,
+.nord,
+.tokyo-night,
+.retro {
+  --toolbar-bg: var(--card);
+  --toolbar-border: var(--border);
+  --th-bg: var(--muted);
+  --row-hover: var(--secondary);
+  --success: 150 60% 52%;
+  --success-foreground: 222 47% 7%;
+  --warning: 38 92% 58%;
+  --warning-foreground: 222 47% 7%;
+  --info: 213 94% 68%;
+  --info-foreground: 222 47% 7%;
+  --surface-elevated: var(--secondary);
+  color-scheme: dark;
+}
+
+/* ============================================================================
+   BASE RESET
+   ============================================================================ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  min-width: 320px;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-family: var(--sgrn-font);
+  font-size: 13.5px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  font-synthesis: none;
+}
+
+a {
+  color: hsl(var(--primary));
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  border-radius: var(--radius);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+a:focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 2px;
+}
+
+/* ============================================================================
+   UNIFIED TOP BAR (52px sticky — matches Datastore shell.css 1:1)
+   ============================================================================ */
+
+.sgrn-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 52px;
+  padding: 0 14px;
+  background: hsl(var(--toolbar-bg));
+  border-bottom: 1px solid hsl(var(--toolbar-border));
+}
+
+.sgrn-topbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.sgrn-topbar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding-right: 12px;
+  margin-right: 8px;
+  border-right: 1px solid hsl(var(--toolbar-border));
+  color: hsl(var(--foreground));
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sgrn-topbar-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 0;
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  font-family: var(--sgrn-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.sgrn-topbar-link {
+  display: inline-flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 14px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.sgrn-topbar-link:hover {
+  background: hsl(var(--primary) / 0.08);
+  color: hsl(var(--primary));
+  text-decoration: none;
+}
+
+.sgrn-topbar-link.active {
+  background: hsl(var(--primary) / 0.1);
+  color: hsl(var(--primary));
+  border-bottom-color: hsl(var(--primary));
+}
+
+.sgrn-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sgrn-topbar-sep {
+  width: 1px;
+  height: 18px;
+  background: hsl(var(--toolbar-border));
+}
+
+.sgrn-topbar-user {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+}
+
+.sgrn-topbar-user-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+  white-space: nowrap;
+}
+
+.sgrn-topbar-user-role {
+  font-size: 10px;
+  color: hsl(var(--muted-foreground));
+  white-space: nowrap;
+}
+
+.sgrn-theme-select {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* ============================================================================
+   CLEAN, FLAT BUTTONS
+   ============================================================================ */
+
+.sgrn-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.sgrn-btn:hover:not(:disabled) {
+  background: hsl(var(--secondary));
+  border-color: hsl(var(--foreground) / 0.35);
+}
+
+.sgrn-btn:active:not(:disabled) {
+  background: hsl(var(--muted));
+}
+
+.sgrn-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sgrn-btn-primary {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+
+.sgrn-btn-primary:hover:not(:disabled) {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--primary) / 0.9);
+  color: hsl(var(--primary-foreground));
+}
+
+.sgrn-btn-danger {
+  border-color: hsl(var(--destructive) / 0.4);
+  background: transparent;
+  color: hsl(var(--destructive));
+}
+
+.sgrn-btn-danger:hover:not(:disabled) {
+  border-color: hsl(var(--destructive));
+  background: hsl(var(--destructive) / 0.08);
+  color: hsl(var(--destructive));
+}
+
+/* ============================================================================
+   CLEAN INPUTS
+   ============================================================================ */
+
+.sgrn-input {
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--input));
+  color: hsl(var(--foreground));
+  font-size: 13px;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.sgrn-input::placeholder {
+  color: hsl(var(--muted-foreground) / 0.72);
+}
+
+.sgrn-input:focus {
+  outline: none;
+  border-color: hsl(var(--primary));
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 0.15);
+}
+
+/* ============================================================================
+   PAGE LAYOUT, PANELS & STATUS BADGES
+   ============================================================================ */
+
+.sgrn-page {
+  width: min(1240px, 100%);
+  margin: 0 auto;
+  padding: 22px clamp(16px, 2.5vw, 24px) 44px;
+}
+
+.sgrn-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.sgrn-page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: hsl(var(--foreground));
+}
+
+.sgrn-page-subtitle {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+}
+
+.sgrn-panel {
+  display: flex;
+  flex-direction: column;
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.sgrn-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.sgrn-panel-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: hsl(var(--foreground));
+}
+
+.sgrn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0;
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sgrn-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.sgrn-badge-ok {
+  background: hsl(var(--success) / 0.12);
+  color: hsl(var(--success));
+}
+
+.sgrn-badge-warn {
+  background: hsl(var(--warning) / 0.12);
+  color: hsl(var(--warning));
+}
+
+.sgrn-badge-err {
+  background: hsl(var(--destructive) / 0.12);
+  color: hsl(var(--destructive));
+}
+
+/* ============================================================================
+   MINIMAL CENTERED SIGN-IN WINDOW
+   ============================================================================ */
+
+.sgrn-signin-root {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100vh;
+  padding: 24px 16px;
+}
+
+.sgrn-signin-window {
+  width: min(400px, 100%);
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.sgrn-signin-titlebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: hsl(var(--toolbar-bg));
+  border-bottom: 1px solid hsl(var(--toolbar-border));
+}
+
+.sgrn-signin-titlebar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: hsl(var(--foreground));
+}
+
+.sgrn-signin-body {
+  padding: 22px 20px;
+}
+
+.sgrn-signin-brand-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  color: hsl(var(--foreground));
+}
+
+.sgrn-signin-brand-desc {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: hsl(var(--muted-foreground));
+}
+
+.sgrn-signin-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+}
+
+.sgrn-signin-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sgrn-signin-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+}
+
+.sgrn-signin-submit {
+  width: 100%;
+  min-height: 36px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.sgrn-signin-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: hsl(var(--destructive) / 0.1);
+  color: hsl(var(--destructive));
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.sgrn-signin-note {
+  display: block;
+  margin-top: 14px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: hsl(var(--muted-foreground));
+}
+
+.sgrn-signin-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid hsl(var(--border));
+  background: hsl(var(--muted) / 0.5);
+  font-family: var(--sgrn-mono);
+  font-size: 10.5px;
+  color: hsl(var(--muted-foreground));
+}
+
+.sgrn-signin-online {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: hsl(var(--success));
+}
+
+.sgrn-signin-clock-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@media (max-width: 720px) {
+  .sgrn-topbar-user {
+    display: none;
+  }
+
+  .sgrn-page-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

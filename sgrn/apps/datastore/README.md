@@ -47,5 +47,5 @@ binary); run `--help` for the full printed guide.
 Links `sgrn_datastore_lib` (whole-archive in static builds so Drogon's
 global-constructor route registration survives `--as-needed`), with Drogon,
 Trantor, fmt, jsoncpp, OpenSSL, PostgreSQL, zstd, and AWS SDKs via
-the library. Builds with the `sgrn_pch_net` precompiled header; dashboard,
-SQL and config assets are embedded at compile time.
+the library. PCH (`sgrn_pch_datastore`) is applied to `sgrn_datastore_lib`;
+dashboard, SQL and config assets are embedded at compile time.

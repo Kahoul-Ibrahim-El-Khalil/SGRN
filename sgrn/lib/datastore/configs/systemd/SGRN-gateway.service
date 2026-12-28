@@ -11,6 +11,7 @@ WorkingDirectory=${SGRN_DATA_DIR}/gateway
 EnvironmentFile=-${SGRN_DATA_DIR}/.env
 Environment="PATH=${SGRN_BIN_DIR}:/usr/bin:/bin"
 ExecStart=${SGRN_BIN_DIR}/gateway ${SGRN_DATA_DIR}/gateway/gateway.json
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true

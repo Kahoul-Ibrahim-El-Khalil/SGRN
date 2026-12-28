@@ -28,12 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="SGRN prompt control worker", version="0.1.0", lifespan=lifespan)
 
-    async def authenticated(
-        request: Request,
-        authorization: str | None = Header(default=None),
-        cookie: str | None = Header(default=None),
-    ) -> str:
-        token = _token(authorization, cookie)
+    async def _introspect(request: Request, token: str) -> dict:
         try:
             response = await request.app.state.http.get(
                 f"{settings.datastore_url.rstrip('/')}/api/v1/auth/introspect",
@@ -45,6 +40,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(401, "invalid or expired token")
         if response.status_code != 200:
             raise HTTPException(503, "datastore identity service unavailable")
+        return response.json()
+
+    async def authenticated(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        cookie: str | None = Header(default=None),
+    ) -> str:
+        token = _token(authorization, cookie)
+        await _introspect(request, token)
         return token
 
     async def platform_admin(
@@ -52,15 +56,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         authorization: str | None = Header(default=None),
         cookie: str | None = Header(default=None),
     ) -> str:
-        token = await authenticated(request, authorization, cookie)
-        try:
-            response = await request.app.state.http.get(
-                f"{settings.datastore_url.rstrip('/')}/api/v1/auth/introspect",
-                headers={"Authorization": f"Bearer {token}"},
-            )
-        except httpx.HTTPError as exc:
-            raise HTTPException(503, "datastore identity service unavailable") from exc
-        claims = response.json().get("user", response.json())
+        token = _token(authorization, cookie)
+        data = await _introspect(request, token)
+        claims = data.get("user", data)
         if not claims.get("is_platform_admin", False) and int(claims.get("admin_level", 0) or 0) < 3:
             raise HTTPException(403, "platform administrator permission required")
         return token

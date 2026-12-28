@@ -1,6 +1,10 @@
 #include "types.hpp"
 #include <drogon/drogon.h>
 
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -47,15 +51,106 @@ std::string bearer(const drogon::HttpRequestPtr& request) {
     return cookie.substr(start + key.size(), end == std::string::npos ? std::string::npos : end - start - key.size());
 }
 
-std::string capture(const std::string& command) {
-    std::unique_ptr<FILE, decltype(&pclose)> pipe(popen(command.c_str(), "r"), pclose);
-    if (!pipe)
-        return {};
+std::string trim(std::string value) {
+    while (!value.empty() && (value.back() == '\n' || value.back() == '\r' || value.back() == ' ' || value.back() == '\t'))
+        value.pop_back();
+    std::size_t start = 0;
+    while (start < value.size() && (value[start] == '\n' || value[start] == '\r' || value[start] == ' ' || value[start] == '\t'))
+        ++start;
+    return start > 0 ? value.substr(start) : value;
+}
+
+struct ExecResult {
+    int exit_code{-1};
     std::string output;
-    char buffer[512];
-    while (fgets(buffer, sizeof(buffer), pipe.get()))
-        output += buffer;
-    return output;
+};
+
+ExecResult execCommand(const std::vector<std::string>& args, bool capture_output) {
+    ExecResult res;
+    if (args.empty())
+        return res;
+    int pipefd[2]{-1, -1};
+    if (capture_output && ::pipe(pipefd) != 0)
+        return res;
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        if (pipefd[0] >= 0)
+            ::close(pipefd[0]);
+        if (pipefd[1] >= 0)
+            ::close(pipefd[1]);
+        return res;
+    }
+    if (pid == 0) {
+        if (capture_output) {
+            ::close(pipefd[0]);
+            ::dup2(pipefd[1], STDOUT_FILENO);
+            ::close(pipefd[1]);
+        }
+        const int devnull = ::open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            ::dup2(devnull, STDERR_FILENO);
+            ::close(devnull);
+        }
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1);
+        for (const auto& a : args)
+            argv.push_back(const_cast<char*>(a.c_str()));
+        argv.push_back(nullptr);
+        ::execvp(argv[0], argv.data());
+        _exit(127);
+    }
+    if (capture_output) {
+        ::close(pipefd[1]);
+        char buffer[512];
+        ssize_t n = 0;
+        while ((n = ::read(pipefd[0], buffer, sizeof(buffer))) > 0)
+            res.output.append(buffer, static_cast<std::size_t>(n));
+        ::close(pipefd[0]);
+        res.output = trim(std::move(res.output));
+    }
+    int status = 0;
+    if (::waitpid(pid, &status, 0) == pid && WIFEXITED(status))
+        res.exit_code = WEXITSTATUS(status);
+    return res;
+}
+
+std::string capture(const std::vector<std::string>& args) {
+    return execCommand(args, true).output;
+}
+
+int runAction(const std::vector<std::string>& args) {
+    return execCommand(args, false).exit_code;
+}
+
+std::optional<JsonValue> readJsonFile(const fs::path& path);
+
+JsonValue readDeploymentJournal() {
+    JsonValue out = sgrn::json::object();
+    const fs::path path = envOr("SGRN_DEPLOYMENT_JOURNAL_PATH", "/var/lib/sgrn/deployment.journal");
+    if (!fs::is_regular_file(path)) {
+        out["state"] = "unknown";
+        return out;
+    }
+    if (auto parsed = readJsonFile(path); parsed && parsed->is_object())
+        return *parsed;
+    std::ifstream stream(path);
+    JsonValue values = sgrn::json::object();
+    std::string line;
+    std::string state = "unknown";
+    while (std::getline(stream, line)) {
+        const auto eq = line.find('=');
+        if (eq == std::string::npos)
+            continue;
+        const std::string key = trim(line.substr(0, eq));
+        const std::string val = trim(line.substr(eq + 1));
+        if (key == "state")
+            state = val;
+        else if (!key.empty())
+            values[key] = val;
+    }
+    out["state"] = state;
+    out["values"] = std::move(values);
+    return out;
 }
 
 JsonValue& lastRestartOperation() {
@@ -144,9 +239,18 @@ drogon::Task<Identity> identify(const drogon::HttpRequestPtr& request, const std
 }
 
 std::string unitFor(std::string_view service) {
-    static const std::unordered_map<std::string, std::string> units{{"datastore", "SGRN-datastore.service"},
-        {"gateway", "SGRN-gateway.service"}, {"prompt", "SGRN-prompt.service"}, {"semantic", "SGRN-semantic-index.timer"},
-        {"semantic-timer", "SGRN-semantic-index.timer"}, {"semantic-worker", "SGRN-semantic-index.service"}};
+    static const std::unordered_map<std::string, std::string> units{
+        {"datastore", "SGRN-datastore.service"},
+        {"gateway", "SGRN-gateway.service"},
+        {"prompt", "SGRN-prompt.service"},
+        {"semantic", "SGRN-semantic-index.timer"},
+        {"semantic-timer", "SGRN-semantic-index.timer"},
+        {"semantic-worker", "SGRN-semantic-index.service"},
+        {"postgres", "SGRN-postgres.service"},
+        {"garage", "SGRN-garage.service"},
+        {"nginx", "SGRN-nginx.service"},
+        {"ollama", "ollama.service"},
+    };
     const auto it = units.find(std::string(service));
     return it == units.end() ? std::string{} : it->second;
 }
@@ -198,7 +302,7 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
         JsonValue result = sgrn::json::object();
         for (const auto& name : {"prompt", "semantic-timer", "semantic-worker"}) {
             const std::string unit = unitFor(name);
-            const std::string state = capture("systemctl show " + unit + " --property=ActiveState,SubState --value --no-pager 2>/dev/null");
+            const std::string state = capture({"systemctl", "show", unit, "--property=ActiveState,SubState", "--value", "--no-pager"});
             result[name]["service"] = unit;
             result[name]["state"] = state;
         }
@@ -223,7 +327,7 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
         result["service"] = service;
         result["unit"] = unit;
         result["lines"] = lines;
-        result["log"] = capture("journalctl -u " + unit + " -n " + std::to_string(lines) + " --no-pager -o short-iso 2>/dev/null");
+        result["log"] = capture({"journalctl", "-u", unit, "-n", std::to_string(lines), "--no-pager", "-o", "short-iso"});
         co_return typedJson(std::move(result));
     }
     if (platform_health) {
@@ -231,24 +335,68 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
         result["status"] = "ok";
         result["services"]["platform"]["state"] = "healthy";
         result["services"]["datastore"]["state"] =
-            capture("systemctl is-active SGRN-datastore.service 2>/dev/null").find("active") != std::string::npos ? "healthy"
-                                                                                                                  : "unavailable";
+            capture({"systemctl", "is-active", "SGRN-datastore.service"}) == "active" ? "healthy" : "unavailable";
         result["services"]["gateway"]["state"] =
-            capture("systemctl is-active SGRN-gateway.service 2>/dev/null").find("active") != std::string::npos ? "healthy" : "unavailable";
+            capture({"systemctl", "is-active", "SGRN-gateway.service"}) == "active" ? "healthy" : "unavailable";
         result["services"]["prompt"]["state"] =
-            capture("systemctl is-active SGRN-prompt.service 2>/dev/null").find("active") != std::string::npos ? "healthy" : "unavailable";
+            capture({"systemctl", "is-active", "SGRN-prompt.service"}) == "active" ? "healthy" : "unavailable";
         co_return typedJson(std::move(result));
     }
     if (status) {
+        auto svcState = [](const std::string& unit) {
+            const std::string raw = capture({"systemctl", "is-active", unit});
+            if (raw == "active")
+                return std::string("healthy");
+            return raw.empty() ? std::string("down") : raw;
+        };
+        const std::pair<const char*, std::pair<const char*, bool>> units[] = {
+            {"datastore", {"SGRN-datastore.service", true}},
+            {"gateway", {"SGRN-gateway.service", true}},
+            {"prompt", {"SGRN-prompt.service", true}},
+            {"semantic", {"SGRN-semantic-index.timer", false}},
+            {"postgres", {"SGRN-postgres.service", false}},
+            {"garage", {"SGRN-garage.service", false}},
+            {"nginx", {"SGRN-nginx.service", false}},
+            {"ollama", {"ollama.service", false}},
+        };
+        JsonValue services = sgrn::json::array();
+        bool all_ok = true;
+        for (const auto& [name, entry] : units) {
+            const std::string state = svcState(entry.first);
+            if (entry.second && state != "healthy")
+                all_ok = false;
+            JsonValue item = sgrn::json::object();
+            item["name"] = name;
+            item["state"] = state;
+            sgrn::json::append(services, std::move(item));
+        }
+        const std::string prompt_url = envOr("SGRN_PLATFORM_PROMPT_URL", "http://127.0.0.1:8099");
         JsonValue result = sgrn::json::object();
-        result["status"] = "ok";
-        result["services"]["datastore"]["state"] = capture("systemctl is-active SGRN-datastore.service 2>/dev/null");
-        result["services"]["gateway"]["state"] = capture("systemctl is-active SGRN-gateway.service 2>/dev/null");
-        result["services"]["prompt"]["state"] = capture("systemctl is-active SGRN-prompt.service 2>/dev/null");
-        result["services"]["semantic"]["state"] = capture("systemctl is-active SGRN-semantic-index.timer 2>/dev/null");
+        result["status"] = all_ok ? "ok" : "degraded";
+        result["checked_at"] = static_cast<int64_t>(
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+        result["services"] = std::move(services);
+        try {
+            auto prompt_client = drogon::HttpClient::newHttpClient(prompt_url, drogon::app().getLoop());
+            auto prompt_req = drogon::HttpRequest::newHttpRequest();
+            prompt_req->setMethod(drogon::Get);
+            prompt_req->setPath("/v1/status");
+            prompt_req->addHeader("Authorization", "Bearer " + identity.token);
+            auto prompt_resp = co_await prompt_client->sendRequestCoro(prompt_req, 2.0);
+            if (prompt_resp && prompt_resp->statusCode() == drogon::k200OK) {
+                const auto parsed = sgrn::json::parseValue(std::string(prompt_resp->body()));
+                if (!parsed.hasError()) {
+                    if (const auto* llm = sgrn::json::find(parsed.value(), "llm"))
+                        result["llm"] = *llm;
+                }
+            }
+        } catch (...) {
+            // Optional: prompt service may be stopped under the 'core' profile.
+        }
+        result["deployment"] = readDeploymentJournal();
         result["configuration"]["datastore_url"] = datastore_url;
         result["configuration"]["gateway_url"] = envOr("SGRN_PLATFORM_GATEWAY_URL", "http://127.0.0.1:8000");
-        result["configuration"]["prompt_url"] = envOr("SGRN_PLATFORM_PROMPT_URL", "http://127.0.0.1:8099");
+        result["configuration"]["prompt_url"] = prompt_url;
         co_return typedJson(std::move(result));
     }
     if (operation_status) {
@@ -270,7 +418,7 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
         operation["started_at"] = id;
         JsonValue restarted = sgrn::json::array();
         for (const auto& unit : {"SGRN-datastore.service", "SGRN-gateway.service", "SGRN-prompt.service"}) {
-            const bool ok = std::system((std::string("sudo -n systemctl restart ") + unit).c_str()) == 0;
+            const bool ok = runAction({"sudo", "-n", "systemctl", "restart", unit}) == 0;
             sgrn::json::append(restarted, sgrn::json::string(unit));
             if (!ok)
                 operation["state"] = "failed";
@@ -287,11 +435,11 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
         co_return typedJson(std::move(result), drogon::k202Accepted);
     }
     if (capabilities) {
-        const std::string timer = capture("systemctl is-active SGRN-semantic-index.timer 2>/dev/null");
-        const std::string worker = capture("systemctl is-active SGRN-semantic-index.service 2>/dev/null");
+        const std::string timer = capture({"systemctl", "is-active", "SGRN-semantic-index.timer"});
+        const std::string worker = capture({"systemctl", "is-active", "SGRN-semantic-index.service"});
         JsonValue result = sgrn::json::object();
-        result["prompting"]["enabled"] = capture("systemctl is-active SGRN-prompt.service 2>/dev/null").find("active") != std::string::npos;
-        result["semantic"]["enabled"] = timer.find("active") != std::string::npos || worker.find("active") != std::string::npos;
+        result["prompting"]["enabled"] = capture({"systemctl", "is-active", "SGRN-prompt.service"}) == "active";
+        result["semantic"]["enabled"] = timer == "active" || worker == "active";
         result["semantic"]["timer"]["state"] = timer;
         result["semantic"]["worker"]["state"] = worker;
         co_return typedJson(std::move(result));
@@ -299,7 +447,7 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
     if (gateway_status) {
         JsonValue result = sgrn::json::object();
         result["service"]["service"] = "SGRN-gateway.service";
-        result["service"]["state"] = capture("systemctl is-active SGRN-gateway.service 2>/dev/null");
+        result["service"]["state"] = capture({"systemctl", "is-active", "SGRN-gateway.service"});
         result["config_path"] = envOr("SGRN_PLATFORM_GATEWAY_CONFIG_PATH", "");
         co_return typedJson(std::move(result));
     }
@@ -315,6 +463,11 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
             fs::path target = config_path;
             if (gateway_schema_rollback) {
                 const auto config = readJsonFile(config_path);
+                if (!config) {
+                    JsonValue body = sgrn::json::object();
+                    body["detail"] = "gateway configuration does not exist or is invalid";
+                    co_return typedJson(std::move(body), drogon::k422UnprocessableEntity);
+                }
                 const std::string schema_key =
                     stringMember(*config, "schema").empty() ? stringMember(*config, "schema_file") : stringMember(*config, "schema");
                 target = schema_key.empty()                   ? fs::path{}
@@ -362,8 +515,15 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
             }
             const std::string content = encoded.value();
             const bool existed = fs::exists(config_path);
-            if (existed)
-                fs::copy_file(config_path, config_path.string() + ".bak", fs::copy_options::overwrite_existing);
+            if (existed) {
+                std::error_code backup_error;
+                fs::copy_file(config_path, config_path.string() + ".bak", fs::copy_options::overwrite_existing, backup_error);
+                if (backup_error) {
+                    JsonValue body = sgrn::json::object();
+                    body["detail"] = "could not back up gateway configuration";
+                    co_return typedJson(std::move(body), drogon::k500InternalServerError);
+                }
+            }
             if (!writeTextFile(config_path, content)) {
                 JsonValue body = sgrn::json::object();
                 body["detail"] = "could not save gateway configuration";
@@ -402,7 +562,13 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
             body["detail"] = "payload.content must be a non-empty schema string";
             co_return typedJson(std::move(body), drogon::k400BadRequest);
         }
-        fs::copy_file(schema_path, schema_path.string() + ".bak", fs::copy_options::overwrite_existing);
+        std::error_code backup_error;
+        fs::copy_file(schema_path, schema_path.string() + ".bak", fs::copy_options::overwrite_existing, backup_error);
+        if (backup_error) {
+            JsonValue body = sgrn::json::object();
+            body["detail"] = "could not back up gateway schema";
+            co_return typedJson(std::move(body), drogon::k500InternalServerError);
+        }
         if (!writeTextFile(schema_path, payload.value().content)) {
             JsonValue body = sgrn::json::object();
             body["detail"] = "could not save gateway schema";
@@ -440,15 +606,20 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
             co_return typedJson(std::move(body), drogon::k404NotFound);
         }
         JsonValue applied = sgrn::json::array();
-        for (const auto& [profile_service, profile_action] : actions) {
+        for (const auto& [profile_service, svc_action] : actions) {
             const std::string unit = unitFor(profile_service);
-            const std::string command = profile_action == "enable"    ? "sudo -n systemctl enable --now "
-                                        : profile_action == "disable" ? "sudo -n systemctl disable --now "
-                                                                      : std::string("sudo -n systemctl ") + profile_action + " ";
-            const int rc = std::system((command + unit).c_str());
+            std::vector<std::string> cmd = {"sudo", "-n", "systemctl"};
+            if (svc_action == "enable" || svc_action == "disable") {
+                cmd.push_back(svc_action);
+                cmd.push_back("--now");
+            } else {
+                cmd.push_back(svc_action);
+            }
+            cmd.push_back(unit);
+            const int rc = runAction(cmd);
             JsonValue item = sgrn::json::object();
             item["service"] = unit;
-            item["action"] = profile_action;
+            item["action"] = svc_action;
             item["ok"] = rc == 0;
             sgrn::json::append(applied, std::move(item));
         }
@@ -464,10 +635,15 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
         body["detail"] = "unsupported service action";
         co_return typedJson(std::move(body), drogon::k404NotFound);
     }
-    const std::string command = action == "enable"    ? "sudo -n systemctl enable --now "
-                                : action == "disable" ? "sudo -n systemctl disable --now "
-                                                      : std::string("sudo -n systemctl ") + action + " ";
-    const int rc = std::system((command + unit).c_str());
+    std::vector<std::string> cmd = {"sudo", "-n", "systemctl"};
+    if (action == "enable" || action == "disable") {
+        cmd.push_back(action);
+        cmd.push_back("--now");
+    } else {
+        cmd.push_back(action);
+    }
+    cmd.push_back(unit);
+    const int rc = runAction(cmd);
     JsonValue result = sgrn::json::object();
     result["action"] = action;
     result["service"] = unit;

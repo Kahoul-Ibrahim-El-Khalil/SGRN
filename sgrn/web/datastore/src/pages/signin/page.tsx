@@ -53,43 +53,30 @@ export default function SignInPage() {
 
     return (
         <div className="signin-root">
-            {/* Top logos bar */}
-            <div className="signin-topbar-actions">
-                <ThemeToggle />
-            </div>
-            {/* Split body */}
-            <main className="signin-body">
-                {/* Left panel — branding */}
-                <div className="signin-left">
-                    <div className="signin-brand">
-                        <h1 className="signin-brand-title">SGRN</h1>
-                        <p className="signin-brand-sub">Resource Management Platform</p>
-                        <p className="signin-brand-desc">
-                            Secure access to storage, domains, and platform administration from one dashboard.
-                        </p>
-                    </div>
-
-                    <div className="signin-clock">
-                        <div className="signin-clock-time">{timeStr}</div>
-                        <div className="signin-clock-date">{dateStr}</div>
-                        <div className="signin-clock-indicator">
-                            <Terminal size={10} />
-                            <span>SYSTEM ONLINE</span>
-                        </div>
-                    </div>
+            <div className="signin-window">
+                <div className="signin-titlebar">
+                    <span className="signin-titlebar-label">
+                        <span className="signin-brand-mark">S</span>
+                        SGRN — Operator Sign In
+                    </span>
+                    <ThemeToggle />
                 </div>
 
-                {/* Right panel — form */}
-                <div className="signin-form-card">
-                    <h2 className="signin-form-title">Sign in</h2>
+                <div className="signin-window-body">
+                    <h1 className="signin-form-title">Sign in</h1>
+                    <p className="signin-brand-desc">
+                        Access Datastore, Platform, and Prompt with one account.
+                    </p>
 
                     <form onSubmit={handleSubmit} className="signin-form">
                         <div className="signin-field">
-                            <label className="signin-label">Email</label>
+                            <label className="signin-label" htmlFor="signin-email">Email address</label>
                             <input
+                                id="signin-email"
                                 className="input-desktop"
                                 type="email"
                                 name="email"
+                                autoComplete="username"
                                 value={formData.email}
                                 onChange={handleChange}
                                 placeholder="operator@domain.com"
@@ -98,11 +85,13 @@ export default function SignInPage() {
                             />
                         </div>
                         <div className="signin-field">
-                            <label className="signin-label">Password</label>
+                            <label className="signin-label" htmlFor="signin-password">Password</label>
                             <input
+                                id="signin-password"
                                 className="input-desktop"
                                 type="password"
                                 name="password"
+                                autoComplete="current-password"
                                 value={formData.password}
                                 onChange={handleChange}
                                 placeholder="••••••••••••"
@@ -115,7 +104,17 @@ export default function SignInPage() {
                         </button>
                     </form>
                 </div>
-            </main>
+
+                <div className="signin-statusbar">
+                    <span className="signin-clock-indicator">
+                        <Terminal size={11} />
+                        <span>SYSTEM ONLINE</span>
+                    </span>
+                    <span className="signin-statusbar-time">
+                        {timeStr} · {dateStr}
+                    </span>
+                </div>
+            </div>
         </div>
     );
 }

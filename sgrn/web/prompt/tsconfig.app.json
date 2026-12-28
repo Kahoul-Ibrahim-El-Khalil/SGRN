@@ -15,6 +15,7 @@
     "declaration": true,
     "emitDeclarationOnly": true,
     "outDir": "dist/types-app",
+    "rootDir": "..",
     "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": { "@/*": ["src/*"] },
@@ -24,5 +25,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["src"]
+  "include": ["src", "../shared"]
 }

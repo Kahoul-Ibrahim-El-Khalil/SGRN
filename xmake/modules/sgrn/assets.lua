@@ -187,6 +187,7 @@ function prompt_dashboard()
             "index.html", "vite.config.ts", "package.json",
             "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json",
         },
+        extra_dirs    = {_root("sgrn", "web", "shared")},
     })
     return _embed("prompt-dashboard-headers", {
         out            = {"prompt", "dashboard"},
@@ -231,6 +232,7 @@ function platform_dashboard()
         embed_comment = "[sgrn] compressing platform dashboard assets",
         lockfiles = {path.join(src, "package.json")},
         config_files = {"index.html", "vite.config.ts", "package.json", "tsconfig.json", "tsconfig.app.json", "tsconfig.node.json"},
+        extra_dirs = {_root("sgrn", "web", "shared")},
     })
 end
 

@@ -1,5 +1,10 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import {
+  clearStoredToken,
+  readStoredToken,
+  saveStoredToken,
+} from "../../shared/auth";
 import "./style.css";
 
 type Llm = {
@@ -8,6 +13,8 @@ type Llm = {
   state?: string;
   loaded?: boolean;
   available?: boolean;
+  available_models?: string[];
+  error?: string | null;
 };
 type Service = {
   name: string;
@@ -47,7 +54,85 @@ type Capabilities = {
     worker?: { state?: string; result?: string };
   };
 };
-const tokenKey = "SGRN-TOKEN";
+
+const themeKey = "theme";
+const THEMES = [
+  { id: "light", name: "Light" },
+  { id: "dark", name: "Dark" },
+  { id: "jet-black", name: "Slate" },
+  { id: "ayu-dark", name: "Ayu Dark" },
+  { id: "nord", name: "Nord" },
+  { id: "dracula", name: "Dracula" },
+  { id: "catppuccin", name: "Catppuccin" },
+  { id: "gruvbox", name: "Gruvbox" },
+  { id: "tokyo-night", name: "Tokyo Night" },
+  { id: "retro", name: "Retro" },
+] as const;
+
+type ThemeId = (typeof THEMES)[number]["id"];
+const THEME_IDS: string[] = THEMES.map((t) => t.id);
+
+function readTheme(): ThemeId {
+  const saved = localStorage.getItem(themeKey);
+  return saved && THEME_IDS.includes(saved) ? (saved as ThemeId) : "light";
+}
+
+function applyTheme(theme: ThemeId) {
+  const root = document.documentElement;
+  for (const id of THEME_IDS) root.classList.remove(id);
+  root.classList.add(theme);
+  root.dataset.theme = theme;
+  root.style.colorScheme = theme === "light" ? "light" : "dark";
+  localStorage.setItem(themeKey, theme);
+}
+
+applyTheme(readTheme());
+
+function useClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const timeStr = now.toLocaleTimeString([], {
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const dateStr = now
+    .toLocaleDateString([], {
+      weekday: "long",
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    })
+    .toUpperCase();
+  return { timeStr, dateStr };
+}
+
+function ThemeSelect({
+  theme,
+  onChange,
+}: {
+  theme: ThemeId;
+  onChange: (next: ThemeId) => void;
+}) {
+  return (
+    <select
+      aria-label="Theme"
+      className="sgrn-theme-select"
+      value={theme}
+      onChange={(e) => onChange(e.target.value as ThemeId)}
+    >
+      {THEMES.map((item) => (
+        <option key={item.id} value={item.id}>
+          {item.name}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 async function signIn(email: string, password: string) {
   const r = await fetch("/api/v1/auth/user/signin", {
@@ -61,9 +146,8 @@ async function signIn(email: string, password: string) {
 }
 
 function App() {
-  const [token, setToken] = useState(
-    sessionStorage.getItem(tokenKey) ?? localStorage.getItem(tokenKey) ?? "",
-  );
+  const [theme, setTheme] = useState<ThemeId>(readTheme);
+  const [token, setToken] = useState(readStoredToken);
   const [health, setHealth] = useState<Health | null>(null);
   const [error, setError] = useState("");
   const [action, setAction] = useState("");
@@ -75,6 +159,14 @@ function App() {
   const [gatewaySchema, setGatewaySchema] = useState("");
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
   const [logs, setLogs] = useState("");
+  const [activeLogService, setActiveLogService] = useState("");
+  const { timeStr, dateStr } = useClock();
+
+  function handleThemeChange(next: ThemeId) {
+    setTheme(next);
+    applyTheme(next);
+  }
+
   async function refresh() {
     try {
       const r = await fetch("/sgrn/api/v1/status", {
@@ -143,7 +235,7 @@ function App() {
     await control(`gateway/${actionName}`, { method: "POST" });
   }
   async function serviceAction(
-    service: "prompt" | "semantic",
+    service: "prompt" | "semantic" | "ollama",
     actionName: string,
   ) {
     await control(`services/${service}/${actionName}`, { method: "POST" });
@@ -227,6 +319,7 @@ function App() {
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.detail ?? `HTTP ${r.status}`);
       setLogs(body.log ?? "No logs available");
+      setActiveLogService(service);
       setAction(`Loaded ${service} logs`);
     } catch (e) {
       setAction(e instanceof Error ? e.message : "Unable to load logs");
@@ -244,68 +337,119 @@ function App() {
     e.preventDefault();
     try {
       const next = await signIn(email, password);
-      sessionStorage.setItem(tokenKey, next);
-      localStorage.setItem(tokenKey, next);
-      document.cookie = `SGRN_SESSION=${encodeURIComponent(next)}; Path=/; Secure; SameSite=Strict`;
+      saveStoredToken(next);
       setToken(next);
     } catch (x) {
       setError(x instanceof Error ? x.message : "Unable to sign in");
     }
   }
+
   if (!token)
     return (
-      <main className="login">
-        <section>
-          <small>SGRN / CONTROL PLANE</small>
-          <h1>One front door for the plant.</h1>
-          <p>
-            Authenticate once, then inspect the health of every independently
-            deployable service.
-          </p>
-        </section>
-        <form onSubmit={login}>
-          <small>SECURE ACCESS</small>
-          <h2>Sign in to SGRN</h2>
-          <input
-            type="email"
-            placeholder="Email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-          {error && <p className="error">{error}</p>}
-          <button>Sign in</button>
-        </form>
-      </main>
-    );
-  return (
-    <main className="shell">
-      <header>
-        <div>
-          <small>SGRN / CONTROL PLANE</small>
-          <h1>System status</h1>
-          <p>
-            Unified visibility for deployment, gateway, datastore, prompt
-            service and model runtime.
-          </p>
+      <div className="sgrn-signin-root">
+        <div className="sgrn-signin-window">
+          <div className="sgrn-signin-titlebar">
+            <span className="sgrn-signin-titlebar-label">
+              <span className="sgrn-topbar-brand-mark">S</span>
+              SGRN — Operator Sign In
+            </span>
+            <ThemeSelect theme={theme} onChange={handleThemeChange} />
+          </div>
+          <div className="sgrn-signin-body">
+            <h1 className="sgrn-signin-brand-title">Sign in</h1>
+            <p className="sgrn-signin-brand-desc">
+              Access Platform, Datastore, and Prompt with one account.
+            </p>
+            <form className="sgrn-signin-form" onSubmit={login}>
+              <div className="sgrn-signin-field">
+                <label className="sgrn-signin-label" htmlFor="platform-email">
+                  Email address
+                </label>
+                <input
+                  id="platform-email"
+                  className="sgrn-input"
+                  type="email"
+                  autoComplete="username"
+                  placeholder="operator@domain.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="sgrn-signin-field">
+                <label className="sgrn-signin-label" htmlFor="platform-password">
+                  Password
+                </label>
+                <input
+                  id="platform-password"
+                  className="sgrn-input"
+                  type="password"
+                  autoComplete="current-password"
+                  placeholder="••••••••••••"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+              {error && (
+                <p className="sgrn-signin-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <button
+                type="submit"
+                className="sgrn-btn sgrn-btn-primary sgrn-signin-submit"
+              >
+                Sign in
+              </button>
+            </form>
+          </div>
+          <div className="sgrn-signin-statusbar">
+            <span className="sgrn-signin-online">
+              <span className="sgrn-signin-clock-dot" aria-hidden="true" />
+              SYSTEM ONLINE
+            </span>
+            <span>
+              {timeStr} · {dateStr}
+            </span>
+          </div>
         </div>
-        <div className="actions">
-          <button onClick={() => void restartApis()}>Restart APIs</button>
-          <a href="/sgrn/prompt/">Prompt</a>
-          <a href="/sgrn/gateway/">Gateway</a>
-          <a href="/sgrn/datastore/drive">Datastore drive</a>
+      </div>
+    );
+
+  return (
+    <>
+      <header className="sgrn-topbar">
+        <nav className="sgrn-topbar-nav" aria-label="SGRN services">
+          <span className="sgrn-topbar-brand">
+            <span className="sgrn-topbar-brand-mark">S</span>
+            SGRN
+          </span>
+          <a
+            className="sgrn-topbar-link active"
+            href="/sgrn/"
+            aria-current="page"
+          >
+            Platform
+          </a>
+          <a className="sgrn-topbar-link" href="/sgrn/prompt/">
+            Prompt
+          </a>
+          <a className="sgrn-topbar-link" href="/sgrn/datastore/drive">
+            Datastore
+          </a>
+          <a className="sgrn-topbar-link" href="/sgrn/gateway/">
+            Gateway
+          </a>
+        </nav>
+        <div className="sgrn-topbar-actions">
+          <ThemeSelect theme={theme} onChange={handleThemeChange} />
+          <div className="sgrn-topbar-sep" aria-hidden="true" />
           <button
+            type="button"
+            className="sgrn-btn"
             onClick={() => {
-              sessionStorage.removeItem(tokenKey);
-              localStorage.removeItem(tokenKey);
-              document.cookie = "SGRN_SESSION=; Path=/; Max-Age=0";
+              clearStoredToken();
               setToken("");
             }}
           >
@@ -313,228 +457,541 @@ function App() {
           </button>
         </div>
       </header>
-      <section className={`summary ${health?.status ?? "unknown"}`}>
-        <strong>
-          {health?.status === "ok"
-            ? "All services operational"
-            : health?.status === "degraded"
-              ? "Attention required"
-              : "Checking services…"}
-        </strong>
-        <span>
-          Updated{" "}
-          {health
-            ? new Date(health.checked_at * 1000).toLocaleTimeString()
-            : "—"}
-        </span>
-      </section>
-      <section className="card profile-bar">
-        <div>
-          <small>OPERATING PROFILE</small>
-          <p>Choose how much runtime and model capacity SGRN may use.</p>
-        </div>
-        <div className="actions">
-          <button onClick={() => void applyProfile("core")}>Core</button>
-          <button onClick={() => void applyProfile("assistant")}>
-            Assistant
-          </button>
-          <button onClick={() => void applyProfile("full")}>Full AI</button>
-        </div>
-      </section>
-      <section className="grid">
-        {(health?.services ?? []).map((s) => (
-          <article className={`card ${s.state}`} key={s.name}>
-            <div>
-              <span className="dot" />
-              <small>{s.state.toUpperCase()}</small>
-            </div>
-            <h2>{s.name}</h2>
-            <p>
-              {s.error ??
-                (s.status
-                  ? `HTTP ${s.status} · ${s.latency_ms} ms`
-                  : "Control-plane liveness")}
+
+      <main className="sgrn-page">
+        <section className="sgrn-page-header">
+          <div>
+            <h1 className="sgrn-page-title">System status</h1>
+            <p className="sgrn-page-subtitle">
+              Service health, gateway control, and model runtime.
             </p>
-          </article>
-        ))}
-      </section>
-      <section className="control-grid">
-        <article className="card gateway-admin">
-          <small>GATEWAY ADMINISTRATION</small>
-          <h2>
-            {gateway?.service.state ?? "unknown"} ·{" "}
-            {gateway?.service.sub_state ?? "—"}
-          </h2>
-          <p>
-            {gateway?.service.main_pid
-              ? `PID ${gateway.service.main_pid} · `
-              : ""}
-            {gateway?.runtime.state ?? "runtime unavailable"}
-          </p>
-          {gateway?.service.error && (
-            <p className="error">{gateway.service.error}</p>
-          )}
+          </div>
           <div className="actions">
-            <button onClick={() => void gatewayAction("start")}>Start</button>
-            <button onClick={() => void gatewayAction("stop")}>Stop</button>
-            <button onClick={() => void gatewayAction("restart")}>
-              Restart
-            </button>
-            <button onClick={() => void gatewayAction("reload")}>
-              Reload policy
-            </button>
-            <button onClick={() => void loadGatewayFiles()}>
-              Load config/schema
+            <button
+              type="button"
+              className="sgrn-btn"
+              onClick={() => void loadLogs("datastore")}
+            >
+              Datastore logs
             </button>
             <button
-              onClick={() =>
-                void control("gateway/config/rollback", { method: "POST" })
-              }
+              type="button"
+              className="sgrn-btn"
+              onClick={() => void restartApis()}
             >
-              Rollback config
-            </button>
-            <button
-              onClick={() =>
-                void control("gateway/schema/rollback", { method: "POST" })
-              }
-            >
-              Rollback schema
+              Restart APIs
             </button>
           </div>
-          <p>
-            <code>
-              {gateway?.config_path ?? "Gateway configuration path unavailable"}
-            </code>
-          </p>
-          {gatewayConfig && (
-            <>
-              <label htmlFor="gateway-config">
-                <small>CONFIGURATION JSON</small>
-              </label>
-              <textarea
-                id="gateway-config"
-                value={gatewayConfig}
-                onChange={(e) => setGatewayConfig(e.target.value)}
-              />
-              <button onClick={() => void saveGatewayFile("config")}>
-                Save configuration
-              </button>
-            </>
-          )}
-          {gatewaySchema && (
-            <>
-              <label htmlFor="gateway-schema">
-                <small>SCHEMA SCL</small>
-              </label>
-              <textarea
-                id="gateway-schema"
-                value={gatewaySchema}
-                onChange={(e) => setGatewaySchema(e.target.value)}
-              />
-              <button onClick={() => void saveGatewayFile("schema")}>
-                Save schema
-              </button>
-            </>
-          )}
-        </article>
-        <article className="card">
-          <small>OPTIONAL RUNTIMES</small>
-          <h2>
-            Prompting ·{" "}
-            {capabilities?.prompting.enabled ? "enabled" : "offline"}
-          </h2>
-          <p>
-            LLM prompting and agent execution can be stopped when not in use.
-          </p>
-          <div className="actions">
-            <button onClick={() => void serviceAction("prompt", "start")}>
-              Start prompting
-            </button>
-            <button onClick={() => void serviceAction("prompt", "stop")}>
-              Stop prompting
-            </button>
-            <button onClick={() => void serviceAction("prompt", "restart")}>
-              Restart prompting
-            </button>
-            <button onClick={() => void loadLogs("prompt")}>View logs</button>
-          </div>
-        </article>
-        <article className="card">
-          <small>SEMANTIC INDEXER</small>
-          <h2>
-            Semantic indexing ·{" "}
-            {capabilities?.semantic.enabled ? "enabled" : "disabled"}
-          </h2>
-          <p>
-            Timer: {capabilities?.semantic.timer?.state ?? "unknown"} · worker:{" "}
-            {capabilities?.semantic.worker?.state ?? "unknown"}
-          </p>
-          <div className="actions">
-            <button onClick={() => void serviceAction("semantic", "enable")}>
-              Enable timer
-            </button>
-            <button onClick={() => void serviceAction("semantic", "disable")}>
-              Disable timer
-            </button>
-            <button onClick={() => void serviceAction("semantic", "run")}>
-              Run once
-            </button>
-          </div>
-        </article>
-        <article className="card">
-          <small>MODEL RUNTIME</small>
-          <h2>{health?.llm?.model ?? "LLM"}</h2>
-          <p>
-            {health?.llm?.provider ?? "—"} · {health?.llm?.state ?? "unknown"}
-          </p>
-          <div className="actions">
-            <input
-              aria-label="LLM model"
-              value={llmModel}
-              onChange={(e) => setLlmModel(e.target.value)}
-            />
-            <button
-              onClick={() =>
-                void control("config", {
-                  method: "PUT",
-                  body: JSON.stringify({ llm_model: llmModel }),
-                })
-              }
-            >
-              Save model
-            </button>
-            <button
-              onClick={() => void control("llm/load", { method: "POST" })}
-            >
-              Load LLM
-            </button>
-          </div>
-        </article>
-        <article className="card">
-          <small>DEPLOYMENT JOURNAL</small>
-          <h2>{health?.deployment?.state ?? "unknown"}</h2>
-          <p>
-            {health?.deployment?.values?.phase ??
-              "No deployment phase reported"}{" "}
-            · {health?.deployment?.values?.phase_status ?? "—"}
-          </p>
-          <code>{health?.deployment?.values?.phase_detail ?? ""}</code>
-        </article>
-      </section>
-      {logs && (
-        <section className="card log-panel">
-          <div className="actions">
-            <small>SERVICE LOG</small>
-            <button onClick={() => setLogs("")}>Close</button>
-          </div>
-          <pre>{logs}</pre>
         </section>
-      )}
-      {action && <p className="banner">{action}</p>}
-      {error && <p className="error banner">{error}</p>}
-    </main>
+
+        <section className={`summary-bar ${health?.status ?? "unknown"}`}>
+          <div className="actions">
+            <span
+              className={`sgrn-badge ${
+                health?.status === "ok"
+                  ? "sgrn-badge-ok"
+                  : health?.status === "degraded"
+                    ? "sgrn-badge-warn"
+                    : ""
+              }`}
+            >
+              {health?.status === "ok"
+                ? "All OK"
+                : health?.status === "degraded"
+                  ? "Degraded"
+                  : "Checking"}
+            </span>
+            <strong>
+              {health?.status === "ok"
+                ? "All services operational"
+                : health?.status === "degraded"
+                  ? "Attention required on one or more services"
+                  : "Checking services…"}
+            </strong>
+          </div>
+          <span className="summary-meta">
+            Updated{" "}
+            {health
+              ? new Date(health.checked_at * 1000).toLocaleTimeString()
+              : "—"}
+          </span>
+        </section>
+
+        <section className="profile-bar">
+          <div>
+            <strong>Operating profile</strong>
+            <p>Choose how much runtime and model capacity SGRN may use.</p>
+          </div>
+          <div className="actions">
+            <button
+              type="button"
+              className="sgrn-btn"
+              onClick={() => void applyProfile("core")}
+            >
+              Core
+            </button>
+            <button
+              type="button"
+              className="sgrn-btn"
+              onClick={() => void applyProfile("assistant")}
+            >
+              Assistant
+            </button>
+            <button
+              type="button"
+              className="sgrn-btn sgrn-btn-primary"
+              onClick={() => void applyProfile("full")}
+            >
+              Full AI
+            </button>
+          </div>
+        </section>
+
+        <h2 className="section-heading">Service Health</h2>
+        <section className="service-grid">
+          {(health?.services ?? []).map((s) => (
+            <article className={`platform-card ${s.state}`} key={s.name}>
+              <div className="platform-card-body">
+                <div className="service-card-top">
+                  <h2>{s.name}</h2>
+                  <span
+                    className={`sgrn-badge ${
+                      s.state === "healthy"
+                        ? "sgrn-badge-ok"
+                        : s.state === "down" || s.state === "degraded"
+                          ? "sgrn-badge-err"
+                          : ""
+                    }`}
+                  >
+                    {s.state}
+                  </span>
+                </div>
+                <p>
+                  {s.error ??
+                    (s.status
+                      ? `HTTP ${s.status} · ${s.latency_ms} ms`
+                      : "Control-plane liveness")}
+                </p>
+              </div>
+            </article>
+          ))}
+        </section>
+
+        <h2 className="section-heading">Administration &amp; Runtimes</h2>
+        <section className="control-grid">
+          <article className="platform-card gateway-admin">
+            <div className="sgrn-panel-header">
+              <h2 className="sgrn-panel-title">Gateway Administration</h2>
+              <span
+                className={`sgrn-badge ${
+                  gateway?.service.state === "active"
+                    ? "sgrn-badge-ok"
+                    : gateway?.service.error
+                      ? "sgrn-badge-err"
+                      : ""
+                }`}
+              >
+                {gateway?.service.state ?? "unknown"} ·{" "}
+                {gateway?.service.sub_state ?? "—"}
+              </span>
+            </div>
+            <div className="platform-card-body">
+              <p>
+                {gateway?.service.main_pid
+                  ? `PID ${gateway.service.main_pid} · `
+                  : ""}
+                Runtime: {gateway?.runtime.state ?? "unavailable"}
+              </p>
+              {gateway?.service.error && (
+                <p className="error">{gateway.service.error}</p>
+              )}
+              <div className="gateway-actions-row">
+                <div className="action-group">
+                  <span className="action-group-label">Service lifecycle</span>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="sgrn-btn sgrn-btn-primary"
+                      onClick={() => void gatewayAction("start")}
+                    >
+                      Start
+                    </button>
+                    <button
+                      type="button"
+                      className="sgrn-btn sgrn-btn-danger"
+                      onClick={() => void gatewayAction("stop")}
+                    >
+                      Stop
+                    </button>
+                    <button
+                      type="button"
+                      className="sgrn-btn"
+                      onClick={() => void gatewayAction("restart")}
+                    >
+                      Restart
+                    </button>
+                    <button
+                      type="button"
+                      className="sgrn-btn"
+                      onClick={() => void gatewayAction("reload")}
+                    >
+                      Reload policy
+                    </button>
+                    <button
+                      type="button"
+                      className="sgrn-btn"
+                      onClick={() => void loadLogs("gateway")}
+                    >
+                      View logs
+                    </button>
+                  </div>
+                </div>
+                <div className="action-group">
+                  <span className="action-group-label">Configuration &amp; schema</span>
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="sgrn-btn"
+                      onClick={() => void loadGatewayFiles()}
+                    >
+                      Load config/schema
+                    </button>
+                    <button
+                      type="button"
+                      className="sgrn-btn"
+                      onClick={() =>
+                        void control("gateway/config/rollback", { method: "POST" })
+                      }
+                    >
+                      Rollback config
+                    </button>
+                    <button
+                      type="button"
+                      className="sgrn-btn"
+                      onClick={() =>
+                        void control("gateway/schema/rollback", { method: "POST" })
+                      }
+                    >
+                      Rollback schema
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <code>
+                {gateway?.config_path ??
+                  "Gateway configuration path unavailable"}
+              </code>
+              {gatewayConfig && (
+                <>
+                  <label htmlFor="gateway-config">
+                    <span className="sgrn-kicker">CONFIGURATION JSON</span>
+                  </label>
+                  <textarea
+                    id="gateway-config"
+                    className="code-editor"
+                    value={gatewayConfig}
+                    onChange={(e) => setGatewayConfig(e.target.value)}
+                  />
+                  <div>
+                    <button
+                      type="button"
+                      className="sgrn-btn sgrn-btn-primary"
+                      onClick={() => void saveGatewayFile("config")}
+                    >
+                      Save configuration
+                    </button>
+                  </div>
+                </>
+              )}
+              {gatewaySchema && (
+                <>
+                  <label htmlFor="gateway-schema">
+                    <span className="sgrn-kicker">SCHEMA SCL</span>
+                  </label>
+                  <textarea
+                    id="gateway-schema"
+                    className="code-editor"
+                    value={gatewaySchema}
+                    onChange={(e) => setGatewaySchema(e.target.value)}
+                  />
+                  <div>
+                    <button
+                      type="button"
+                      className="sgrn-btn sgrn-btn-primary"
+                      onClick={() => void saveGatewayFile("schema")}
+                    >
+                      Save schema
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </article>
+
+          <article className="platform-card">
+            <div className="sgrn-panel-header">
+              <h2 className="sgrn-panel-title">Optional Runtimes</h2>
+              <span className="sgrn-kicker" style={{ margin: 0 }}>
+                {capabilities?.prompting.enabled ? "ENABLED" : "OFFLINE"}
+              </span>
+            </div>
+            <div className="platform-card-body">
+              <h2>Prompting</h2>
+              <p>
+                LLM prompting and agent execution can be stopped when not in
+                use.
+              </p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void serviceAction("prompt", "start")}
+                >
+                  Start prompting
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void serviceAction("prompt", "stop")}
+                >
+                  Stop prompting
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void serviceAction("prompt", "restart")}
+                >
+                  Restart prompting
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void loadLogs("prompt")}
+                >
+                  View logs
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <article className="platform-card">
+            <div className="sgrn-panel-header">
+              <h2 className="sgrn-panel-title">Semantic Indexer</h2>
+              <span className="sgrn-kicker" style={{ margin: 0 }}>
+                {capabilities?.semantic.enabled ? "ENABLED" : "DISABLED"}
+              </span>
+            </div>
+            <div className="platform-card-body">
+              <h2>Semantic indexing</h2>
+              <p>
+                Timer: {capabilities?.semantic.timer?.state ?? "unknown"} ·
+                worker: {capabilities?.semantic.worker?.state ?? "unknown"}
+              </p>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void serviceAction("semantic", "enable")}
+                >
+                  Enable timer
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void serviceAction("semantic", "disable")}
+                >
+                  Disable timer
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void serviceAction("semantic", "run")}
+                >
+                  Run once
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void loadLogs("semantic-worker")}
+                >
+                  View logs
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <article className="platform-card">
+            <div className="sgrn-panel-header">
+              <h2 className="sgrn-panel-title">Model Runtime</h2>
+              {health?.llm?.state && (
+                <span
+                  className={`sgrn-badge ${
+                    health.llm.state === "loaded" || health.llm.state === "available"
+                      ? "sgrn-badge-ok"
+                      : health.llm.state === "unreachable"
+                        ? "sgrn-badge-err"
+                        : "sgrn-badge-warn"
+                  }`}
+                >
+                  {health.llm.state}
+                </span>
+              )}
+            </div>
+            <div className="platform-card-body">
+              <h2>{health?.llm?.model ?? "LLM"}</h2>
+              <p>
+                {health?.llm?.provider ?? "—"} ·{" "}
+                {health?.llm?.state ?? "unknown"}
+              </p>
+              {health?.llm?.state === "unreachable" && (
+                <p className="error">
+                  Ollama is unreachable. Start{" "}
+                  <code>ollama.service</code> on the host to enable prompting.
+                </p>
+              )}
+              <div className="model-row">
+                {health?.llm?.available_models &&
+                health.llm.available_models.length > 0 ? (
+                  <select
+                    aria-label="LLM model"
+                    className="sgrn-input"
+                    value={llmModel}
+                    onChange={(e) => setLlmModel(e.target.value)}
+                  >
+                    {!health.llm.available_models.includes(llmModel) &&
+                      llmModel && <option value={llmModel}>{llmModel}</option>}
+                    {health.llm.available_models.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    aria-label="LLM model"
+                    className="sgrn-input"
+                    value={llmModel}
+                    onChange={(e) => setLlmModel(e.target.value)}
+                  />
+                )}
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() =>
+                    void control("config", {
+                      method: "PUT",
+                      body: JSON.stringify({ llm_model: llmModel }),
+                    })
+                  }
+                >
+                  Save model
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn sgrn-btn-primary"
+                  onClick={() => void control("llm/load", { method: "POST" })}
+                >
+                  Load LLM
+                </button>
+              </div>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void serviceAction("ollama", "start")}
+                >
+                  Start Ollama
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn sgrn-btn-danger"
+                  onClick={() => void serviceAction("ollama", "stop")}
+                >
+                  Stop Ollama
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void serviceAction("ollama", "restart")}
+                >
+                  Restart Ollama
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => void loadLogs("ollama")}
+                >
+                  View logs
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <article className="platform-card">
+            <div className="sgrn-panel-header">
+              <h2 className="sgrn-panel-title">Deployment Journal</h2>
+            </div>
+            <div className="platform-card-body">
+              <h2>{health?.deployment?.state ?? "unknown"}</h2>
+              <p>
+                {health?.deployment?.values?.phase ??
+                  "No deployment phase reported"}{" "}
+                · {health?.deployment?.values?.phase_status ?? "—"}
+              </p>
+              <code>{health?.deployment?.values?.phase_detail ?? ""}</code>
+            </div>
+          </article>
+        </section>
+
+        {logs && (
+          <section className="sgrn-panel log-panel">
+            <div className="sgrn-panel-header">
+              <h2 className="sgrn-panel-title">
+                Service Log{activeLogService ? ` — ${activeLogService}` : ""}
+              </h2>
+              <div className="actions">
+                {activeLogService && (
+                  <button
+                    type="button"
+                    className="sgrn-btn"
+                    onClick={() => void loadLogs(activeLogService)}
+                  >
+                    Refresh
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(logs);
+                    setAction("Copied logs to clipboard");
+                  }}
+                >
+                  Copy
+                </button>
+                <button
+                  type="button"
+                  className="sgrn-btn"
+                  onClick={() => {
+                    setLogs("");
+                    setActiveLogService("");
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <pre>{logs}</pre>
+          </section>
+        )}
+
+        {action && <p className="banner">{action}</p>}
+        {error && <p className="banner error">{error}</p>}
+      </main>
+    </>
   );
 }
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App />

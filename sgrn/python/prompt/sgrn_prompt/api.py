@@ -152,7 +152,7 @@ def create_app(settings: Settings | None = None, *, http: httpx.AsyncClient | No
         path = Path(s.config_path)
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({key: getattr(s, key) for key in allowed if key in payload}, indent=2) + "\n")
+            path.write_text(json.dumps({key: getattr(s, key) for key in allowed}, indent=2) + "\n")
         except OSError as exc:
             raise HTTPException(500, f"could not persist configuration: {exc}") from exc
         return {"updated": sorted(payload), "restart_required": False, "config": {key: getattr(s, key) for key in allowed}}
