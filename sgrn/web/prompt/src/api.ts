@@ -18,7 +18,7 @@ export async function signIn(
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
-  const payload = (await response.json()) as {
+  const payload = (await response.json().catch(() => ({}))) as {
     data?: {
       token: string;
       user?: { first_name?: string; family_name?: string; email?: string };

@@ -113,11 +113,8 @@ void HttpAdapter::handleGetData(const http::HttpRequest& t_req, http::HttpRespon
         // Tier 4 unified: full-twin JSON comes from the TreeCache root entry
         // (per-DB version key) instead of re-serializing every request.
         auto cached = sgrn::gateway::core::TreeCacheEngine::instance().getRoot(*t_memory.state());
-        if (cached && *cached != "null" && *cached != "{}") {
-            t_res.set_content(*cached, "application/json");
-            return;
-        }
-        t_res.set_content(t_memory.getDigitalTwinJsonString(), "application/json");
+        std::string twin_json = (cached && *cached != "null" && *cached != "{}") ? *cached : t_memory.getDigitalTwinJsonString();
+        t_res.set_content(filterGatewayReadableFullTwin(t_req, twin_json), "application/json");
         return;
     }
 
@@ -125,7 +122,13 @@ void HttpAdapter::handleGetData(const http::HttpRequest& t_req, http::HttpRespon
 
     // ACL Check
     std::optional<uint16_t> db_num = schema ? std::optional<uint16_t>(schema->db_number) : std::nullopt;
-    if (!isAuthorizedField(t_req, db_num, field_path, false)) {
+    std::string auth_field_path = field_path;
+    if (!array_rest_path.empty()) {
+        if (!auth_field_path.empty())
+            auth_field_path += "/";
+        auth_field_path += array_rest_path;
+    }
+    if (!isAuthorizedField(t_req, db_num, auth_field_path, false)) {
         t_res.status = authFailureStatus(t_req);
         t_res.set_content(fmt::format(R"({{"error":"Forbidden: IP {} is not authorised to read path '{}'"}})", t_req.remote_ip, path),
             "application/json");
@@ -136,7 +139,8 @@ void HttpAdapter::handleGetData(const http::HttpRequest& t_req, http::HttpRespon
     auto tree_path = ::sgrn::common::TreePath::fromSlashed(path);
     auto cached = sgrn::gateway::core::TreeCacheEngine::instance().get(tree_path, *t_memory.state());
     if (cached && *cached != "null" && *cached != "{}") {
-        t_res.set_content(*cached, "application/json");
+        const std::string filtered = schema ? filterGatewayReadableJson(t_req, schema->db_name, field_path, *cached) : *cached;
+        t_res.set_content(filtered, "application/json");
         return;
     }
 
@@ -189,7 +193,9 @@ void HttpAdapter::handleGetData(const http::HttpRequest& t_req, http::HttpRespon
                                     sgrn::json::dom::StringBuffer sb;
                                     sgrn::json::dom::Writer<sgrn::json::dom::StringBuffer> w(sb);
                                     found_value.accept(w);
-                                    t_res.set_content(sb.getString(), "application/json");
+                                    const std::string filtered =
+                                        filterGatewayReadableJson(t_req, schema->db_name, auth_field_path, sb.getString());
+                                    t_res.set_content(filtered, "application/json");
                                 } else {
                                     current = &found_value;
                                 }
@@ -198,7 +204,8 @@ void HttpAdapter::handleGetData(const http::HttpRequest& t_req, http::HttpRespon
                             sgrn::json::dom::StringBuffer sb;
                             sgrn::json::dom::Writer<sgrn::json::dom::StringBuffer> w(sb);
                             element.accept(w);
-                            t_res.set_content(sb.getString(), "application/json");
+                            const std::string filtered = filterGatewayReadableJson(t_req, schema->db_name, field_path, sb.getString());
+                            t_res.set_content(filtered, "application/json");
                         }
                         return;
                     }
@@ -217,11 +224,11 @@ void HttpAdapter::handleGetData(const http::HttpRequest& t_req, http::HttpRespon
         std::string db_json = t_memory.getDbJsonString(schema->db_number);
         if (!db_json.empty()) {
             if (field_path.empty()) {
-                t_res.set_content(db_json, "application/json");
+                t_res.set_content(filterGatewayReadableJson(t_req, schema->db_name, "", db_json), "application/json");
                 return;
             }
             if (auto sub = sgrn::utils::json::extractSubtree(db_json, field_path)) {
-                t_res.set_content(*sub, "application/json");
+                t_res.set_content(filterGatewayReadableJson(t_req, schema->db_name, field_path, *sub), "application/json");
                 return;
             }
         }

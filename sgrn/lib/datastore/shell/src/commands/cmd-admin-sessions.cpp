@@ -69,7 +69,7 @@ Result<void> DatastoreShell::cmdWebhookDel(const std::vector<std::string>& t_arg
     try {
         id = std::stoi(t_args[0]);
     } catch (...) {
-        return ::sgrn::Error("ID must be an integer");
+        RETURN_ERROR("ID must be an integer");
     }
     RETURN_ERROR_IF(!client_, "not connected");
     Result<std::string, std::string> r = client_->deleteWebhookJson(id);

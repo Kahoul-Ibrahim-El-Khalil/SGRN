@@ -6,6 +6,7 @@
 #include <sgrn/gateway/adapters/http/types.hpp>
 #include <sgrn/gateway/adapters/northbound/NorthboundServer.hpp>
 #include <sgrn/gateway/adapters/rate-limit.hpp>
+#include <sgrn/gateway/database/GatewayDatabase.hpp>
 #include <sgrn/gateway/security/SecurityManager.hpp>
 #include <sgrn/gateway/tools/replay-control.hpp>
 #include <atomic>
@@ -14,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -28,11 +30,6 @@ namespace sgrn::gateway::twin
 {
 class PlcMemory;
 } // namespace sgrn::gateway::twin
-
-namespace sgrn::gateway::database
-{
-class GatewayDatabase;
-}
 
 namespace sgrn::gateway::adapters
 {
@@ -111,8 +108,24 @@ public:
         webhook_secret_ = std::move(t_secret);
     }
 
+    /// Record the config, schema, and policy file paths the gateway launched
+    /// with so `GET /api/runtime/files` can serve them directly without
+    /// requiring a separate Platform config directory.
+    void setRuntimePaths(std::string t_config_path, std::string t_schema_path, std::string t_policy_path) {
+        config_path_ = std::move(t_config_path);
+        schema_path_ = std::move(t_schema_path);
+        policy_path_ = std::move(t_policy_path);
+    }
+
     /// Callback invoked when a token is evicted via webhook (used to close matching WebSocket sessions).
     using TokenRevokedFn = std::function<void(const std::string& t_token)>;
+
+    /// Optional registrar for embedded web dashboard assets.
+    /// Registered by executables that link `sgrn_gateway_web_assets`
+    /// (`gateway`, `sgrn_replay`, `s7shell`), keeping `sgrn_gateway`,
+    /// `sgrn_s7shell`, and tests decoupled from `sgrn/web/gateway`.
+    using WebAssetsRegistrar = void (*)(GatewayApp&, ReplayControlPtr);
+    static void setWebAssetsRegistrar(WebAssetsRegistrar t_registrar) noexcept;
     void setTokenRevokedCallback(TokenRevokedFn t_cb) {
         on_token_revoked_ = std::move(t_cb);
     }
@@ -150,9 +163,22 @@ private:
     const sgrn::common::IdentityLookup* resolveRequestIdentity(const http::HttpRequest& t_req) const;
     int authFailureStatus(const http::HttpRequest& t_req) const;
     void logWriteIdentity(const http::HttpRequest& t_req, const std::string& t_target) const;
-    bool isAuthorized(const http::HttpRequest& t_req, std::optional<uint16_t> t_db_number = std::nullopt) const;
+    bool isAuthorized(const http::HttpRequest& t_req, std::optional<uint16_t> t_db_number = std::nullopt, bool t_is_write = false) const;
     bool isAuthorizedField(
         const http::HttpRequest& t_req, std::optional<uint16_t> t_db_number, const std::string& t_field_path, bool t_is_write) const;
+
+    // ── Local gateway accounts & path visibility authorization ───────────────
+    std::optional<database::GatewayDatabase::GatewayUser> resolveGatewayLocalUser(const http::HttpRequest& t_req) const;
+    std::string dbNameForNumber(std::optional<uint16_t> t_db_number) const;
+    bool isGatewayAdmin(const http::HttpRequest& t_req) const;
+    bool isGatewayPathAllowedByName(
+        const http::HttpRequest& t_req, const std::string& t_db_name, const std::string& t_field_path, bool t_is_write) const;
+    bool isGatewayDbCollectionAllowed(const http::HttpRequest& t_req, const std::string& t_db_name, bool t_is_write) const;
+    void filterGatewayReadableValue(
+        const http::HttpRequest& t_req, const std::string& t_db_name, sgrn::json::dom::Value& t_node, const std::string& t_prefix) const;
+    std::string filterGatewayReadableJson(
+        const http::HttpRequest& t_req, const std::string& t_db_name, const std::string& t_prefix, const std::string& t_json) const;
+    std::string filterGatewayReadableFullTwin(const http::HttpRequest& t_req, const std::string& t_json) const;
 
     // ── HTTP Handlers ────────────────────────────────────────────────────────
     // Semantic (schema-aware) endpoints: /data/*
@@ -194,6 +220,20 @@ private:
     void handleGetDbLogs(const http::HttpRequest& t_req, http::HttpResponse& t_res);
     void handleGetEndpoints(const http::HttpRequest& t_req, http::HttpResponse& t_res);
     void handleGetPolicy(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGetRuntimeFiles(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handlePutRuntimeFile(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleRollbackRuntimeFile(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    // Independent local gateway auth & path-visibility rules (GatewayDatabase SQLite)
+    void handleGatewayAuthMe(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGatewayAuthBootstrap(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGatewayAuthLogin(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGatewayAuthLogout(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGatewayListUsers(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGatewayCreateUser(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGatewayDeleteUser(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGatewayListPathRules(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGatewayCreatePathRule(const http::HttpRequest& t_req, http::HttpResponse& t_res);
+    void handleGatewayDeletePathRule(const http::HttpRequest& t_req, http::HttpResponse& t_res);
     void handleGetIdentityMe(const http::HttpRequest& t_req, http::HttpResponse& t_res);
     void handleIdentityWebhook(const http::HttpRequest& t_req, http::HttpResponse& t_res);
     void registerWebAssets(GatewayApp& t_app);
@@ -230,6 +270,9 @@ private:
     TokenRevokedFn on_token_revoked_;
     std::string tls_cert_path_;
     std::string tls_key_path_;
+    std::string config_path_;
+    std::string schema_path_;
+    std::string policy_path_;
 };
 
 } // namespace sgrn::gateway::adapters

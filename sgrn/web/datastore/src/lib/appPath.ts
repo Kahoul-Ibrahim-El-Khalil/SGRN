@@ -26,10 +26,15 @@ function normalize(t_raw: string | undefined): string {
     return trimmed.endsWith("/") && trimmed.length > 1 ? trimmed.slice(0, -1) : trimmed;
 }
 
+// True when served inside the platform namespace rather than on its own.
+export function isPlatformMounted(): boolean {
+    return typeof window !== "undefined" && window.location.pathname.startsWith("/sgrn/datastore");
+}
+
 export function getBasename(): string {
     // The same embedded datastore dashboard is exposed both independently at
     // /datastore and inside the platform namespace at /sgrn/datastore.
-    if (typeof window !== "undefined" && window.location.pathname.startsWith("/sgrn/datastore")) {
+    if (isPlatformMounted()) {
         return "/sgrn/datastore";
     }
     return normalize(import.meta.env.VITE_BASE_PATH ?? "/datastore");

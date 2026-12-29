@@ -18,7 +18,7 @@ Result<void> DatastoreShell::establish(sgrn::datastore::client::DatastoreClientC
         fmt::print(styleOk(), "Connected to {} as {}.\n", url_, t_desc);
         return {};
     } catch (const std::exception& e) {
-        return ::sgrn::Error(fmt::format("cannot connect to {}: {}", url, e.what()));
+        RETURN_ERROR(fmt::format("cannot connect to {}: {}", url, e.what()));
     }
 }
 
@@ -79,7 +79,7 @@ Result<int64_t> DatastoreShell::resolveServiceId(const std::string& t_ref) {
         if (s.name == t_ref)
             return s.id;
     }
-    return ::sgrn::Error(fmt::format("service '{}' not found", t_ref));
+    RETURN_ERROR(fmt::format("service '{}' not found", t_ref));
 }
 
 std::string DatastoreShell::maskSecret(const std::string& t_secret) {

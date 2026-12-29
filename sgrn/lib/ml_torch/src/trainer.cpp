@@ -104,7 +104,7 @@ Result<TrainResult> Trainer::train(Mlp& t_model, torch::Tensor t_x, torch::Tenso
 
         return res;
     } catch (const std::exception& ex) {
-        return ::sgrn::Error(std::string("Training failed: ") + ex.what());
+        RETURN_ERROR(std::string("Training failed: ") + ex.what());
     }
 }
 
@@ -114,7 +114,7 @@ Result<void> Trainer::saveWeights(Mlp& t_model, const std::string& t_weights_pat
         torch::save(t_model, t_weights_path);
         return {};
     } catch (const std::exception& ex) {
-        return ::sgrn::Error(std::string("Failed to save weights: ") + ex.what());
+        RETURN_ERROR(std::string("Failed to save weights: ") + ex.what());
     }
 }
 

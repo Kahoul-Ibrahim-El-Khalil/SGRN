@@ -156,10 +156,10 @@ Result<void> DatastoreShell::cmdCp(const std::vector<std::string>& t_args) {
                 RETURN_ERROR_IF(v <= 0, "version must be a positive integer");
                 version = v;
             } catch (...) {
-                return sgrn::Error(fmt::format("invalid version query '{}'", query));
+                RETURN_ERROR(fmt::format("invalid version query '{}'", query));
             }
         } else {
-            return sgrn::Error(fmt::format("unsupported query parameter '{}'", query));
+            RETURN_ERROR(fmt::format("unsupported query parameter '{}'", query));
         }
     }
 
@@ -254,7 +254,7 @@ Result<void> DatastoreShell::cmdRm(const std::vector<std::string>& t_args) {
                 joined += "\n";
             joined += errors[i];
         }
-        return ::sgrn::Error(std::move(joined));
+        RETURN_ERROR(std::move(joined));
     }
     return {};
 }

@@ -9,8 +9,11 @@
         <script>
             (function () {
                 var key = "theme";
-                var themes = ["light", "dark", "jet-black"];
-                var saved = localStorage.getItem(key);
+                var themes = ["light", "dark", "jet-black", "ayu-dark", "catppuccin", "dracula", "nord", "gruvbox", "tokyo-night", "retro"];
+                var saved = null;
+                try {
+                    saved = localStorage.getItem(key);
+                } catch (e) {}
                 var theme = themes.indexOf(saved) >= 0 ? saved : "light";
                 var root = document.documentElement;
                 root.classList.add(theme);

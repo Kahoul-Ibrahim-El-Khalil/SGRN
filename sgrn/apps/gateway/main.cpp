@@ -1,5 +1,7 @@
 #include <sgrn/Result.hpp>
 
+#include <sgrn/gateway/adapters/http.hpp>
+#include <sgrn/gateway/adapters/web-assets.hpp>
 #include <sgrn/gateway/gateway.hpp>
 #include <atomic>
 #include <chrono>
@@ -71,6 +73,7 @@ Result<void, std::string> start(int t_argc, char** tp_argv) {
         }
 
         GatewayApplication app;
+        sgrn::gateway::adapters::HttpAdapter::setWebAssetsRegistrar(&sgrn::gateway::adapters::registerGatewayWebAssets);
 
         // Build config from flags
         std::string config_path = result.count("config") ? SGRN_CONFIG_PATH(result["config"].as<std::string>()) : "";

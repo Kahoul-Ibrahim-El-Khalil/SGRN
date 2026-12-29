@@ -4,16 +4,17 @@
 // It is collapsed by default (a thin strip at the top edge) and slides open
 // on hover — see .desktop-topbar-zone in layers/shell.css.
 import { useNavigate, useLocation } from "react-router-dom";
-import { LayoutDashboard, LogOut } from "lucide-react";
+import { Home, LayoutDashboard, LogOut } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { APP_NAV_ITEMS } from "@/config/navigation";
 import { handleSignOut } from "@/pages/signin/backend";
+import { isPlatformMounted } from "@/lib/appPath";
 import ThemeToggle from "@/components/ThemeToggle";
 
 export const TopBar = () => {
     const navigate = useNavigate();
     const location = useLocation();
-    const { user } = useAuth();
+    const { user, logout } = useAuth();
 
     const isAdmin = user
         ? user.is_platform_admin === true ||
@@ -23,8 +24,14 @@ export const TopBar = () => {
     const visibleItems = APP_NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
 
     const handleSignOutClick = async () => {
-        await handleSignOut();
-        navigate("/signin");
+        try {
+            await handleSignOut();
+        } catch (error) {
+            console.error("Server sign-out failed:", error);
+        } finally {
+            // Also resets the in-memory user, then redirects to sign-in.
+            logout();
+        }
     };
 
     return (
@@ -52,6 +59,12 @@ export const TopBar = () => {
                             </button>
                         );
                     })}
+                    {isPlatformMounted() && (
+                        <a href="/sgrn/" title="Platform" className="topbar-link" style={{ textDecoration: "none" }}>
+                            <Home size={20} className="shrink-0" />
+                            <span className="topbar-label">Platform</span>
+                        </a>
+                    )}
                 </nav>
 
                 <div className="header-actions">

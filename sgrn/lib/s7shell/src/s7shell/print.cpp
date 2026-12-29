@@ -1,7 +1,6 @@
 #include <sgrn/s7shell/S7Shell.hpp>
 #include <sgrn/utils/compression.hpp>
 #include <sgrn/utils/json-dom.hpp>
-#include <doc_assets.hpp>
 #include <string>
 #include <string_view>
 
@@ -332,15 +331,5 @@ static constexpr std::string_view kHelpText =
 void S7Shell::showHelp() const {
     AngelScriptEngine::showHelp();
     fmt::print("{}", kHelpText);
-}
-
-std::string embeddedDocsMarkdown() {
-    const auto* asset = sgrn::s7shell::assets::doc::VFS.find("README.md");
-    if (!asset)
-        return {};
-    auto res = sgrn::utils::compression::decompressStringZstd(asset->compressedView());
-    if (res.hasError())
-        return {};
-    return res.value();
 }
 } // namespace sgrn::s7shell::shell

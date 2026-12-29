@@ -53,6 +53,114 @@ void setJsonError(auto& t_response, std::string t_message) {
 
 } // namespace
 
+namespace
+{
+std::string trimPath(std::string_view t_input) {
+    size_t begin = 0;
+    size_t end = t_input.size();
+    while (begin < end && std::isspace(static_cast<unsigned char>(t_input[begin])))
+        ++begin;
+    while (end > begin && std::isspace(static_cast<unsigned char>(t_input[end - 1])))
+        --end;
+    return std::string(t_input.substr(begin, end - begin));
+}
+
+std::string normalizeRulePrefix(std::string_view t_input) {
+    std::string out = trimPath(t_input);
+    while (!out.empty() && out.back() == '/')
+        out.pop_back();
+    if (out.empty())
+        return {};
+    if (out.front() != '/')
+        out.insert(out.begin(), '/');
+    for (char& c : out)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+bool pathHasPrefix(const std::string& t_prefix, const std::string& t_path) {
+    if (t_prefix.empty())
+        return false;
+    if (t_path.size() < t_prefix.size())
+        return false;
+    if (t_path.compare(0, t_prefix.size(), t_prefix) != 0)
+        return false;
+    return t_path.size() == t_prefix.size() || t_path[t_prefix.size()] == '/';
+}
+
+std::string normalizedPath(std::string_view t_input) {
+    std::string out = trimPath(t_input);
+    while (!out.empty() && out.front() == '/')
+        out.erase(out.begin());
+    while (!out.empty() && out.back() == '/')
+        out.pop_back();
+    for (char& c : out)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+bool ruleMatchesPath(const std::string& t_rule_prefix, const std::string& t_db_name, const std::string& t_field_path) {
+    const std::string db = normalizedPath(t_db_name);
+    const std::string field = normalizedPath(t_field_path);
+    std::vector<std::string> candidates;
+    if (!db.empty()) {
+        std::string base = "/data/" + db;
+        if (!field.empty())
+            base += "/" + field;
+        candidates.push_back(base);
+        if (!field.empty()) {
+            candidates.push_back("/" + db + "/" + field);
+            candidates.push_back("/" + field);
+        }
+    } else if (!field.empty()) {
+        candidates.push_back("/" + field);
+        candidates.push_back("/data/" + field);
+    }
+    for (const auto& candidate : candidates) {
+        if (pathHasPrefix(t_rule_prefix, candidate))
+            return true;
+    }
+    return false;
+}
+
+bool ruleMayAffectDb(const std::string& t_rule_prefix, const std::string& t_db_name) {
+    const std::string db = normalizedPath(t_db_name);
+    if (db.empty())
+        return true;
+    const std::string data_base = "/data/" + db;
+    const std::string plain_base = "/" + db;
+    if (pathHasPrefix(t_rule_prefix, data_base))
+        return true;
+    if (t_rule_prefix == data_base || t_rule_prefix.compare(0, data_base.size() + 1, data_base + "/") == 0)
+        return true;
+    if (pathHasPrefix(t_rule_prefix, plain_base))
+        return true;
+    if (t_rule_prefix == plain_base || t_rule_prefix.compare(0, plain_base.size() + 1, plain_base + "/") == 0)
+        return true;
+    if (t_rule_prefix == "/data")
+        return true;
+    if (t_rule_prefix.compare(0, 6, "/data/") == 0) {
+        const size_t slash = t_rule_prefix.find('/', 6);
+        const std::string rule_db = t_rule_prefix.substr(6, slash == std::string::npos ? std::string::npos : slash - 6);
+        return rule_db == db;
+    }
+    // Rules scoped only to another DB path are irrelevant; field-only or
+    // ambiguous prefixes conservatively affect every DB.
+    return true;
+}
+
+bool ruleAllows(const database::GatewayDatabase::PathRule& t_rule, bool t_is_write, bool t_has_local_user, int64_t t_local_user_id,
+    bool t_identity_authenticated) {
+    if (t_is_write && t_rule.access != "write")
+        return false;
+    if (t_rule.visibility == "public")
+        return true;
+    if (t_rule.user_id == 0)
+        return t_has_local_user || t_identity_authenticated;
+    return t_has_local_user && t_local_user_id == t_rule.user_id;
+}
+} // namespace
+
 HttpAdapter::HttpAdapter() = default;
 
 HttpAdapter::~HttpAdapter() {
@@ -297,6 +405,61 @@ void HttpAdapter::registerRoutes(GatewayApp& t_app) {
         .methods("GET"_method, "OPTIONS"_method)(
             [serve](const crow::request& t_req) { return serve(t_req, "", &HttpAdapter::handleGetPolicy); });
 
+    CROW_ROUTE(t_app, "/api/runtime/files")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("GET"_method, "PUT"_method, "OPTIONS"_method)([serve](const crow::request& t_req) {
+            if (t_req.method == crow::HTTPMethod::Put)
+                return serve(t_req, "", &HttpAdapter::handlePutRuntimeFile);
+            return serve(t_req, "", &HttpAdapter::handleGetRuntimeFiles);
+        });
+
+    CROW_ROUTE(t_app, "/api/runtime/files/rollback")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("POST"_method, "OPTIONS"_method)(
+            [serve](const crow::request& t_req) { return serve(t_req, "", &HttpAdapter::handleRollbackRuntimeFile); });
+
+    // ── Independent local gateway accounts & path-visibility rules ───────────
+    CROW_ROUTE(t_app, "/api/gateway/auth/me")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("GET"_method, "OPTIONS"_method)(
+            [serve](const crow::request& t_req) { return serve(t_req, "", &HttpAdapter::handleGatewayAuthMe); });
+    CROW_ROUTE(t_app, "/api/gateway/auth/bootstrap")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("POST"_method, "OPTIONS"_method)(
+            [serve](const crow::request& t_req) { return serve(t_req, "", &HttpAdapter::handleGatewayAuthBootstrap); });
+    CROW_ROUTE(t_app, "/api/gateway/auth/login")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("POST"_method, "OPTIONS"_method)(
+            [serve](const crow::request& t_req) { return serve(t_req, "", &HttpAdapter::handleGatewayAuthLogin); });
+    CROW_ROUTE(t_app, "/api/gateway/auth/logout")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("POST"_method, "OPTIONS"_method)(
+            [serve](const crow::request& t_req) { return serve(t_req, "", &HttpAdapter::handleGatewayAuthLogout); });
+    CROW_ROUTE(t_app, "/api/gateway/users")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("GET"_method, "POST"_method, "OPTIONS"_method)([serve](const crow::request& t_req) {
+            if (t_req.method == crow::HTTPMethod::Post)
+                return serve(t_req, "", &HttpAdapter::handleGatewayCreateUser);
+            return serve(t_req, "", &HttpAdapter::handleGatewayListUsers);
+        });
+    CROW_ROUTE(t_app, "/api/gateway/users/<string>")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("DELETE"_method, "OPTIONS"_method)([serve](const crow::request& t_req, std::string t_id) {
+            return serve(t_req, std::move(t_id), &HttpAdapter::handleGatewayDeleteUser);
+        });
+    CROW_ROUTE(t_app, "/api/gateway/path-rules")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("GET"_method, "POST"_method, "OPTIONS"_method)([serve](const crow::request& t_req) {
+            if (t_req.method == crow::HTTPMethod::Post)
+                return serve(t_req, "", &HttpAdapter::handleGatewayCreatePathRule);
+            return serve(t_req, "", &HttpAdapter::handleGatewayListPathRules);
+        });
+    CROW_ROUTE(t_app, "/api/gateway/path-rules/<string>")
+        .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
+        .methods("DELETE"_method, "OPTIONS"_method)([serve](const crow::request& t_req, std::string t_id) {
+            return serve(t_req, std::move(t_id), &HttpAdapter::handleGatewayDeletePathRule);
+        });
+
     CROW_ROUTE(t_app, "/api/identity/me")
         .CROW_MIDDLEWARES(t_app, RateLimitMiddleware)
         .methods("GET"_method, "OPTIONS"_method)(
@@ -418,13 +581,50 @@ void HttpAdapter::handlePostReplayResume(const http::HttpRequest& t_req, http::H
 
 // ── Identity, ACL & Audit helpers ───────────────────────────────────────────
 
+std::optional<database::GatewayDatabase::GatewayUser> HttpAdapter::resolveGatewayLocalUser(const http::HttpRequest& t_req) const {
+    if (t_req.local_session_checked) {
+        if (!t_req.local_session_valid)
+            return std::nullopt;
+        return database::GatewayDatabase::GatewayUser{t_req.local_user_id, t_req.local_username, t_req.local_user_role, "local", 0};
+    }
+    t_req.local_session_checked = true;
+
+    if (!refs_.db)
+        return std::nullopt;
+    const std::string token = t_req.bearerToken();
+    if (token.empty())
+        return std::nullopt;
+    const auto res = refs_.db->findSessionUser(token);
+    if (res.hasError() || !res.value().has_value())
+        return std::nullopt;
+
+    const auto& user = *res.value();
+    t_req.local_session_valid = true;
+    t_req.local_user_id = user.id;
+    t_req.local_username = user.username;
+    t_req.local_user_role = user.role;
+    return user;
+}
+
 const sgrn::common::IdentityLookup* HttpAdapter::resolveRequestIdentity(const http::HttpRequest& t_req) const {
+    if (t_req.resolved_identity.has_value()) {
+        return &(*t_req.resolved_identity);
+    }
+    if (const auto local = resolveGatewayLocalUser(t_req)) {
+        sgrn::common::ResolvedIdentity id;
+        id.id = static_cast<int32_t>(local->id);
+        id.email = local->username;
+        id.actor_type = "user";
+        id.admin_level = local->role == "admin" ? 3 : (local->role == "operator" ? 1 : 0);
+        id.is_platform_admin = local->role == "admin";
+        id.authenticated = true;
+        t_req.resolved_identity = sgrn::common::IdentityLookup{sgrn::common::IdentityStatus::Authenticated, id};
+        return &(*t_req.resolved_identity);
+    }
     if (!security_manager_) {
         return nullptr;
     }
-    if (!t_req.resolved_identity.has_value()) {
-        t_req.resolved_identity = security_manager_->resolveIdentity(t_req.bearerToken());
-    }
+    t_req.resolved_identity = security_manager_->resolveIdentity(t_req.bearerToken());
     return &(*t_req.resolved_identity);
 }
 
@@ -450,8 +650,11 @@ void HttpAdapter::logWriteIdentity(const http::HttpRequest& t_req, const std::st
 }
 
 void HttpAdapter::handleGetIdentityMe(const http::HttpRequest& t_req, http::HttpResponse& t_res) {
-    const std::string provider =
-        (security_manager_ && security_manager_->identityProvider()) ? security_manager_->identityProvider()->providerName() : "local";
+    const bool local_session = resolveGatewayLocalUser(t_req).has_value();
+    const std::string provider = local_session ? "local"
+                                 : (security_manager_ && security_manager_->identityProvider())
+                                     ? security_manager_->identityProvider()->providerName()
+                                     : "local";
     const auto* lookup = resolveRequestIdentity(t_req);
     const auto status = lookup ? lookup->status : sgrn::common::IdentityStatus::Anonymous;
 
@@ -548,7 +751,179 @@ void HttpAdapter::handleIdentityWebhook(const http::HttpRequest& t_req, http::Ht
     t_res.set_content(R"({"ok":true})", "application/json");
 }
 
-bool HttpAdapter::isAuthorized(const http::HttpRequest& t_req, std::optional<uint16_t> t_db_number) const {
+std::string HttpAdapter::dbNameForNumber(std::optional<uint16_t> t_db_number) const {
+    if (!t_db_number.has_value() || !refs_.registry)
+        return {};
+    const auto res = refs_.registry->getDb(*t_db_number);
+    return (!res.hasError() && res.value()) ? res.value()->db_name : std::string{};
+}
+
+bool HttpAdapter::isGatewayAdmin(const http::HttpRequest& t_req) const {
+    if (const auto local = resolveGatewayLocalUser(t_req)) {
+        return local->role == "admin";
+    }
+    const auto* ident = resolveRequestIdentity(t_req);
+    if (!ident || !ident->identity.has_value() || !ident->identity->authenticated)
+        return false;
+    return ident->identity->is_platform_admin || ident->identity->admin_level >= 3;
+}
+
+bool HttpAdapter::isGatewayPathAllowedByName(
+    const http::HttpRequest& t_req, const std::string& t_db_name, const std::string& t_field_path, bool t_is_write) const {
+    if (!refs_.db)
+        return true;
+
+    const auto local = resolveGatewayLocalUser(t_req);
+    if (local && t_is_write && local->role == "viewer")
+        return false;
+
+    const auto rules_res = refs_.db->listPathRules();
+    if (rules_res.hasError())
+        return false;
+    const auto& rules = rules_res.value();
+    if (rules.empty())
+        return true;
+    if (isGatewayAdmin(t_req))
+        return true;
+
+    const auto* ident = resolveRequestIdentity(t_req);
+    const bool ident_auth = ident && ident->identity.has_value() && ident->identity->authenticated;
+
+    const database::GatewayDatabase::PathRule* best = nullptr;
+    size_t best_len = 0;
+    bool best_user_specific = false;
+    for (const auto& rule : rules) {
+        const std::string prefix = normalizeRulePrefix(rule.path_prefix);
+        if (prefix.empty() || !ruleMatchesPath(prefix, t_db_name, t_field_path))
+            continue;
+        const bool user_specific = rule.user_id != 0 && local && local->id == rule.user_id;
+        if (!best || prefix.size() > best_len || (prefix.size() == best_len && user_specific && !best_user_specific)) {
+            best = &rule;
+            best_len = prefix.size();
+            best_user_specific = user_specific;
+        }
+    }
+    if (!best)
+        return true;
+    return ruleAllows(*best, t_is_write, local.has_value(), local ? local->id : 0, ident_auth);
+}
+
+bool HttpAdapter::isGatewayDbCollectionAllowed(const http::HttpRequest& t_req, const std::string& t_db_name, bool t_is_write) const {
+    if (!refs_.db || t_db_name.empty())
+        return true;
+
+    const auto local = resolveGatewayLocalUser(t_req);
+    if (local && t_is_write && local->role == "viewer")
+        return false;
+
+    const auto rules_res = refs_.db->listPathRules();
+    if (rules_res.hasError())
+        return false;
+    const auto& rules = rules_res.value();
+    if (rules.empty())
+        return true;
+    if (isGatewayAdmin(t_req))
+        return true;
+
+    const auto* ident = resolveRequestIdentity(t_req);
+    const bool ident_auth = ident && ident->identity.has_value() && ident->identity->authenticated;
+    const int64_t local_id = local ? local->id : 0;
+
+    for (const auto& rule : rules) {
+        const std::string prefix = normalizeRulePrefix(rule.path_prefix);
+        if (prefix.empty() || !ruleMayAffectDb(prefix, t_db_name))
+            continue;
+        if (!ruleAllows(rule, t_is_write, local.has_value(), local_id, ident_auth))
+            return false;
+    }
+    return true;
+}
+
+void HttpAdapter::filterGatewayReadableValue(
+    const http::HttpRequest& t_req, const std::string& t_db_name, sgrn::json::dom::Value& t_node, const std::string& t_prefix) const {
+    if (!refs_.db || isGatewayAdmin(t_req))
+        return;
+    const auto rules_res = refs_.db->listPathRules();
+    if (rules_res.hasError() || rules_res.value().empty())
+        return;
+    if (t_node.is_object()) {
+        std::vector<std::string> to_remove;
+        for (auto it = t_node.memberBegin(); it != t_node.memberEnd(); ++it) {
+            std::string name(it->name.getString(), it->name.getStringLength());
+            const std::string child = t_prefix.empty() ? name : t_prefix + "/" + name;
+            if (!isGatewayPathAllowedByName(t_req, t_db_name, child, false)) {
+                to_remove.push_back(std::move(name));
+                continue;
+            }
+            auto child_value = t_node[name];
+            filterGatewayReadableValue(t_req, t_db_name, child_value, child);
+        }
+        for (const auto& key : to_remove)
+            t_node.removeMember(key);
+    } else if (t_node.is_array()) {
+        // Path rules address schema fields, not array indices: keep the
+        // enclosing field path while descending into each element.
+        for (sgrn::json::dom::SizeType i = 0; i < t_node.size(); ++i) {
+            auto child_value = t_node[i];
+            filterGatewayReadableValue(t_req, t_db_name, child_value, t_prefix);
+        }
+    }
+}
+
+std::string HttpAdapter::filterGatewayReadableJson(
+    const http::HttpRequest& t_req, const std::string& t_db_name, const std::string& t_prefix, const std::string& t_json) const {
+    if (!refs_.db || isGatewayAdmin(t_req))
+        return t_json;
+    const auto rules_res = refs_.db->listPathRules();
+    if (rules_res.hasError() || rules_res.value().empty())
+        return t_json;
+    sgrn::json::dom::Document doc;
+    if (doc.parse(t_json.c_str()).hasParseError())
+        return "{}";
+    filterGatewayReadableValue(t_req, t_db_name, doc, t_prefix);
+    sgrn::json::dom::StringBuffer sb;
+    sgrn::json::dom::Writer<sgrn::json::dom::StringBuffer> writer(sb);
+    doc.accept(writer);
+    return sb.getString();
+}
+
+std::string HttpAdapter::filterGatewayReadableFullTwin(const http::HttpRequest& t_req, const std::string& t_json) const {
+    if (!refs_.db || isGatewayAdmin(t_req))
+        return t_json;
+    const auto rules_res = refs_.db->listPathRules();
+    if (rules_res.hasError() || rules_res.value().empty())
+        return t_json;
+    sgrn::json::dom::Document doc;
+    if (doc.parse(t_json.c_str()).hasParseError() || !doc.is_object())
+        return "{}";
+
+    std::vector<std::string> to_remove;
+    std::vector<std::string> allowed;
+    for (auto it = doc.memberBegin(); it != doc.memberEnd(); ++it) {
+        std::string name(it->name.getString(), it->name.getStringLength());
+        if (!isGatewayPathAllowedByName(t_req, name, "", false)) {
+            to_remove.push_back(std::move(name));
+            continue;
+        }
+        allowed.push_back(std::move(name));
+    }
+    for (const auto& name : allowed) {
+        auto child = doc[name];
+        filterGatewayReadableValue(t_req, name, child, "");
+    }
+    for (const auto& key : to_remove)
+        doc.removeMember(key);
+
+    sgrn::json::dom::StringBuffer sb;
+    sgrn::json::dom::Writer<sgrn::json::dom::StringBuffer> writer(sb);
+    doc.accept(writer);
+    return sb.getString();
+}
+
+bool HttpAdapter::isAuthorized(const http::HttpRequest& t_req, std::optional<uint16_t> t_db_number, bool t_is_write) const {
+    const std::string db_name = dbNameForNumber(t_db_number);
+    if (!isGatewayDbCollectionAllowed(t_req, db_name, t_is_write))
+        return false;
     RETURN_IF(!security_manager_, true);
 
     const auto* ident = resolveRequestIdentity(t_req);
@@ -565,6 +940,8 @@ bool HttpAdapter::isAuthorizedField(
         RETURN_IF(auto loc = refs_.registry->findField(*t_db_number, t_field_path);
             loc.has_value() && loc->field && loc->field->is_read_only, false);
     }
+    if (!isGatewayPathAllowedByName(t_req, dbNameForNumber(t_db_number), t_field_path, t_is_write))
+        return false;
     RETURN_IF(!security_manager_, true);
 
     const auto* ident = resolveRequestIdentity(t_req);

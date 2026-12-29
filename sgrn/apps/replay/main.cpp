@@ -1,3 +1,5 @@
+#include <sgrn/gateway/adapters/http.hpp>
+#include <sgrn/gateway/adapters/web-assets.hpp>
 #include <sgrn/gateway/tools/sgrn-replay.hpp>
 
 #include <fmt/color.h>
@@ -17,6 +19,7 @@ void signal_handler(int /*signal*/) {
 int main(int argc, char** argv) {
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
+    sgrn::gateway::adapters::HttpAdapter::setWebAssetsRegistrar(&sgrn::gateway::adapters::registerGatewayWebAssets);
 
     cxxopts::Options options("sgrn_replay", "SGRN Gateway History Archive Replayer & Sync Gateway");
 

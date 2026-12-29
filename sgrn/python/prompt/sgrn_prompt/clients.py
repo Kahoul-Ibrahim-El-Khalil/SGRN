@@ -42,7 +42,7 @@ class DatastoreClient:
             try:
                 headers = {**_auth(token, request_id), **custom_headers}
                 response = await self._http.request(method, f"{self._base}{path}", headers=headers, **kwargs)
-                if response.status_code not in {502, 503, 504} or attempt == attempts - 1:
+                if response.status_code not in {429, 502, 503, 504} or attempt == attempts - 1:
                     response.raise_for_status()
                     return response
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.NetworkError):
@@ -160,7 +160,7 @@ class GatewayClient:
             try:
                 response = await self._http.request(method, f"{self._base}{path}",
                                                     headers={**_auth(token, request_id), **custom_headers}, **kwargs)
-                if response.status_code not in {502, 503, 504} or attempt == attempts - 1:
+                if response.status_code not in {429, 502, 503, 504} or attempt == attempts - 1:
                     response.raise_for_status()
                     return response
             except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.NetworkError):
@@ -181,6 +181,15 @@ class GatewayClient:
 
     async def tag(self, token: str, name: str) -> Any:
         return await self._cached_get(token, f"/tags/{quote(name, safe='')}")
+
+    async def alarms(self, token: str) -> Any:
+        """Fetch active alarms if the gateway exposes /alarms; otherwise degrade cleanly."""
+        try:
+            return await self._cached_get(token, "/alarms")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in {404, 405, 501}:
+                return {"available": False, "alarms": [], "note": "Gateway does not expose /alarms."}
+            raise
 
     async def data_many(self, token: str, paths: list[str]) -> dict[str, Any]:
         """Read multiple twin paths concurrently over the shared connection pool."""

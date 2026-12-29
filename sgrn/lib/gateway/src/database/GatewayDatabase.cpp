@@ -113,6 +113,37 @@ static sgrn::Result<void> createConnectionsTable(sqlite::database& t_db) {
         return fmt::format("Failed to create connections table: {}", e.what());
     }
 }
+
+static sgrn::Result<void> createAuthTables(sqlite::database& t_db) {
+    try {
+        t_db << "PRAGMA foreign_keys = ON;";
+        t_db << "CREATE TABLE IF NOT EXISTS gateway_users ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "username TEXT UNIQUE NOT NULL,"
+                "password_hash TEXT NOT NULL,"
+                "role TEXT NOT NULL DEFAULT 'viewer',"
+                "source TEXT NOT NULL DEFAULT 'local',"
+                "created_at INTEGER NOT NULL"
+                ");";
+        t_db << "CREATE TABLE IF NOT EXISTS gateway_sessions ("
+                "token TEXT PRIMARY KEY,"
+                "user_id INTEGER NOT NULL REFERENCES gateway_users(id) ON DELETE CASCADE,"
+                "created_at INTEGER NOT NULL,"
+                "expires_at INTEGER NOT NULL"
+                ");";
+        t_db << "CREATE TABLE IF NOT EXISTS gateway_path_rules ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                "path_prefix TEXT NOT NULL,"
+                "visibility TEXT NOT NULL DEFAULT 'private',"
+                "user_id INTEGER NOT NULL DEFAULT 0,"
+                "access TEXT NOT NULL DEFAULT 'read',"
+                "created_at INTEGER NOT NULL"
+                ");";
+        return {};
+    } catch (const std::exception& e) {
+        return fmt::format("Failed to create auth/path-rule tables: {}", e.what());
+    }
+}
 sgrn::Result<std::filesystem::path, std::string> createDatabaseFile(const std::string& t_file_dir, const std::string_view t_file_name) {
     try {
         std::filesystem::create_directories(t_file_dir);
@@ -139,6 +170,8 @@ sgrn::Result<void, std::string> GatewayDatabase::initialize(const std::string& t
     if (auto res = createMetricsTable(*db_); res.hasError())
         return res;
     if (auto res = createConnectionsTable(*db_); res.hasError())
+        return res;
+    if (auto res = createAuthTables(*db_); res.hasError())
         return res;
 
     // LOW-3: Prune tables to a maximum of 10 000 rows on startup so the
@@ -477,6 +510,162 @@ sgrn::Result<void> GatewayDatabase::clearHistoricalData() {
         return {};
     } catch (const std::exception& e) {
         return fmt::format("clearHistoricalData failed: {}", e.what());
+    }
+}
+
+sgrn::Result<int64_t> GatewayDatabase::countUsers() {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        int64_t count = 0;
+        *db_ << "SELECT COUNT(*) FROM gateway_users;" >> count;
+        return count;
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("countUsers failed: {}", e.what()));
+    }
+}
+
+sgrn::Result<GatewayDatabase::GatewayUser> GatewayDatabase::createUser(
+    const std::string& t_username, const std::string& t_password_hash, const std::string& t_role, const std::string& t_source) {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        const int64_t now = sgrn::utils::time::nowMilliseconds();
+        *db_ << "INSERT INTO gateway_users (username, password_hash, role, source, created_at) VALUES (?, ?, ?, ?, ?);" << t_username
+             << t_password_hash << t_role << t_source << now;
+        const int64_t id = db_->last_insert_rowid();
+        return GatewayUser{id, t_username, t_role, t_source, now};
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("createUser failed: {}", e.what()));
+    }
+}
+
+sgrn::Result<std::optional<GatewayDatabase::GatewayUserAuth>> GatewayDatabase::findUserByUsername(const std::string& t_username) {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        std::optional<GatewayUserAuth> found;
+        *db_ << "SELECT id, username, password_hash, role, source, created_at FROM gateway_users WHERE username = ?;" << t_username >>
+            [&](int64_t id, std::string username, std::string pw_hash, std::string role, std::string source, int64_t created_at) {
+                found = GatewayUserAuth{
+                    GatewayUser{id, std::move(username), std::move(role), std::move(source), created_at}, std::move(pw_hash)};
+            };
+        return found;
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("findUserByUsername failed: {}", e.what()));
+    }
+}
+
+sgrn::Result<std::vector<GatewayDatabase::GatewayUser>> GatewayDatabase::listUsers() {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        std::vector<GatewayUser> out;
+        *db_ << "SELECT id, username, role, source, created_at FROM gateway_users ORDER BY id ASC;" >>
+            [&](int64_t id, std::string username, std::string role, std::string source, int64_t created_at) {
+                out.push_back(GatewayUser{id, std::move(username), std::move(role), std::move(source), created_at});
+            };
+        return out;
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("listUsers failed: {}", e.what()));
+    }
+}
+
+sgrn::Result<void> GatewayDatabase::deleteUser(int64_t t_id) {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        *db_ << "DELETE FROM gateway_sessions WHERE user_id = ?;" << t_id;
+        *db_ << "DELETE FROM gateway_path_rules WHERE user_id = ?;" << t_id;
+        *db_ << "DELETE FROM gateway_users WHERE id = ?;" << t_id;
+        return {};
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("deleteUser failed: {}", e.what()));
+    }
+}
+
+sgrn::Result<void> GatewayDatabase::createSession(const std::string& t_token, int64_t t_user_id, int64_t t_expires_at_ms) {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        const int64_t now = sgrn::utils::time::nowMilliseconds();
+        *db_ << "INSERT INTO gateway_sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?);" << t_token << t_user_id << now
+             << t_expires_at_ms;
+        return {};
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("createSession failed: {}", e.what()));
+    }
+}
+
+sgrn::Result<std::optional<GatewayDatabase::GatewayUser>> GatewayDatabase::findSessionUser(const std::string& t_token) {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        const int64_t now = sgrn::utils::time::nowMilliseconds();
+        std::optional<GatewayUser> found;
+        *db_ << "SELECT u.id, u.username, u.role, u.source, u.created_at "
+                "FROM gateway_sessions s JOIN gateway_users u ON u.id = s.user_id "
+                "WHERE s.token = ? AND s.expires_at > ?;"
+             << t_token << now >>
+            [&](int64_t id, std::string username, std::string role, std::string source, int64_t created_at) {
+                found = GatewayUser{id, std::move(username), std::move(role), std::move(source), created_at};
+            };
+        return found;
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("findSessionUser failed: {}", e.what()));
+    }
+}
+
+sgrn::Result<void> GatewayDatabase::deleteSession(const std::string& t_token) {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        *db_ << "DELETE FROM gateway_sessions WHERE token = ?;" << t_token;
+        return {};
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("deleteSession failed: {}", e.what()));
+    }
+}
+
+sgrn::Result<GatewayDatabase::PathRule> GatewayDatabase::createPathRule(
+    const std::string& t_path_prefix, const std::string& t_visibility, int64_t t_user_id, const std::string& t_access) {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        const int64_t now = sgrn::utils::time::nowMilliseconds();
+        *db_ << "INSERT INTO gateway_path_rules (path_prefix, visibility, user_id, access, created_at) VALUES (?, ?, ?, ?, ?);"
+             << t_path_prefix << t_visibility << t_user_id << t_access << now;
+        const int64_t id = db_->last_insert_rowid();
+        return PathRule{id, t_path_prefix, t_visibility, t_user_id, t_access, now};
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("createPathRule failed: {}", e.what()));
+    }
+}
+
+sgrn::Result<std::vector<GatewayDatabase::PathRule>> GatewayDatabase::listPathRules() {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        std::vector<PathRule> out;
+        *db_ << "SELECT id, path_prefix, visibility, user_id, access, created_at FROM gateway_path_rules ORDER BY path_prefix ASC, id "
+                "ASC;" >>
+            [&](int64_t id, std::string prefix, std::string visibility, int64_t user_id, std::string access, int64_t created_at) {
+                out.push_back(PathRule{id, std::move(prefix), std::move(visibility), user_id, std::move(access), created_at});
+            };
+        return out;
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("listPathRules failed: {}", e.what()));
+    }
+}
+
+sgrn::Result<void> GatewayDatabase::deletePathRule(int64_t t_id) {
+    std::lock_guard<std::mutex> lock(mu_);
+    RETURN_ERROR_IF(!db_, "Database not initialized");
+    try {
+        *db_ << "DELETE FROM gateway_path_rules WHERE id = ?;" << t_id;
+        return {};
+    } catch (const std::exception& e) {
+        RETURN_ERROR(fmt::format("deletePathRule failed: {}", e.what()));
     }
 }
 

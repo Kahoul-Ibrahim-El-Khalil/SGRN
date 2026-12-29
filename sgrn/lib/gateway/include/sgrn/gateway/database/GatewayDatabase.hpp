@@ -78,6 +78,45 @@ public:
     };
     sgrn::Result<std::vector<LogEntry>> getLogs(int t_limit = 100);
 
+    // ── Local Accounts & Path Visibility (independent from Datastore) ────────
+    struct GatewayUser {
+        int64_t id{0};
+        std::string username;
+        std::string role{"viewer"};  // "admin" | "operator" | "viewer"
+        std::string source{"local"}; // "local" | "datastore"
+        int64_t created_at{0};
+    };
+
+    struct GatewayUserAuth {
+        GatewayUser user;
+        std::string password_hash;
+    };
+
+    struct PathRule {
+        int64_t id{0};
+        std::string path_prefix;
+        std::string visibility{"private"}; // "public" | "private"
+        int64_t user_id{0};                // 0 = any authenticated user (or public)
+        std::string access{"read"};        // "read" | "write"
+        int64_t created_at{0};
+    };
+
+    sgrn::Result<int64_t> countUsers();
+    sgrn::Result<GatewayUser> createUser(const std::string& t_username, const std::string& t_password_hash, const std::string& t_role,
+        const std::string& t_source = "local");
+    sgrn::Result<std::optional<GatewayUserAuth>> findUserByUsername(const std::string& t_username);
+    sgrn::Result<std::vector<GatewayUser>> listUsers();
+    sgrn::Result<void> deleteUser(int64_t t_id);
+
+    sgrn::Result<void> createSession(const std::string& t_token, int64_t t_user_id, int64_t t_expires_at_ms);
+    sgrn::Result<std::optional<GatewayUser>> findSessionUser(const std::string& t_token);
+    sgrn::Result<void> deleteSession(const std::string& t_token);
+
+    sgrn::Result<PathRule> createPathRule(
+        const std::string& t_path_prefix, const std::string& t_visibility, int64_t t_user_id, const std::string& t_access);
+    sgrn::Result<std::vector<PathRule>> listPathRules();
+    sgrn::Result<void> deletePathRule(int64_t t_id);
+
     // Metrics
     sgrn::Result<void> recordMetric(const std::string& t_name, double t_value);
 

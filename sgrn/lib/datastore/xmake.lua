@@ -111,6 +111,21 @@ if has_config("datastore") then
             assets.datastore_config()
         end)
 
+    -- Standalone embedded React dashboard library for `sgrn_datastore`.
+    -- Kept separate from `sgrn_datastore_lib` and `main.cpp` so edits to
+    -- `sgrn/web/datastore` or `documentation/datastore` only rebuild this TU
+    -- and relink `sgrn_datastore`.
+    target("sgrn_datastore_web_assets")
+        set_kind("static")
+        add_files("assets/web-assets.cpp")
+        add_includedirs("$(projectdir)/$(buildir)/gen/datastore/dashboard")
+        add_deps("sgrn_datastore_lib")
+        add_rules("sgrn.datastore")
+        before_build(function (target)
+            import("sgrn.assets")
+            assets.datastore_dashboard()
+        end)
+
     sgrn_test("crud_binds_test", "tests/crud-binds-test.cpp")
     sgrn_test("rate_limit_test", "tests/rate-limit-test.cpp")
     sgrn_test("password_policy_test", "tests/password-policy-test.cpp")

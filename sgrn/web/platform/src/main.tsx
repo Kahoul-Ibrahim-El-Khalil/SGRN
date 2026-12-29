@@ -1,59 +1,23 @@
-import { StrictMode, useEffect, useState } from "react";
+import {
+  Component,
+  StrictMode,
+  useEffect,
+  useReducer,
+  useState,
+  type ReactNode,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   clearStoredToken,
   readStoredToken,
   saveStoredToken,
 } from "../../shared/auth";
+import {
+  createInitialPlatformState,
+  platformReducer,
+  type Service,
+} from "./state";
 import "./style.css";
-
-type Llm = {
-  provider?: string;
-  model?: string;
-  state?: string;
-  loaded?: boolean;
-  available?: boolean;
-  available_models?: string[];
-  error?: string | null;
-};
-type Service = {
-  name: string;
-  state: string;
-  status?: number;
-  latency_ms?: number;
-  error?: string;
-  llm?: Llm;
-};
-type Health = {
-  status: string;
-  services: Service[];
-  checked_at: number;
-  llm?: Llm;
-  deployment?: { state: string; values?: Record<string, string> };
-};
-type GatewayAdmin = {
-  service: {
-    state?: string;
-    sub_state?: string;
-    main_pid?: number;
-    started_at?: string;
-    error?: string;
-  };
-  runtime: Service;
-  config_path: string;
-  config_dir: string;
-};
-type Capabilities = {
-  prompting: {
-    enabled: boolean;
-    service?: { state?: string; sub_state?: string };
-  };
-  semantic: {
-    enabled: boolean;
-    timer?: { state?: string; sub_state?: string };
-    worker?: { state?: string; result?: string };
-  };
-};
 
 const themeKey = "theme";
 const THEMES = [
@@ -134,36 +98,149 @@ function ThemeSelect({
   );
 }
 
-async function signIn(email: string, password: string) {
+async function signIn(
+  email: string,
+  password: string,
+): Promise<{ token: string; user?: Record<string, unknown> }> {
   const r = await fetch("/api/v1/auth/user/signin", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
-  const body = await r.json();
-  if (!r.ok) throw new Error(body.message ?? "Sign in failed");
-  return (body.data ?? body).token as string;
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok)
+    throw new Error(body.message ?? `Sign in failed: HTTP ${r.status}`);
+  const payload = body.data ?? body;
+  return { token: payload.token as string, user: payload.user };
+}
+
+function LoginScreen({
+  theme,
+  onThemeChange,
+  email,
+  password,
+  busy,
+  error,
+  onEmail,
+  onPassword,
+  onSubmit,
+}: {
+  theme: ThemeId;
+  onThemeChange: (next: ThemeId) => void;
+  email: string;
+  password: string;
+  busy: boolean;
+  error: string;
+  onEmail: (value: string) => void;
+  onPassword: (value: string) => void;
+  onSubmit: (event: React.FormEvent) => void;
+}) {
+  const { timeStr, dateStr } = useClock();
+
+  return (
+    <div className="sgrn-signin-root">
+      <div className="sgrn-signin-window">
+        <div className="sgrn-signin-titlebar">
+          <span className="sgrn-signin-titlebar-label">
+            <span className="sgrn-topbar-brand-mark">S</span>
+            SGRN — Operator Sign In
+          </span>
+          <ThemeSelect theme={theme} onChange={onThemeChange} />
+        </div>
+        <div className="sgrn-signin-body">
+          <h1 className="sgrn-signin-brand-title">Sign in</h1>
+          <p className="sgrn-signin-brand-desc">
+            Access Platform, Datastore, and Prompt with one account.
+          </p>
+          <form className="sgrn-signin-form" onSubmit={onSubmit}>
+            <div className="sgrn-signin-field">
+              <label className="sgrn-signin-label" htmlFor="platform-email">
+                Email address
+              </label>
+              <input
+                id="platform-email"
+                className="sgrn-input"
+                type="email"
+                autoComplete="username"
+                placeholder="operator@domain.com"
+                value={email}
+                onChange={(e) => onEmail(e.target.value)}
+                disabled={busy}
+                required
+              />
+            </div>
+            <div className="sgrn-signin-field">
+              <label className="sgrn-signin-label" htmlFor="platform-password">
+                Password
+              </label>
+              <input
+                id="platform-password"
+                className="sgrn-input"
+                type="password"
+                autoComplete="current-password"
+                placeholder="••••••••••••"
+                value={password}
+                onChange={(e) => onPassword(e.target.value)}
+                disabled={busy}
+                required
+              />
+            </div>
+            {error && (
+              <p className="sgrn-signin-error" role="alert">
+                {error}
+              </p>
+            )}
+            <button
+              type="submit"
+              className="sgrn-btn sgrn-btn-primary sgrn-signin-submit"
+              disabled={busy}
+            >
+              {busy ? "Signing in…" : "Sign in"}
+            </button>
+          </form>
+          <small className="sgrn-signin-note">
+            Authentication is provided by the SGRN datastore. Your session is
+            shared with the other dashboards.
+          </small>
+        </div>
+        <div className="sgrn-signin-statusbar">
+          <span className="sgrn-signin-online">
+            <span className="sgrn-signin-clock-dot" aria-hidden="true" />
+            SYSTEM ONLINE
+          </span>
+          <span>
+            {timeStr} · {dateStr}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function App() {
-  const [theme, setTheme] = useState<ThemeId>(readTheme);
-  const [token, setToken] = useState(readStoredToken);
-  const [health, setHealth] = useState<Health | null>(null);
-  const [error, setError] = useState("");
-  const [action, setAction] = useState("");
-  const [llmModel, setLlmModel] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [gateway, setGateway] = useState<GatewayAdmin | null>(null);
-  const [gatewayConfig, setGatewayConfig] = useState("");
-  const [gatewaySchema, setGatewaySchema] = useState("");
-  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
-  const [logs, setLogs] = useState("");
-  const [activeLogService, setActiveLogService] = useState("");
-  const { timeStr, dateStr } = useClock();
+  const [state, dispatch] = useReducer(
+    platformReducer<ThemeId>,
+    undefined,
+    () => createInitialPlatformState<ThemeId>(readTheme(), readStoredToken()),
+  );
+  const {
+    theme,
+    auth,
+    status,
+    gateway: gatewayEditor,
+    logs: logViewer,
+  } = state;
+  const { token, email, password, busy: loginBusy, error } = auth;
+  const { health, capabilities, action, llmModel } = status;
+  const {
+    admin: gateway,
+    config: gatewayConfig,
+    schema: gatewaySchema,
+  } = gatewayEditor;
+  const { service: activeLogService, content: logs } = logViewer;
 
   function handleThemeChange(next: ThemeId) {
-    setTheme(next);
+    dispatch({ type: "theme/set", theme: next });
     applyTheme(next);
   }
 
@@ -174,24 +251,35 @@ function App() {
       });
       if (!r.ok) throw new Error(`Status check failed: HTTP ${r.status}`);
       const next = await r.json();
-      setHealth(next);
-      const gatewayResponse = await fetch("/sgrn/api/v1/gateway", {
-        headers: { Authorization: `Bearer ${token}` },
+      const [gatewayResponse, capabilitiesResponse] = await Promise.all([
+        fetch("/sgrn/api/v1/gateway", {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch("/sgrn/api/v1/capabilities", {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      ]);
+      const nextGateway = gatewayResponse.ok
+        ? await gatewayResponse.json()
+        : undefined;
+      const nextCapabilities = capabilitiesResponse.ok
+        ? await capabilitiesResponse.json()
+        : undefined;
+      dispatch({
+        type: "status/loaded",
+        health: next,
+        gateway: nextGateway,
+        capabilities: nextCapabilities,
       });
-      if (gatewayResponse.ok) setGateway(await gatewayResponse.json());
-      const capabilitiesResponse = await fetch("/sgrn/api/v1/capabilities", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (capabilitiesResponse.ok)
-        setCapabilities(await capabilitiesResponse.json());
-      setLlmModel((current) => current || next.llm?.model || "");
-      setError("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Status check failed");
+      dispatch({
+        type: "auth/error",
+        error: e instanceof Error ? e.message : "Status check failed",
+      });
     }
   }
   async function control(path: string, options: RequestInit = {}) {
-    setAction("Working…");
+    dispatch({ type: "status/action", message: "Working…" });
     try {
       const r = await fetch(`/sgrn/api/v1/${path}`, {
         ...options,
@@ -203,10 +291,16 @@ function App() {
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.detail ?? `HTTP ${r.status}`);
-      setAction(body.loaded ? `Loaded ${body.model}` : "Configuration saved");
+      dispatch({
+        type: "status/action",
+        message: body.loaded ? `Loaded ${body.model}` : "Configuration saved",
+      });
       await refresh();
     } catch (e) {
-      setAction(e instanceof Error ? e.message : "Action failed");
+      dispatch({
+        type: "status/action",
+        message: e instanceof Error ? e.message : "Action failed",
+      });
     }
   }
   async function loadGatewayFiles() {
@@ -220,15 +314,21 @@ function App() {
         throw new Error(
           `Gateway config unavailable: HTTP ${configResponse.status}`,
         );
-      setGatewayConfig(
-        JSON.stringify((await configResponse.json()).config, null, 2),
+      const config = JSON.stringify(
+        (await configResponse.json()).config,
+        null,
+        2,
       );
-      if (schemaResponse.ok)
-        setGatewaySchema((await schemaResponse.json()).content);
+      const schema = schemaResponse.ok
+        ? (await schemaResponse.json()).content
+        : undefined;
+      dispatch({ type: "gateway/files", config, schema });
     } catch (e) {
-      setAction(
-        e instanceof Error ? e.message : "Unable to load gateway files",
-      );
+      dispatch({
+        type: "status/action",
+        message:
+          e instanceof Error ? e.message : "Unable to load gateway files",
+      });
     }
   }
   async function gatewayAction(actionName: string) {
@@ -243,7 +343,7 @@ function App() {
   async function restartApis() {
     if (!window.confirm("Restart datastore, gateway, and prompting services?"))
       return;
-    setAction("Restarting APIs…");
+    dispatch({ type: "status/action", message: "Restarting APIs…" });
     try {
       const started = await fetch("/sgrn/api/v1/restart-apis", {
         method: "POST",
@@ -261,28 +361,34 @@ function App() {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (!statusResponse.ok) continue;
-        const status = await statusResponse.json();
-        if (status.state === "completed") {
-          setAction(
-            "API restart complete — datastore, gateway, and prompting are back under supervision.",
-          );
+        const opStatus = await statusResponse.json();
+        if (opStatus.state === "completed") {
+          dispatch({
+            type: "status/action",
+            message:
+              "API restart complete — datastore, gateway, and prompting are back under supervision.",
+          });
           await refresh();
           return;
         }
-        if (status.state === "failed") {
+        if (opStatus.state === "failed") {
           throw new Error(
-            `API restart failed on ${status.failed_service}: ${status.error}`,
+            `API restart failed on ${opStatus.failed_service}: ${opStatus.error}`,
           );
         }
-        setAction(
-          `Restarting APIs… ${status.completed}/${status.total || 3} (${status.current ?? "starting"})`,
-        );
+        dispatch({
+          type: "status/action",
+          message: `Restarting APIs… ${opStatus.completed}/${opStatus.total || 3} (${opStatus.current ?? "starting"})`,
+        });
       }
       throw new Error(
         "API restart is taking longer than expected; check service status.",
       );
     } catch (e) {
-      setAction(e instanceof Error ? e.message : "API restart failed");
+      dispatch({
+        type: "status/action",
+        message: e instanceof Error ? e.message : "API restart failed",
+      });
       await refresh();
     }
   }
@@ -302,10 +408,16 @@ function App() {
       });
       const result = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(result.detail ?? `HTTP ${r.status}`);
-      setAction(`${kind} saved. Restart the gateway to apply it.`);
+      dispatch({
+        type: "status/action",
+        message: `${kind} saved. Restart the gateway to apply it.`,
+      });
       await refresh();
     } catch (e) {
-      setAction(e instanceof Error ? e.message : `Unable to save ${kind}`);
+      dispatch({
+        type: "status/action",
+        message: e instanceof Error ? e.message : `Unable to save ${kind}`,
+      });
     }
   }
   async function applyProfile(profile: "core" | "assistant" | "full") {
@@ -318,11 +430,16 @@ function App() {
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.detail ?? `HTTP ${r.status}`);
-      setLogs(body.log ?? "No logs available");
-      setActiveLogService(service);
-      setAction(`Loaded ${service} logs`);
+      dispatch({
+        type: "logs/loaded",
+        service,
+        content: body.log ?? "No logs available",
+      });
     } catch (e) {
-      setAction(e instanceof Error ? e.message : "Unable to load logs");
+      dispatch({
+        type: "status/action",
+        message: e instanceof Error ? e.message : "Unable to load logs",
+      });
     }
   }
   useEffect(() => {
@@ -335,86 +452,36 @@ function App() {
   }, [token]);
   async function login(e: React.FormEvent) {
     e.preventDefault();
+    dispatch({ type: "auth/start" });
     try {
-      const next = await signIn(email, password);
-      saveStoredToken(next);
-      setToken(next);
+      const result = await signIn(email.trim(), password);
+      saveStoredToken(result.token, result.user);
+      dispatch({ type: "auth/signIn", token: result.token });
     } catch (x) {
-      setError(x instanceof Error ? x.message : "Unable to sign in");
+      dispatch({
+        type: "auth/error",
+        error: x instanceof Error ? x.message : "Unable to sign in",
+      });
     }
   }
 
   if (!token)
     return (
-      <div className="sgrn-signin-root">
-        <div className="sgrn-signin-window">
-          <div className="sgrn-signin-titlebar">
-            <span className="sgrn-signin-titlebar-label">
-              <span className="sgrn-topbar-brand-mark">S</span>
-              SGRN — Operator Sign In
-            </span>
-            <ThemeSelect theme={theme} onChange={handleThemeChange} />
-          </div>
-          <div className="sgrn-signin-body">
-            <h1 className="sgrn-signin-brand-title">Sign in</h1>
-            <p className="sgrn-signin-brand-desc">
-              Access Platform, Datastore, and Prompt with one account.
-            </p>
-            <form className="sgrn-signin-form" onSubmit={login}>
-              <div className="sgrn-signin-field">
-                <label className="sgrn-signin-label" htmlFor="platform-email">
-                  Email address
-                </label>
-                <input
-                  id="platform-email"
-                  className="sgrn-input"
-                  type="email"
-                  autoComplete="username"
-                  placeholder="operator@domain.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="sgrn-signin-field">
-                <label className="sgrn-signin-label" htmlFor="platform-password">
-                  Password
-                </label>
-                <input
-                  id="platform-password"
-                  className="sgrn-input"
-                  type="password"
-                  autoComplete="current-password"
-                  placeholder="••••••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-              </div>
-              {error && (
-                <p className="sgrn-signin-error" role="alert">
-                  {error}
-                </p>
-              )}
-              <button
-                type="submit"
-                className="sgrn-btn sgrn-btn-primary sgrn-signin-submit"
-              >
-                Sign in
-              </button>
-            </form>
-          </div>
-          <div className="sgrn-signin-statusbar">
-            <span className="sgrn-signin-online">
-              <span className="sgrn-signin-clock-dot" aria-hidden="true" />
-              SYSTEM ONLINE
-            </span>
-            <span>
-              {timeStr} · {dateStr}
-            </span>
-          </div>
-        </div>
-      </div>
+      <LoginScreen
+        theme={theme}
+        onThemeChange={handleThemeChange}
+        email={email}
+        password={password}
+        busy={loginBusy}
+        error={error}
+        onEmail={(value) =>
+          dispatch({ type: "auth/field", field: "email", value })
+        }
+        onPassword={(value) =>
+          dispatch({ type: "auth/field", field: "password", value })
+        }
+        onSubmit={login}
+      />
     );
 
   return (
@@ -432,9 +499,11 @@ function App() {
           >
             Platform
           </a>
-          <a className="sgrn-topbar-link" href="/sgrn/prompt/">
-            Prompt
-          </a>
+          {capabilities?.prompting?.enabled !== false && (
+            <a className="sgrn-topbar-link" href="/sgrn/prompt/">
+              Prompt
+            </a>
+          )}
           <a className="sgrn-topbar-link" href="/sgrn/datastore/drive">
             Datastore
           </a>
@@ -450,7 +519,7 @@ function App() {
             className="sgrn-btn"
             onClick={() => {
               clearStoredToken();
-              setToken("");
+              dispatch({ type: "auth/signOut" });
             }}
           >
             Sign out
@@ -549,7 +618,7 @@ function App() {
 
         <h2 className="section-heading">Service Health</h2>
         <section className="service-grid">
-          {(health?.services ?? []).map((s) => (
+          {(Array.isArray(health?.services) ? health.services : []).map((s) => (
             <article className={`platform-card ${s.state}`} key={s.name}>
               <div className="platform-card-body">
                 <div className="service-card-top">
@@ -584,25 +653,28 @@ function App() {
               <h2 className="sgrn-panel-title">Gateway Administration</h2>
               <span
                 className={`sgrn-badge ${
-                  gateway?.service.state === "active"
+                  gateway?.service?.state === "active"
                     ? "sgrn-badge-ok"
-                    : gateway?.service.error
+                    : gateway?.service?.error
                       ? "sgrn-badge-err"
                       : ""
                 }`}
               >
-                {gateway?.service.state ?? "unknown"} ·{" "}
-                {gateway?.service.sub_state ?? "—"}
+                {gateway?.service?.state ?? "unknown"} ·{" "}
+                {gateway?.service?.sub_state ?? "—"}
               </span>
             </div>
             <div className="platform-card-body">
               <p>
-                {gateway?.service.main_pid
+                {gateway?.service?.main_pid
                   ? `PID ${gateway.service.main_pid} · `
                   : ""}
-                Runtime: {gateway?.runtime.state ?? "unavailable"}
+                Runtime:{" "}
+                {gateway?.runtime?.state ??
+                  gateway?.service?.state ??
+                  "unavailable"}
               </p>
-              {gateway?.service.error && (
+              {gateway?.service?.error && (
                 <p className="error">{gateway.service.error}</p>
               )}
               <div className="gateway-actions-row">
@@ -647,7 +719,9 @@ function App() {
                   </div>
                 </div>
                 <div className="action-group">
-                  <span className="action-group-label">Configuration &amp; schema</span>
+                  <span className="action-group-label">
+                    Configuration &amp; schema
+                  </span>
                   <div className="actions">
                     <button
                       type="button"
@@ -660,7 +734,9 @@ function App() {
                       type="button"
                       className="sgrn-btn"
                       onClick={() =>
-                        void control("gateway/config/rollback", { method: "POST" })
+                        void control("gateway/config/rollback", {
+                          method: "POST",
+                        })
                       }
                     >
                       Rollback config
@@ -669,7 +745,9 @@ function App() {
                       type="button"
                       className="sgrn-btn"
                       onClick={() =>
-                        void control("gateway/schema/rollback", { method: "POST" })
+                        void control("gateway/schema/rollback", {
+                          method: "POST",
+                        })
                       }
                     >
                       Rollback schema
@@ -690,7 +768,12 @@ function App() {
                     id="gateway-config"
                     className="code-editor"
                     value={gatewayConfig}
-                    onChange={(e) => setGatewayConfig(e.target.value)}
+                    onChange={(e) =>
+                      dispatch({
+                        type: "gateway/config",
+                        value: e.target.value,
+                      })
+                    }
                   />
                   <div>
                     <button
@@ -712,7 +795,12 @@ function App() {
                     id="gateway-schema"
                     className="code-editor"
                     value={gatewaySchema}
-                    onChange={(e) => setGatewaySchema(e.target.value)}
+                    onChange={(e) =>
+                      dispatch({
+                        type: "gateway/schema",
+                        value: e.target.value,
+                      })
+                    }
                   />
                   <div>
                     <button
@@ -732,7 +820,7 @@ function App() {
             <div className="sgrn-panel-header">
               <h2 className="sgrn-panel-title">Optional Runtimes</h2>
               <span className="sgrn-kicker" style={{ margin: 0 }}>
-                {capabilities?.prompting.enabled ? "ENABLED" : "OFFLINE"}
+                {capabilities?.prompting?.enabled ? "ENABLED" : "OFFLINE"}
               </span>
             </div>
             <div className="platform-card-body">
@@ -778,14 +866,14 @@ function App() {
             <div className="sgrn-panel-header">
               <h2 className="sgrn-panel-title">Semantic Indexer</h2>
               <span className="sgrn-kicker" style={{ margin: 0 }}>
-                {capabilities?.semantic.enabled ? "ENABLED" : "DISABLED"}
+                {capabilities?.semantic?.enabled ? "ENABLED" : "DISABLED"}
               </span>
             </div>
             <div className="platform-card-body">
               <h2>Semantic indexing</h2>
               <p>
-                Timer: {capabilities?.semantic.timer?.state ?? "unknown"} ·
-                worker: {capabilities?.semantic.worker?.state ?? "unknown"}
+                Timer: {capabilities?.semantic?.timer?.state ?? "unknown"} ·
+                worker: {capabilities?.semantic?.worker?.state ?? "unknown"}
               </p>
               <div className="actions">
                 <button
@@ -826,7 +914,8 @@ function App() {
               {health?.llm?.state && (
                 <span
                   className={`sgrn-badge ${
-                    health.llm.state === "loaded" || health.llm.state === "available"
+                    health.llm.state === "loaded" ||
+                    health.llm.state === "available"
                       ? "sgrn-badge-ok"
                       : health.llm.state === "unreachable"
                         ? "sgrn-badge-err"
@@ -845,8 +934,8 @@ function App() {
               </p>
               {health?.llm?.state === "unreachable" && (
                 <p className="error">
-                  Ollama is unreachable. Start{" "}
-                  <code>ollama.service</code> on the host to enable prompting.
+                  Ollama is unreachable. Start <code>ollama.service</code> on
+                  the host to enable prompting.
                 </p>
               )}
               <div className="model-row">
@@ -856,7 +945,12 @@ function App() {
                     aria-label="LLM model"
                     className="sgrn-input"
                     value={llmModel}
-                    onChange={(e) => setLlmModel(e.target.value)}
+                    onChange={(e) =>
+                      dispatch({
+                        type: "status/llmModel",
+                        model: e.target.value,
+                      })
+                    }
                   >
                     {!health.llm.available_models.includes(llmModel) &&
                       llmModel && <option value={llmModel}>{llmModel}</option>}
@@ -871,7 +965,12 @@ function App() {
                     aria-label="LLM model"
                     className="sgrn-input"
                     value={llmModel}
-                    onChange={(e) => setLlmModel(e.target.value)}
+                    onChange={(e) =>
+                      dispatch({
+                        type: "status/llmModel",
+                        model: e.target.value,
+                      })
+                    }
                   />
                 )}
                 <button
@@ -964,7 +1063,10 @@ function App() {
                   className="sgrn-btn"
                   onClick={() => {
                     void navigator.clipboard?.writeText(logs);
-                    setAction("Copied logs to clipboard");
+                    dispatch({
+                      type: "status/action",
+                      message: "Copied logs to clipboard",
+                    });
                   }}
                 >
                   Copy
@@ -973,8 +1075,7 @@ function App() {
                   type="button"
                   className="sgrn-btn"
                   onClick={() => {
-                    setLogs("");
-                    setActiveLogService("");
+                    dispatch({ type: "logs/clear" });
                   }}
                 >
                   Close
@@ -992,8 +1093,45 @@ function App() {
   );
 }
 
+class ErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <main className="sgrn-page">
+          <div className="sgrn-panel" role="alert" style={{ padding: 20 }}>
+            <h1 className="sgrn-page-title">Platform UI Error</h1>
+            <p className="error">{this.state.error.message}</p>
+            <pre style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>
+              {this.state.error.stack}
+            </pre>
+            <button
+              type="button"
+              className="sgrn-btn"
+              onClick={() => window.location.reload()}
+            >
+              Reload
+            </button>
+          </div>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

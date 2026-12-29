@@ -202,7 +202,7 @@ Result<void> DatastoreShell::cmdPermRevoke(const std::vector<std::string>& t_arg
         id = std::stoll(t_args[0], &idx);
         RETURN_ERROR_IF(idx != t_args[0].size() || id <= 0, "permission ID must be a positive integer");
     } catch (...) {
-        return ::sgrn::Error("permission ID must be a positive integer");
+        RETURN_ERROR("permission ID must be a positive integer");
     }
 
     Result<RevokePermissionResponse, std::string> res =
@@ -231,7 +231,7 @@ Result<void> DatastoreShell::cmdRoleAssign(const std::vector<std::string>& t_arg
         body.role_id = std::stoi(t_args[0]);
         body.user_id = std::stoi(t_args[1]);
     } catch (...) {
-        return ::sgrn::Error("role_id and user_id must be integers");
+        RETURN_ERROR("role_id and user_id must be integers");
     }
     sgrn::json::Value doc = client_->makeRequest("POST", "/api/v1/admin/roles/assign", sgrn::json::write(body).value_or("{}"));
     RETURN_ERROR_IF(doc.is_null(), "role-assign failed");
@@ -247,7 +247,7 @@ Result<void> DatastoreShell::cmdRoleRevoke(const std::vector<std::string>& t_arg
         body.role_id = std::stoi(t_args[0]);
         body.user_id = std::stoi(t_args[1]);
     } catch (...) {
-        return ::sgrn::Error("role_id and user_id must be integers");
+        RETURN_ERROR("role_id and user_id must be integers");
     }
     sgrn::json::Value doc = client_->makeRequest("POST", "/api/v1/admin/roles/revoke", sgrn::json::write(body).value_or("{}"));
     RETURN_ERROR_IF(doc.is_null(), "role-revoke failed");
@@ -273,7 +273,7 @@ Result<void> DatastoreShell::cmdAdminAssign(const std::vector<std::string>& t_ar
         if (t_args.size() >= 3)
             body.domain_id = std::stoi(t_args[2]);
     } catch (...) {
-        return ::sgrn::Error("user_id and domain_id must be integers");
+        RETURN_ERROR("user_id and domain_id must be integers");
     }
     sgrn::json::Value doc = client_->makeRequest("POST", "/api/v1/admin/admin-assignments", sgrn::json::writeOmitNull(body).value_or("{}"));
     RETURN_ERROR_IF(doc.is_null(), "admin-assign failed");

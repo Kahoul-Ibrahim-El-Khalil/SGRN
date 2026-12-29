@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import type { FormEvent } from "react";
 import {
   decideProposal,
@@ -14,7 +21,12 @@ import {
   saveStoredToken,
   USER_KEY,
 } from "../../shared/auth";
-import type { ChatEvent, ChatMessage, Health, Proposal } from "./types";
+import {
+  fetchCapabilities,
+  type PlatformCapabilities,
+} from "../../shared/capabilities";
+import { createInitialPromptState, promptReducer } from "./state";
+import type { ChatEvent, Proposal } from "./types";
 
 const themeKey = "theme";
 const THEMES = [
@@ -102,54 +114,95 @@ function formatTime(timestamp: number): string {
   }).format(timestamp * 1000);
 }
 
-function App() {
-  const [theme, setTheme] = useState<ThemeId>(readTheme);
-  const [token, setToken] = useState(readStoredToken);
-  const [userLabel, setUserLabel] = useState(() => {
-    try {
-      const user = JSON.parse(
-        sessionStorage.getItem(USER_KEY) ??
-          localStorage.getItem(USER_KEY) ??
-          "null",
-      );
-      return user?.first_name || user?.email || "Operator";
-    } catch {
-      return "Operator";
+function readUserLabel(): string {
+  try {
+    const user = JSON.parse(
+      sessionStorage.getItem(USER_KEY) ??
+        localStorage.getItem(USER_KEY) ??
+        "null",
+    );
+    return user?.first_name || user?.email || "Operator";
+  } catch {
+    return "Operator";
+  }
+}
+
+function useCapabilities(
+  token: string,
+  intervalMs = 15_000,
+): PlatformCapabilities | null {
+  const [capabilities, setCapabilities] = useState<PlatformCapabilities | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!token) {
+      setCapabilities(null);
+      return;
     }
-  });
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [loginBusy, setLoginBusy] = useState(false);
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [health, setHealth] = useState<Health | null>(null);
-  const [healthError, setHealthError] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [input, setInput] = useState("");
-  const [events, setEvents] = useState<ChatEvent[]>([]);
-  const [proposals, setProposals] = useState<Proposal[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [proposalBusy, setProposalBusy] = useState<string | null>(null);
-  const [llmBusy, setLlmBusy] = useState(false);
-  const [llmMessage, setLlmMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+    const controller = new AbortController();
+    let active = true;
+    const load = async () => {
+      const next = await fetchCapabilities(token, controller.signal);
+      if (active && next) setCapabilities(next);
+    };
+    void load();
+    const id = window.setInterval(() => void load(), intervalMs);
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(id);
+    };
+  }, [token, intervalMs]);
+  return capabilities;
+}
+
+function App() {
+  const [state, dispatch] = useReducer(promptReducer<ThemeId>, undefined, () =>
+    createInitialPromptState<ThemeId>(
+      readTheme(),
+      readStoredToken(),
+      readUserLabel(),
+    ),
+  );
+  const { theme, auth, runtime, chat, proposals } = state;
+  const {
+    token,
+    userLabel,
+    email,
+    password,
+    busy: loginBusy,
+    error: loginError,
+  } = auth;
+  const { health, healthError, llmBusy, llmMessage } = runtime;
+  const { messages, events, input, busy, error } = chat;
   const abortRef = useRef<AbortController | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const capabilities = useCapabilities(token);
+  const promptingDisabled = capabilities?.prompting.enabled === false;
+  const promptUnavailable = promptingDisabled || Boolean(healthError);
 
   function handleThemeChange(next: ThemeId) {
-    setTheme(next);
+    dispatch({ type: "theme/set", theme: next });
     applyTheme(next);
   }
 
   const refresh = useCallback(async () => {
     try {
       const nextHealth = await getHealth();
-      setHealth(nextHealth);
-      setHealthError(null);
-      if (token) setProposals((await listProposals(token)).proposals);
+      const nextProposals = token
+        ? (await listProposals(token)).proposals
+        : undefined;
+      dispatch({
+        type: "runtime/health",
+        health: nextHealth,
+        proposals: nextProposals,
+      });
     } catch (cause) {
-      setHealthError(
-        cause instanceof Error ? cause.message : "Prompt service unavailable",
-      );
+      dispatch({
+        type: "runtime/healthError",
+        error:
+          cause instanceof Error ? cause.message : "Prompt service unavailable",
+      });
     }
   }, [token]);
 
@@ -177,28 +230,28 @@ function App() {
 
   async function handleLogin(event: FormEvent) {
     event.preventDefault();
-    setLoginBusy(true);
-    setLoginError(null);
+    dispatch({ type: "auth/start" });
     try {
       const result = await signIn(email.trim(), password);
-      setToken(result.token);
       saveStoredToken(result.token, result.user);
-      if (result.user) {
-        setUserLabel(result.user.first_name || result.user.email || "Operator");
-      }
-      setPassword("");
+      dispatch({
+        type: "auth/success",
+        token: result.token,
+        userLabel: result.user
+          ? result.user.first_name || result.user.email || "Operator"
+          : undefined,
+      });
     } catch (cause) {
-      setLoginError(
-        cause instanceof Error ? cause.message : "Unable to sign in",
-      );
-    } finally {
-      setLoginBusy(false);
+      dispatch({
+        type: "auth/failure",
+        error: cause instanceof Error ? cause.message : "Unable to sign in",
+      });
     }
   }
 
   function signOut() {
     clearStoredToken();
-    setToken("");
+    dispatch({ type: "auth/signOut" });
   }
 
   async function sendMessage(event: FormEvent) {
@@ -206,11 +259,7 @@ function App() {
     const content = input.trim();
     if (!content || !token || busy) return;
     const history = [...messages, { role: "user" as const, content }];
-    setMessages(history);
-    setInput("");
-    setEvents([]);
-    setError(null);
-    setBusy(true);
+    dispatch({ type: "chat/start", history });
     abortRef.current = new AbortController();
     let answer = "";
     try {
@@ -218,25 +267,23 @@ function App() {
         token,
         history,
         (next) => {
-          setEvents((current) => [...current, next]);
+          dispatch({ type: "chat/event", event: next });
           if (next.type === "message") answer += next.content;
-          if (next.type === "error") setError(next.message);
         },
         abortRef.current.signal,
       );
-      if (answer)
-        setMessages((current) => [
-          ...current,
-          { role: "assistant", content: answer },
-        ]);
+      if (answer) {
+        dispatch({ type: "chat/assistantMessage", content: answer });
+      }
     } catch (cause) {
       if (!(cause instanceof DOMException && cause.name === "AbortError")) {
-        setError(
-          cause instanceof Error ? cause.message : "Chat request failed",
-        );
+        dispatch({
+          type: "chat/error",
+          error: cause instanceof Error ? cause.message : "Chat request failed",
+        });
       }
     } finally {
-      setBusy(false);
+      dispatch({ type: "chat/finish" });
       abortRef.current = null;
     }
   }
@@ -246,34 +293,32 @@ function App() {
   }
 
   async function handleLoadLlm() {
-    setLlmBusy(true);
-    setLlmMessage(null);
+    dispatch({ type: "runtime/llmStart" });
     try {
       const result = await loadLlm(token);
-      setLlmMessage(`Loaded ${result.model}`);
+      dispatch({ type: "runtime/llmDone", message: `Loaded ${result.model}` });
     } catch (cause) {
-      setLlmMessage(
-        cause instanceof Error ? cause.message : "Model load failed",
-      );
-    } finally {
-      setLlmBusy(false);
+      dispatch({
+        type: "runtime/llmDone",
+        message: cause instanceof Error ? cause.message : "Model load failed",
+      });
     }
   }
 
   async function decide(id: string, decision: "approve" | "reject") {
-    setProposalBusy(id);
-    setError(null);
+    dispatch({ type: "proposals/busy", id });
+    dispatch({ type: "chat/error", error: null });
     try {
       await decideProposal(token, id, decision);
-      setProposals((current) =>
-        current.filter((proposal) => proposal.id !== id),
-      );
+      dispatch({ type: "proposals/remove", id });
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Proposal decision failed",
-      );
+      dispatch({
+        type: "chat/error",
+        error:
+          cause instanceof Error ? cause.message : "Proposal decision failed",
+      });
     } finally {
-      setProposalBusy(null);
+      dispatch({ type: "proposals/busy", id: null });
     }
   }
 
@@ -286,8 +331,12 @@ function App() {
         password={password}
         busy={loginBusy}
         error={loginError}
-        onEmail={setEmail}
-        onPassword={setPassword}
+        onEmail={(value) =>
+          dispatch({ type: "auth/field", field: "email", value })
+        }
+        onPassword={(value) =>
+          dispatch({ type: "auth/field", field: "password", value })
+        }
         onSubmit={handleLogin}
       />
     );
@@ -344,7 +393,7 @@ function App() {
               type="button"
               className="sgrn-btn"
               onClick={handleLoadLlm}
-              disabled={llmBusy || !token}
+              disabled={llmBusy || !token || promptUnavailable}
             >
               {llmBusy ? "Loading model…" : "Load model"}
             </button>
@@ -371,6 +420,18 @@ function App() {
             )}
           </div>
         </section>
+
+        {promptingDisabled && (
+          <div
+            className="sgrn-panel"
+            role="status"
+            style={{ padding: "12px 16px", marginBottom: 16 }}
+          >
+            <strong>Prompt service is turned off.</strong> Start it from{" "}
+            <a href="/sgrn/">Platform</a> (or switch to the <em>assistant</em> /{" "}
+            <em>full</em> profile) to send messages and load models.
+          </div>
+        )}
 
         <div className="workspace">
           <section
@@ -405,7 +466,9 @@ function App() {
                   key={`${message.role}-${index}`}
                 >
                   <div className="message-header">
-                    <span>{message.role === "user" ? "Operator" : "SGRN Assistant"}</span>
+                    <span>
+                      {message.role === "user" ? "Operator" : "SGRN Assistant"}
+                    </span>
                     <span>{message.role === "user" ? "YOU" : "AI"}</span>
                   </div>
                   <p>{message.content}</p>
@@ -426,7 +489,9 @@ function App() {
                 id="question"
                 className="sgrn-input"
                 value={input}
-                onChange={(event) => setInput(event.target.value)}
+                onChange={(event) =>
+                  dispatch({ type: "chat/input", value: event.target.value })
+                }
                 onKeyDown={(event) => {
                   if (
                     event.key === "Enter" &&
@@ -434,17 +499,21 @@ function App() {
                     !event.nativeEvent.isComposing
                   ) {
                     event.preventDefault();
-                    if (token && input.trim() && !busy) {
+                    if (token && input.trim() && !busy && !promptUnavailable) {
                       event.currentTarget.form?.requestSubmit();
                     }
                   }
                 }}
                 placeholder={
-                  token
-                    ? "Ask a question about the plant…"
-                    : "Connect a token to begin…"
+                  promptingDisabled
+                    ? "Prompt service is currently turned off…"
+                    : healthError
+                      ? "Prompt service is unavailable…"
+                      : token
+                        ? "Ask a question about the plant…"
+                        : "Connect a token to begin…"
                 }
-                disabled={!token || busy}
+                disabled={!token || busy || promptUnavailable}
                 rows={3}
               />
               <div className="composer-footer">
@@ -452,7 +521,9 @@ function App() {
                 <button
                   className="sgrn-btn sgrn-btn-primary"
                   type="submit"
-                  disabled={!token || !input.trim() || busy}
+                  disabled={
+                    !token || !input.trim() || busy || promptUnavailable
+                  }
                 >
                   Send question
                 </button>
@@ -481,17 +552,17 @@ function App() {
             <section className="sgrn-panel">
               <div className="sgrn-panel-header">
                 <h2 className="sgrn-panel-title">Pending Proposals</h2>
-                <span className="count-badge">{proposals.length}</span>
+                <span className="count-badge">{proposals.items.length}</span>
               </div>
-              {proposals.length === 0 ? (
+              {proposals.items.length === 0 ? (
                 <p className="side-empty">No pending plant actions.</p>
               ) : (
                 <div className="proposal-list">
-                  {proposals.map((proposal) => (
+                  {proposals.items.map((proposal) => (
                     <ProposalCard
                       key={proposal.id}
                       proposal={proposal}
-                      busy={proposalBusy === proposal.id}
+                      busy={proposals.busyId === proposal.id}
                       onDecide={decide}
                     />
                   ))}
@@ -503,7 +574,10 @@ function App() {
         {error && (
           <div className="error-banner" role="alert">
             {error}
-            <button onClick={() => setError(null)} aria-label="Dismiss error">
+            <button
+              onClick={() => dispatch({ type: "chat/error", error: null })}
+              aria-label="Dismiss error"
+            >
               ×
             </button>
           </div>

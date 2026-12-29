@@ -661,12 +661,37 @@ void HttpAdapter::handlePostStructArrayElement(const http::HttpRequest& request,
         return;
     }
 
-    if (!isAuthorizedField(request, db_num, field_path, true)) {
+    std::string auth_path = field_path;
+    if (!array_rest_path.empty()) {
+        if (!auth_path.empty())
+            auth_path += "/";
+        auth_path += array_rest_path;
+    }
+    if (!isAuthorizedField(request, db_num, auth_path, true)) {
         response.status = authFailureStatus(request);
 
-        response.set_content(fmt::format(R"({{"error":"Forbidden: Not authorised to write path '{}'"}})", field_path), "application/json");
+        response.set_content(fmt::format(R"({{"error":"Forbidden: Not authorised to write path '{}'"}})", auth_path), "application/json");
 
         return;
+    }
+    if (array_rest_path.empty() && document.is_object()) {
+        std::vector<std::pair<std::string, std::string>> element_leaves;
+        collectLeaves(document, std::string{}, element_leaves);
+        for (const auto& [leaf_path, leaf_value] : element_leaves) {
+            (void)leaf_value;
+            std::string full_path = field_path;
+            if (!leaf_path.empty()) {
+                if (!full_path.empty())
+                    full_path += "/";
+                full_path += leaf_path;
+            }
+            if (!isAuthorizedField(request, db_num, full_path, true)) {
+                response.status = authFailureStatus(request);
+                response.set_content(
+                    fmt::format(R"({{"error":"Forbidden: Not authorised to write path '{}'"}})", full_path), "application/json");
+                return;
+            }
+        }
     }
 
     auto array_result = memory.getFieldValue(db_num, field_path);
@@ -767,8 +792,9 @@ void HttpAdapter::handlePostStructArrayElement(const http::HttpRequest& request,
 
     response.status = 200;
 
+    const std::string filtered_element = filterGatewayReadableJson(request, dbNameForNumber(db_num), field_path, sb.getString());
     response.set_content(
-        fmt::format(R"({{"db":{},"path":"{}","index":{},"value":{}}})", db_num, url_path, index, sb.getString()), "application/json");
+        fmt::format(R"({{"db":{},"path":"{}","index":{},"value":{}}})", db_num, url_path, index, filtered_element), "application/json");
 
     return;
 }
@@ -973,6 +999,7 @@ void HttpAdapter::handlePostLeafField(const http::HttpRequest& request, http::Ht
 
     // The value is already serialized JSON, so insert it directly rather than
     // JSON-encoding it as a string.
+    current_value = filterGatewayReadableJson(request, dbNameForNumber(db_num), field_path, current_value);
     response.status = 200;
 
     response.set_content(fmt::format(R"({{"db":{},"path":"{}","fields_written":{},"value":{}}})", db_num, url_path, written, current_value),

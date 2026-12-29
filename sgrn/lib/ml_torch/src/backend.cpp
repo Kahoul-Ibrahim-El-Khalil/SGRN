@@ -133,7 +133,7 @@ Result<std::vector<float>> TorchBackend::predict(std::span<const float> t_featur
 
         return std::vector<float>(data_ptr, data_ptr + num_elements);
     } catch (const std::exception& ex) {
-        return ::sgrn::Error(std::string("TorchBackend predict error: ") + ex.what());
+        RETURN_ERROR(std::string("TorchBackend predict error: ") + ex.what());
     }
 }
 

@@ -194,9 +194,7 @@ static std::optional<std::pair<Dek, std::string>> loadMasterKek() {
 static Result<std::vector<uint8_t>> wrapDekAes256Gcm(const Dek& t_dek, const Dek& t_kek) {
     // Format: 12-byte IV || 16-byte GCM tag || 32-byte ciphertext (60 bytes total)
     std::array<uint8_t, kNonceSize> nonce{};
-    if (RAND_bytes(nonce.data(), static_cast<int>(nonce.size())) != 1) {
-        return ::sgrn::Error("Key wrap RNG failed");
-    }
+    RETURN_ERROR_IF(RAND_bytes(nonce.data(), static_cast<int>(nonce.size())) != 1, "Key wrap RNG failed");
     std::vector<uint8_t> ct;
     std::array<uint8_t, kTagSize> tag{};
     Result<void> enc = encryptChunkGcm(std::span<const uint8_t>(t_dek.data(), t_dek.size()), t_kek, nonce, {}, ct, tag);
@@ -211,16 +209,14 @@ static Result<std::vector<uint8_t>> wrapDekAes256Gcm(const Dek& t_dek, const Dek
 }
 
 static Result<Dek> unwrapDekAes256Gcm(std::span<const uint8_t> t_blob, const Dek& t_kek) {
-    if (t_blob.size() != kNonceSize + kTagSize + 32) {
-        return ::sgrn::Error("Key store: invalid wrapped DEK length");
-    }
+    RETURN_ERROR_IF(t_blob.size() != kNonceSize + kTagSize + 32, "Key store: invalid wrapped DEK length");
     std::vector<uint8_t> plain;
     Result<void> dec = decryptChunkGcm(
         t_blob.subspan(kNonceSize + kTagSize), t_kek, t_blob.subspan<0, kNonceSize>(), {}, t_blob.subspan<kNonceSize, kTagSize>(), plain);
     if (dec.hasError()) {
         if (!plain.empty())
             OPENSSL_cleanse(plain.data(), plain.size());
-        return ::sgrn::Error("Key unwrap failed: KEK mismatch or tampered key record");
+        RETURN_ERROR("Key unwrap failed: KEK mismatch or tampered key record");
     }
     Result<Dek> dek_res = Dek::fromBytes(plain);
     OPENSSL_cleanse(plain.data(), plain.size());
@@ -311,7 +307,7 @@ Result<std::unique_ptr<SqliteKeyProvider>> SqliteKeyProvider::open(const std::st
         if (raw_db) {
             sqlite3_close_v2(raw_db);
         }
-        return ::sgrn::Error(fmt::format("Cannot open key store: {}", msg));
+        RETURN_ERROR(fmt::format("Cannot open key store: {}", msg));
     }
 
     // Set file permissions to 0600

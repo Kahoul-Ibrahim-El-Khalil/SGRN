@@ -633,7 +633,7 @@ sgrn::Result<void> PolicyEngine::loadScriptFromString(const std::string& t_code,
             std::string err = fmt::format("[policy] Exception in setup(): {}", p_ctx->GetExceptionString());
             p_ctx->Release();
             p_g_staging_table = nullptr;
-            return ::sgrn::Error(err);
+            RETURN_ERROR(err);
         }
         p_ctx->Release();
     }

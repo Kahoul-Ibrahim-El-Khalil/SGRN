@@ -34,7 +34,7 @@ namespace sgrn::utils::crypto
     EVP_PKEY* pkey = nullptr;
     if (EVP_PKEY_keygen_init(pctx) <= 0 || EVP_PKEY_keygen(pctx, &pkey) <= 0 || !pkey) {
         EVP_PKEY_CTX_free(pctx);
-        return ::sgrn::Error("Failed to generate Ed25519 key pair");
+        RETURN_ERROR("Failed to generate Ed25519 key pair");
     }
     EVP_PKEY_CTX_free(pctx);
 
@@ -49,7 +49,7 @@ namespace sgrn::utils::crypto
     if (EVP_PKEY_get_raw_private_key(pkey, priv_bytes.data(), &priv_len) != 1 ||
         EVP_PKEY_get_raw_public_key(pkey, pub_bytes.data(), &pub_len) != 1) {
         EVP_PKEY_free(pkey);
-        return ::sgrn::Error("Failed to extract raw Ed25519 keys");
+        RETURN_ERROR("Failed to extract raw Ed25519 keys");
     }
 
     Ed25519KeyPair kp;
@@ -84,27 +84,27 @@ bool generateEd25519KeyPair(std::string& out_priv_hex, std::string& out_pub_hex)
     EVP_MD_CTX* md_ctx = EVP_MD_CTX_new();
     if (!md_ctx) {
         EVP_PKEY_free(pkey);
-        return ::sgrn::Error("Failed to allocate EVP_MD_CTX for Ed25519 signing");
+        RETURN_ERROR("Failed to allocate EVP_MD_CTX for Ed25519 signing");
     }
 
     if (EVP_DigestSignInit(md_ctx, nullptr, nullptr, nullptr, pkey) <= 0) {
         EVP_MD_CTX_free(md_ctx);
         EVP_PKEY_free(pkey);
-        return ::sgrn::Error("EVP_DigestSignInit failed");
+        RETURN_ERROR("EVP_DigestSignInit failed");
     }
 
     size_t sig_len = 0;
     if (EVP_DigestSign(md_ctx, nullptr, &sig_len, reinterpret_cast<const unsigned char*>(message.data()), message.size()) <= 0) {
         EVP_MD_CTX_free(md_ctx);
         EVP_PKEY_free(pkey);
-        return ::sgrn::Error("EVP_DigestSign failed to determine signature length");
+        RETURN_ERROR("EVP_DigestSign failed to determine signature length");
     }
 
     std::vector<unsigned char> sig(sig_len);
     if (EVP_DigestSign(md_ctx, sig.data(), &sig_len, reinterpret_cast<const unsigned char*>(message.data()), message.size()) <= 0) {
         EVP_MD_CTX_free(md_ctx);
         EVP_PKEY_free(pkey);
-        return ::sgrn::Error("EVP_DigestSign failed to produce signature");
+        RETURN_ERROR("EVP_DigestSign failed to produce signature");
     }
 
     EVP_MD_CTX_free(md_ctx);

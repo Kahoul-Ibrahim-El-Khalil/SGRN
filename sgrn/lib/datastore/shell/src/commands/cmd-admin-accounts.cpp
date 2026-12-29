@@ -90,7 +90,7 @@ Result<void> DatastoreShell::cmdUseradd(const std::vector<std::string>& t_args) 
             RETURN_ERROR_IF(!known, fmt::format("unknown option '{}'", a));
             continue;
         }
-        return ::sgrn::Error(fmt::format("unexpected argument '{}' (all fields are --flags)", a));
+        RETURN_ERROR(fmt::format("unexpected argument '{}' (all fields are --flags)", a));
     }
     if (u.password.empty())
         u.password = promptSecretInput("password: ");

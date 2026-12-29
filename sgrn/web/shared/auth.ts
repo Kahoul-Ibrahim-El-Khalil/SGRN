@@ -26,6 +26,5 @@ export function clearStoredToken(): void {
   localStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(USER_KEY);
   localStorage.removeItem(USER_KEY);
-  document.cookie =
-    "SGRN_SESSION=; Path=/; Max-Age=0; Secure; SameSite=Strict";
+  document.cookie = "SGRN_SESSION=; Path=/; Max-Age=0; Secure; SameSite=Strict";
 }

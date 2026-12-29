@@ -280,7 +280,7 @@ void HttpAdapter::handlePutMemoryBinary(const http::HttpRequest& t_req, http::Ht
 
     // IP ACL check
     const std::string& client_ip = t_req.remote_ip;
-    if (!isAuthorized(t_req, db_num)) {
+    if (!isAuthorized(t_req, db_num, true)) {
         t_res.status = authFailureStatus(t_req);
         t_res.set_content(fmt::format(R"({{"error":"IP {} is not authorised to write DB{}"}})", client_ip, db_num), "application/json");
         return;
@@ -365,7 +365,7 @@ void HttpAdapter::handlePutMemoryBatch(const http::HttpRequest& t_req, http::Htt
 
         // IP ACL check
         const std::string& client_ip = t_req.remote_ip;
-        if (!isAuthorized(t_req, db_num)) {
+        if (!isAuthorized(t_req, db_num, true)) {
             t_res.status = authFailureStatus(t_req);
             t_res.set_content(fmt::format(R"({{"error":"IP {} is not authorised to write DB{}"}})", client_ip, db_num), "application/json");
             return;

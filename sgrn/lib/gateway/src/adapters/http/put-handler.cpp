@@ -64,7 +64,7 @@ void HttpAdapter::handlePut(const http::HttpRequest& t_req, http::HttpResponse& 
             std::string data_b64 = item["data"].getString();
 
             const std::string& client_ip = t_req.remote_ip;
-            if (!isAuthorized(t_req, db_num)) {
+            if (!isAuthorized(t_req, db_num, true)) {
                 t_res.status = authFailureStatus(t_req);
                 t_res.set_content(
                     fmt::format(R"({{"error":"IP {} is not authorised to write DB{}"}})", client_ip, db_num), "application/json");
@@ -161,7 +161,7 @@ void HttpAdapter::handlePut(const http::HttpRequest& t_req, http::HttpResponse& 
 
     // ── 2. IP / DB ACL ────────────────────────────────────────────────────
     const std::string& client_ip = t_req.remote_ip;
-    if (!isAuthorized(t_req, db_num)) {
+    if (!isAuthorized(t_req, db_num, true)) {
         t_res.status = authFailureStatus(t_req);
         t_res.set_content(fmt::format(R"({{"error":"IP {} is not authorised to write DB{}"}})", client_ip, db_num), "application/json");
         return;

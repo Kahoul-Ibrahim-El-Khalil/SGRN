@@ -57,7 +57,7 @@ target("sgrn_platform_dashboard")
 sgrn_app("gateway")
     add_files("gateway/main.cpp")
     add_includedirs("../lib/gateway/include", "../lib/scl/include")
-    add_deps("sgrn_gateway", "sgrn_gateway_modbus", "sgrn_gateway_ethernetip", "sgrn_utils")
+    add_deps("sgrn_gateway", "sgrn_gateway_web_assets", "sgrn_gateway_modbus", "sgrn_gateway_ethernetip", "sgrn_utils")
     add_packages("cxxopts", "zstd", "openssl", "opener")
 
 sgrn_app("mbproxy")
@@ -87,7 +87,7 @@ sgrn_app("sgrn_replay")
               "../lib/gateway/src/tools/sgrn-replay.cpp",
               "../lib/gateway/src/gateway.cpp")
     add_includedirs("../lib/gateway/include", "../lib/scl/include", "../lib/ml/include")
-    add_deps("sgrn_ml", "sgrn_gateway", "sgrn_gateway_twin", "sgrn_scl", "sgrn_utils")
+    add_deps("sgrn_ml", "sgrn_gateway", "sgrn_gateway_web_assets", "sgrn_gateway_twin", "sgrn_scl", "sgrn_utils")
     add_packages("zstd", "cxxopts", "fmt", "jsoncpp")
 
 sgrn_app("sclc")
@@ -99,7 +99,7 @@ sgrn_app("sclc")
 -- ── s7shell ─────────────────────────────────────────────────────────────────
 sgrn_app("s7shell")
     add_files("s7shell/main.cpp")
-    add_deps("sgrn_core", "sgrn_s7shell", "sgrn_utils")
+    add_deps("sgrn_core", "sgrn_s7shell", "sgrn_s7shell_doc_assets", "sgrn_gateway_web_assets", "sgrn_utils")
     add_packages("cxxopts")
     if not is_plat("windows", "mingw") then
         add_packages("readline")
@@ -127,10 +127,7 @@ end
 if has_config("datastore") then
     sgrn_app("sgrn_datastore")
         add_files("datastore/main.cpp")
-        add_includedirs("$(projectdir)/$(buildir)/gen/datastore/dashboard",
-                        "$(projectdir)/$(buildir)/gen/datastore/sql",
-                        "$(projectdir)/$(buildir)/gen/datastore/config")
-        add_deps("sgrn_datastore_lib")
+        add_deps("sgrn_datastore_lib", "sgrn_datastore_web_assets")
         if get_config("prompt_dashboard") ~= false then
             add_deps("sgrn_prompt_dashboard")
         end
@@ -140,20 +137,6 @@ if has_config("datastore") then
         -- keep Drogon controller/plugin static initializers (former --whole-archive)
         add_linkgroups("sgrn_datastore_lib", {whole = true})
         add_rules("sgrn.datastore")
-        before_build(function (target)
-            import("sgrn.assets")
-            local outdir = assets.datastore_dashboard()
-            local header = outdir and path.join(outdir, "web_assets.hpp") or nil
-            local bin = target:targetfile()
-            if header and os.isfile(header) and os.isfile(bin) and os.mtime(header) > os.mtime(bin) then
-                local main_cpp = path.join(target:scriptdir(), "datastore/main.cpp")
-                if is_host("windows") then
-                    io.writefile(main_cpp, io.readfile(main_cpp))
-                else
-                    os.execv("touch", {main_cpp})
-                end
-            end
-        end)
 
     sgrn_app("datastore_shell")
         add_files("datastore_shell/main.cpp")

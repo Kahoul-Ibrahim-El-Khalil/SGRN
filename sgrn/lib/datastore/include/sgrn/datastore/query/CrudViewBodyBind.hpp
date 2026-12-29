@@ -57,14 +57,12 @@ constexpr bool matchesFieldType(FieldType t_type) {
 // decoding, so only what the type system cannot express is checked here.
 template <class V>
 sgrn::Result<std::string> renderBind(std::string_view t_name, const Field& t_field, const V& t_value) {
-    if (!matchesFieldType<V>(t_field.type)) {
-        return ::sgrn::Error(fmt::format("Field '{}': body type does not match the column type (regenerate the CRUD views)", t_name));
-    }
+    RETURN_ERROR_IF(!matchesFieldType<V>(t_field.type),
+        fmt::format("Field '{}': body type does not match the column type (regenerate the CRUD views)", t_name));
     if constexpr (std::is_same_v<V, std::string>) {
         // Timestamps are ISO strings; an empty one can never be valid.
-        if (t_field.type == FieldType::Timestamp && t_value.empty()) {
-            return ::sgrn::Error(fmt::format("Field '{}' expects timestamp but got an empty string", t_name));
-        }
+        RETURN_ERROR_IF(t_field.type == FieldType::Timestamp && t_value.empty(),
+            fmt::format("Field '{}' expects timestamp but got an empty string", t_name));
         return t_value;
     } else if constexpr (std::is_same_v<V, bool>) {
         return std::string(t_value ? "true" : "false");
@@ -72,9 +70,7 @@ sgrn::Result<std::string> renderBind(std::string_view t_name, const Field& t_fie
         return std::to_string(t_value);
     } else {
         std::string json;
-        if (glz::write_json(t_value, json)) {
-            return ::sgrn::Error(fmt::format("Field '{}' could not be serialized as JSON", t_name));
-        }
+        RETURN_ERROR_IF(glz::write_json(t_value, json), fmt::format("Field '{}' could not be serialized as JSON", t_name));
         return json;
     }
 }
@@ -127,9 +123,7 @@ sgrn::Result<std::vector<BoundField>> bindBody(const CrudViewSpec& t_spec, const
         }(std::make_index_sequence<N>{});
     }
 
-    if (!error.empty()) {
-        return ::sgrn::Error(std::move(error));
-    }
+    RETURN_ERROR_IF(!error.empty(), std::move(error));
     return out;
 }
 

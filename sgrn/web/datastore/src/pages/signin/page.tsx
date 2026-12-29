@@ -8,6 +8,7 @@ import { useAuthForm } from "@/pages/signin/hooks/useAuthForm";
 import { useClock } from "@/pages/signin/hooks/useClock";
 import { handleSgrnResult } from "@/backend/errorHandler";
 import ThemeToggle from "@/components/ThemeToggle";
+import { isPlatformMounted } from "@/lib/appPath";
 import { Terminal } from "lucide-react";
 
 function useSignIn(
@@ -17,15 +18,24 @@ function useSignIn(
     navigate: ReturnType<typeof useNavigate>,
 ) {
     const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!formData.email || !formData.password) return showEvent("warning", "Please fill all fields");
+        if (!formData.email || !formData.password) {
+            setError("Please fill all fields");
+            return showEvent("warning", "Please fill all fields");
+        }
 
         setLoading(true);
+        setError(null);
         try {
             const result = await doSignIn(formData);
-            if (!handleSgrnResult(result)) return;
+            if (!handleSgrnResult(result)) {
+                const err = (result as { error?: { message?: string } | string }).error;
+                setError(typeof err === "string" ? err : err?.message || "Unable to sign in");
+                return;
+            }
             const { user, token } = result.data;
             login(user, token);
             showEvent("success", "Sign in successful!");
@@ -34,13 +44,14 @@ function useSignIn(
             const admin_level = user.is_platform_admin === true ? 3 : (user.admin_level ?? 0);
             navigate(admin_level >= 2 ? "/admin" : "/drive", { replace: true });
         } catch {
+            setError("Network error during sign in");
             showEvent("error", "Network error during sign in");
         } finally {
             setLoading(false);
         }
     };
 
-    return { loading, handleSubmit };
+    return { loading, error, handleSubmit };
 }
 
 export default function SignInPage() {
@@ -49,7 +60,7 @@ export default function SignInPage() {
     const { login } = useAuth();
     const { formData, handleChange } = useAuthForm();
     const { timeStr, dateStr } = useClock();
-    const { loading, handleSubmit } = useSignIn(formData, login, showEvent, navigate);
+    const { loading, error, handleSubmit } = useSignIn(formData, login, showEvent, navigate);
 
     return (
         <div className="signin-root">
@@ -65,12 +76,16 @@ export default function SignInPage() {
                 <div className="signin-window-body">
                     <h1 className="signin-form-title">Sign in</h1>
                     <p className="signin-brand-desc">
-                        Access Datastore, Platform, and Prompt with one account.
+                        {isPlatformMounted()
+                            ? "Access Datastore, Platform, and Prompt with one account."
+                            : "Access your files and administration tools."}
                     </p>
 
                     <form onSubmit={handleSubmit} className="signin-form">
                         <div className="signin-field">
-                            <label className="signin-label" htmlFor="signin-email">Email address</label>
+                            <label className="signin-label" htmlFor="signin-email">
+                                Email address
+                            </label>
                             <input
                                 id="signin-email"
                                 className="input-desktop"
@@ -85,7 +100,9 @@ export default function SignInPage() {
                             />
                         </div>
                         <div className="signin-field">
-                            <label className="signin-label" htmlFor="signin-password">Password</label>
+                            <label className="signin-label" htmlFor="signin-password">
+                                Password
+                            </label>
                             <input
                                 id="signin-password"
                                 className="input-desktop"
@@ -99,10 +116,19 @@ export default function SignInPage() {
                                 required
                             />
                         </div>
+                        {error && (
+                            <p className="signin-error" role="alert">
+                                {error}
+                            </p>
+                        )}
                         <button type="submit" className="btn-desktop-primary signin-submit" disabled={loading}>
                             {loading ? "Signing in…" : "Sign in"}
                         </button>
                     </form>
+                    <small className="signin-note">
+                        Authentication is provided by the SGRN datastore.
+                        {isPlatformMounted() ? " Your session is shared with the other dashboards." : ""}
+                    </small>
                 </div>
 
                 <div className="signin-statusbar">

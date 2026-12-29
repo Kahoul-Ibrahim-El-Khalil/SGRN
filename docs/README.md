@@ -8,6 +8,7 @@ SGRN keeps two documentation trees:
 ## Quick Links
 
 ### Platform & Operations (`docs/platform/`)
+
 - [Platform Overview](platform/README.md)
 - [Architecture](platform/architecture.md)
 - [Composition](platform/composition.md)
@@ -17,6 +18,7 @@ SGRN keeps two documentation trees:
 - [Roadmap](platform/roadmap.md)
 
 ### Security & Governance (`docs/`)
+
 - [Identity Model](identity.md)
 - [Authorization Matrix](authz-matrix.md)
 - [Encryption](encryption.md)
@@ -24,6 +26,7 @@ SGRN keeps two documentation trees:
 - [Hardening Progress](hardening/PROGRESS.md)
 
 ### Build, Web UIs & Datastore (`documentation/` & `sgrn/web/`)
+
 - [Build Guide](../documentation/BUILD.md)
 - [Subprojects](../documentation/build/subprojects.md)
 - [Embedded Web UIs](../sgrn/web/README.md)

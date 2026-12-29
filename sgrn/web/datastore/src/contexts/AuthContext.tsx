@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 
 import type { User } from "@/pages/signin/types"; // Assumes you have the User type defined in types/index.ts
 import { appPath } from "@/lib/appPath";
+import { clearSession, saveSessionCookie } from "@/lib/session";
 
 interface AuthContextType {
     user: User | null;
@@ -75,12 +76,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         setToken(token);
                         sessionStorage.setItem("SGRN-TOKEN", token);
                         sessionStorage.setItem("user_info", JSON.stringify(userData));
+                        saveSessionCookie(token);
                     }
                 }
             } catch (error) {
                 console.error("Failed to restore authentication state:", error);
-                sessionStorage.removeItem("user_info");
-                sessionStorage.removeItem("SGRN-TOKEN");
+                clearSession();
             } finally {
                 setIsLoading(false);
             }
@@ -94,16 +95,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         sessionStorage.setItem("user_info", JSON.stringify(t_user_data));
         sessionStorage.setItem("SGRN-TOKEN", t_token);
+        saveSessionCookie(t_token);
     }, []);
 
     const logout = useCallback(() => {
         setUser(null);
         setToken(null);
 
-        sessionStorage.removeItem("user_info");
-        sessionStorage.removeItem("SGRN-TOKEN");
-        localStorage.removeItem("user_info");
-        localStorage.removeItem("SGRN-TOKEN");
+        clearSession();
 
         window.location.href = appPath("/signin");
     }, []);

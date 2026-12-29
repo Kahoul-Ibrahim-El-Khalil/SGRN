@@ -22,7 +22,7 @@ Result<void> DatastoreShell::cmdRput(const std::vector<std::string>& t_args) {
             try {
                 chunk_size = std::stoll(t_args[++i]);
             } catch (...) {
-                return ::sgrn::Error("invalid chunk-size");
+                RETURN_ERROR("invalid chunk-size");
             }
         } else if (local.empty()) {
             local = expandLocalPath(a);

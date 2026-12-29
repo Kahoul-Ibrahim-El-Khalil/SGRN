@@ -1,5 +1,6 @@
 <script lang="ts">
   import DOC_INDEX_MARKDOWN from "@docs/index.md";
+  import DOC_ADMIN_MARKDOWN from "@docs/admin.md";
   import DOC_ARCH_MARKDOWN from "@docs/arch.md";
   import DOC_CONDIF_MARKDOWN from "@docs/config.md";
   import DOC_EIP_MARKDOWN from "@docs/eip.md";
@@ -15,6 +16,7 @@
 
   const docs: Record<string, any> = {
     index: DOC_INDEX_MARKDOWN,
+    admin: DOC_ADMIN_MARKDOWN,
     arch: DOC_ARCH_MARKDOWN,
     config: DOC_CONDIF_MARKDOWN,
     eip: DOC_EIP_MARKDOWN,

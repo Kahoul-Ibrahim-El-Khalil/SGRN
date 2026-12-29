@@ -30,7 +30,7 @@ Result<KeyStatus> keyStatusFromString(std::string_view t_str) {
     if (t_str == "SHREDDED") {
         return KeyStatus::SHREDDED;
     }
-    return ::sgrn::Error("Unknown key status string");
+    RETURN_ERROR("Unknown key status string");
 }
 
 Result<KeyRecord> KeyRecord::clone() const {

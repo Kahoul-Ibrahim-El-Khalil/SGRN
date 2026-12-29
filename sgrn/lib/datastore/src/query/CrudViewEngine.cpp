@@ -326,7 +326,7 @@ std::optional<int64_t> parseIntegerLiteral(const std::string& t_in, bool t_big) 
 Result<std::string> integerBind(std::string_view t_field, const Json::Value& t_value, bool t_big) {
     const FieldType type = t_big ? FieldType::BigInt : FieldType::Int;
     auto fail = [&]() {
-        return ::sgrn::Error(fmt::format("Field '{}' expects {} but got {}", t_field, fieldTypeName(type), jsonTypeName(t_value)));
+        RETURN_ERROR(fmt::format("Field '{}' expects {} but got {}", t_field, fieldTypeName(type), jsonTypeName(t_value)));
     };
     if (t_value.isInt64()) {
         const int64_t v = t_value.asInt64();
@@ -457,7 +457,7 @@ Result<std::string> fieldValueToBind(std::string_view t_field_name, FieldType t_
             return Json::writeString(builder, t_value);
         }
     }
-    return ::sgrn::Error(fmt::format("Field '{}' has unknown type", t_field_name));
+    RETURN_ERROR(fmt::format("Field '{}' has unknown type", t_field_name));
 }
 
 // --- LIST --------------------------------------------------------------

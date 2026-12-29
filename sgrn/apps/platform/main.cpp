@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -204,19 +205,9 @@ struct Identity {
     std::string token;
 };
 
-struct IdentityClaims {
-    bool is_platform_admin{false};
-    int admin_level{0};
-};
-
-struct IdentityResponse {
-    IdentityClaims user;
-};
-
 drogon::Task<Identity> identify(const drogon::HttpRequestPtr& request, const std::string& datastore_url) {
     Identity identity{false, false, bearer(request)};
-    if (identity.token.empty())
-        co_return identity;
+    CO_RETURN_IF(identity.token.empty(), identity);
     try {
         auto client = drogon::HttpClient::newHttpClient(datastore_url, drogon::app().getLoop());
         auto upstream = drogon::HttpRequest::newHttpRequest();
@@ -224,15 +215,29 @@ drogon::Task<Identity> identify(const drogon::HttpRequestPtr& request, const std
         upstream->setPath("/api/v1/auth/introspect");
         upstream->addHeader("Authorization", "Bearer " + identity.token);
         auto response = co_await client->sendRequestCoro(upstream, 5.0);
-        if (!response || response->statusCode() != drogon::k200OK)
+        if (!response || response->statusCode() != drogon::k200OK) {
+            std::cerr << "[platform] introspect failed: status=" << (response ? static_cast<int>(response->statusCode()) : -1) << "\n";
             co_return identity;
-        const auto parsed = sgrn::json::read<IdentityResponse>(response->body());
-        if (parsed.hasError())
+        }
+        const auto parsed = sgrn::json::parseValue(std::string(response->body()));
+        if (parsed.hasError()) {
+            std::cerr << "[platform] introspect JSON parse failed: " << parsed.error().message << "\n";
             co_return identity;
-        const auto& claims = parsed.value().user;
+        }
+        const JsonValue& root = parsed.value();
+        const JsonValue* nested = sgrn::json::find(root, "user");
+        const JsonValue& claims = (nested && nested->is_object()) ? *nested : root;
+        const JsonValue* is_plat = sgrn::json::find(claims, "is_platform_admin");
+        const JsonValue* level = sgrn::json::find(claims, "admin_level");
+        const bool is_admin_flag = is_plat && is_plat->is_boolean() && is_plat->get_boolean();
+        int admin_level = 0;
+        if (level && level->is_number()) {
+            admin_level = static_cast<int>(level->as<double>());
+        }
         identity.authenticated = true;
-        identity.platform_admin = claims.is_platform_admin || claims.admin_level >= 3;
-    } catch (...) {
+        identity.platform_admin = is_admin_flag || admin_level >= 3;
+    } catch (const std::exception& e) {
+        std::cerr << "[platform] introspect exception: " << e.what() << "\n";
         identity.authenticated = false;
     }
     co_return identity;
@@ -268,16 +273,22 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
     const bool gateway_config_write = request->method() == drogon::Put && path == "/api/v1/gateway/config";
     const bool gateway_schema_read = request->method() == drogon::Get && path == "/api/v1/gateway/schema";
     const bool gateway_schema_write = request->method() == drogon::Put && path == "/api/v1/gateway/schema";
+    const bool gateway_policy_read = request->method() == drogon::Get && path == "/api/v1/gateway/policy";
+    const bool gateway_policy_write = request->method() == drogon::Put && path == "/api/v1/gateway/policy";
     const bool gateway_config_rollback = request->method() == drogon::Post && path == "/api/v1/gateway/config/rollback";
     const bool gateway_schema_rollback = request->method() == drogon::Post && path == "/api/v1/gateway/schema/rollback";
+    const bool gateway_policy_rollback = request->method() == drogon::Post && path == "/api/v1/gateway/policy/rollback";
+    const bool platform_config_write = request->method() == drogon::Put && path == "/api/v1/config";
+    const bool llm_load = request->method() == drogon::Post && path == "/api/v1/llm/load";
     const bool restart_apis = request->method() == drogon::Post && path == "/api/v1/restart-apis";
     const bool operation_status = request->method() == drogon::Get && path.rfind("/api/v1/operations/", 0) == 0;
     const bool gateway_action = request->method() == drogon::Post && path.rfind("/api/v1/gateway/", 0) == 0;
     const bool service_action = request->method() == drogon::Post && path.rfind("/api/v1/services/", 0) == 0;
     const bool profile_action = request->method() == drogon::Post && path.rfind("/api/v1/profiles/", 0) == 0;
     if (!health && !platform_health && !status && !service_read && !service_logs && !capabilities && !gateway_status &&
-        !gateway_config_read && !gateway_config_write && !gateway_schema_read && !gateway_schema_write && !gateway_config_rollback &&
-        !gateway_schema_rollback && !restart_apis && !operation_status && !gateway_action && !service_action && !profile_action)
+        !gateway_config_read && !gateway_config_write && !gateway_schema_read && !gateway_schema_write && !gateway_policy_read &&
+        !gateway_policy_write && !gateway_config_rollback && !gateway_schema_rollback && !gateway_policy_rollback &&
+        !platform_config_write && !llm_load && !restart_apis && !operation_status && !gateway_action && !service_action && !profile_action)
         co_return nullptr;
 
     if (health) {
@@ -291,7 +302,8 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
         co_return typedJson(std::move(body), drogon::k401Unauthorized);
     }
     if ((gateway_action || service_action || profile_action || service_logs || gateway_config_read || gateway_config_write ||
-            gateway_schema_read || gateway_schema_write || gateway_config_rollback || gateway_schema_rollback || restart_apis) &&
+            gateway_schema_read || gateway_schema_write || gateway_policy_read || gateway_policy_write || gateway_config_rollback ||
+            gateway_schema_rollback || gateway_policy_rollback || platform_config_write || llm_load || restart_apis) &&
         !identity.platform_admin) {
         JsonValue body = sgrn::json::object();
         body["detail"] = "platform administrator permission required";
@@ -349,10 +361,17 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
                 return std::string("healthy");
             return raw.empty() ? std::string("down") : raw;
         };
+        auto pgState = [&svcState]() {
+            const std::string sgrn_pg = svcState("SGRN-postgres.service");
+            if (sgrn_pg == "healthy")
+                return sgrn_pg;
+            const std::string sys_pg = svcState("postgresql.service");
+            return sys_pg == "healthy" ? sys_pg : sgrn_pg;
+        };
         const std::pair<const char*, std::pair<const char*, bool>> units[] = {
             {"datastore", {"SGRN-datastore.service", true}},
             {"gateway", {"SGRN-gateway.service", true}},
-            {"prompt", {"SGRN-prompt.service", true}},
+            {"prompt", {"SGRN-prompt.service", false}},
             {"semantic", {"SGRN-semantic-index.timer", false}},
             {"postgres", {"SGRN-postgres.service", false}},
             {"garage", {"SGRN-garage.service", false}},
@@ -362,7 +381,7 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
         JsonValue services = sgrn::json::array();
         bool all_ok = true;
         for (const auto& [name, entry] : units) {
-            const std::string state = svcState(entry.first);
+            const std::string state = std::string(name) == "postgres" ? pgState() : svcState(entry.first);
             if (entry.second && state != "healthy")
                 all_ok = false;
             JsonValue item = sgrn::json::object();
@@ -398,6 +417,37 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
         result["configuration"]["gateway_url"] = envOr("SGRN_PLATFORM_GATEWAY_URL", "http://127.0.0.1:8000");
         result["configuration"]["prompt_url"] = prompt_url;
         co_return typedJson(std::move(result));
+    }
+    if (platform_config_write || llm_load) {
+        const std::string prompt_url = envOr("SGRN_PLATFORM_PROMPT_URL", "http://127.0.0.1:8099");
+        const std::string prompt_path = llm_load ? "/v1/llm/load" : "/v1/config";
+        try {
+            auto client = drogon::HttpClient::newHttpClient(prompt_url, drogon::app().getLoop());
+            auto req = drogon::HttpRequest::newHttpRequest();
+            req->setMethod(llm_load ? drogon::Post : drogon::Put);
+            req->setPath(prompt_path);
+            req->addHeader("Authorization", "Bearer " + identity.token);
+            req->addHeader("Content-Type", "application/json");
+            if (!request->body().empty()) {
+                req->setBody(std::string(request->body()));
+            }
+            auto resp = co_await client->sendRequestCoro(req, llm_load ? 120.0 : 10.0);
+            if (!resp) {
+                JsonValue body = sgrn::json::object();
+                body["detail"] = "prompt service did not respond";
+                co_return typedJson(std::move(body), drogon::k502BadGateway);
+            }
+            auto out = drogon::HttpResponse::newHttpResponse();
+            out->setStatusCode(resp->statusCode());
+            const std::string ct = resp->getHeader("Content-Type");
+            out->setContentTypeString(ct.empty() ? "application/json" : ct);
+            out->setBody(std::string(resp->body()));
+            co_return out;
+        } catch (const std::exception& e) {
+            JsonValue body = sgrn::json::object();
+            body["detail"] = std::string("prompt service unavailable: ") + e.what();
+            co_return typedJson(std::move(body), drogon::k502BadGateway);
+        }
     }
     if (operation_status) {
         const std::string id = path.substr(std::string("/api/v1/operations/").size());
@@ -451,13 +501,85 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
         result["config_path"] = envOr("SGRN_PLATFORM_GATEWAY_CONFIG_PATH", "");
         co_return typedJson(std::move(result));
     }
-    if (gateway_config_read || gateway_config_write || gateway_schema_read || gateway_schema_write || gateway_config_rollback ||
-        gateway_schema_rollback) {
+    if (gateway_config_read || gateway_config_write || gateway_schema_read || gateway_schema_write || gateway_policy_read ||
+        gateway_policy_write || gateway_config_rollback || gateway_schema_rollback || gateway_policy_rollback) {
         const fs::path config_path = envOr("SGRN_PLATFORM_GATEWAY_CONFIG_PATH", "");
         if (config_path.empty()) {
             JsonValue body = sgrn::json::object();
             body["detail"] = "gateway configuration path is not configured";
             co_return typedJson(std::move(body), drogon::k503ServiceUnavailable);
+        }
+        auto resolveConfiguredFile = [&](const std::initializer_list<const char*> keys) -> fs::path {
+            const auto config = readJsonFile(config_path);
+            if (!config)
+                return {};
+            std::string value;
+            for (const char* key : keys) {
+                value = stringMember(*config, key);
+                if (!value.empty())
+                    break;
+            }
+            return value.empty() ? fs::path{} : fs::path(value).is_absolute() ? fs::path(value) : config_path.parent_path() / value;
+        };
+        if (gateway_policy_read || gateway_policy_write || gateway_policy_rollback) {
+            const fs::path policy_path = resolveConfiguredFile({"security_script", "policy", "policy_file"});
+            if (policy_path.empty() || (!gateway_policy_write && !fs::is_regular_file(policy_path))) {
+                JsonValue body = sgrn::json::object();
+                body["detail"] = "configured gateway security policy script does not exist";
+                co_return typedJson(std::move(body), drogon::k404NotFound);
+            }
+            if (gateway_policy_rollback) {
+                const auto backup = policy_path.string() + ".bak";
+                std::error_code error;
+                fs::copy_file(backup, policy_path, fs::copy_options::overwrite_existing, error);
+                if (error) {
+                    JsonValue body = sgrn::json::object();
+                    body["detail"] = "no gateway policy backup is available";
+                    co_return typedJson(std::move(body), drogon::k404NotFound);
+                }
+                const bool reloaded = runAction({"sudo", "-n", "systemctl", "reload", "SGRN-gateway.service"}) == 0;
+                JsonValue result = sgrn::json::object();
+                result["restored"] = true;
+                result["reloaded"] = reloaded;
+                result["path"] = policy_path.string();
+                result["requires_restart"] = !reloaded;
+                co_return typedJson(std::move(result));
+            }
+            if (gateway_policy_read) {
+                std::ifstream stream(policy_path);
+                std::string content((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+                JsonValue result = sgrn::json::object();
+                result["path"] = policy_path.string();
+                result["content"] = content;
+                co_return typedJson(std::move(result));
+            }
+            const auto payload = createTypedRequest<platform::GatewaySchemaRequest>(request);
+            if (payload.hasError()) {
+                JsonValue body = sgrn::json::object();
+                body["detail"] = "payload.content must be a string";
+                co_return typedJson(std::move(body), drogon::k400BadRequest);
+            }
+            if (fs::exists(policy_path)) {
+                std::error_code backup_error;
+                fs::copy_file(policy_path, policy_path.string() + ".bak", fs::copy_options::overwrite_existing, backup_error);
+                if (backup_error) {
+                    JsonValue body = sgrn::json::object();
+                    body["detail"] = "could not back up gateway policy";
+                    co_return typedJson(std::move(body), drogon::k500InternalServerError);
+                }
+            }
+            if (!writeTextFile(policy_path, payload.value().content)) {
+                JsonValue body = sgrn::json::object();
+                body["detail"] = "could not save gateway policy";
+                co_return typedJson(std::move(body), drogon::k500InternalServerError);
+            }
+            const bool reloaded = runAction({"sudo", "-n", "systemctl", "reload", "SGRN-gateway.service"}) == 0;
+            JsonValue result = sgrn::json::object();
+            result["saved"] = true;
+            result["reloaded"] = reloaded;
+            result["path"] = policy_path.string();
+            result["requires_restart"] = !reloaded;
+            co_return typedJson(std::move(result));
         }
         if (gateway_config_rollback || gateway_schema_rollback) {
             fs::path target = config_path;
@@ -688,6 +810,7 @@ int main() {
     const std::string upstream = envOr("SGRN_PLATFORM_CONTROL_URL", "http://127.0.0.1:8097");
     const std::string datastore_url = envOr("SGRN_PLATFORM_DATASTORE_URL", "http://127.0.0.1:5000");
     drogon::app().setDocumentRoot(envOr("SGRN_PLATFORM_DASHBOARD_DIR", "dashboard"));
+    drogon::app().setUploadPath(envOr("SGRN_PLATFORM_UPLOAD_DIR", "/tmp/sgrn-platform-uploads"));
     drogon::app().registerHandlerViaRegex("^/(api/v1|health)(/.*)?$",
         [upstream, datastore_url](const drogon::HttpRequestPtr& request, std::function<void(const drogon::HttpResponsePtr&)>&& callback) {
             drogon::async_run([request, callback = std::move(callback), upstream, datastore_url]() mutable -> drogon::Task<void> {

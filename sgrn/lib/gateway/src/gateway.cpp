@@ -59,6 +59,7 @@ Result<void, std::string> GatewayApplication::loadConfig(int t_argc, char** tp_a
         return fmt::format("Config Loading SclError: {}", config_res.error());
     }
     config_ = std::move(config_res.value());
+    config_path_ = config_path.string();
 
     return {};
 }
@@ -125,6 +126,7 @@ Result<void, std::string> GatewayApplication::loadSchema() {
     if (symbolic_store_res.hasError()) {
         return fmt::format("Registry load failed: {}", toString(symbolic_store_res.error()));
     }
+    schema_path_ = reg_arg;
 
     if (!symbolic_store_res.value().warnings().empty()) {
         bool has_critical = false;
@@ -167,9 +169,12 @@ Result<void, std::string> GatewayApplication::initSecurity() {
         if (auto r = security_manager_->loadPolicyScript(policy_script_); r.hasError()) {
             return fmt::format("Failed to load policy script '{}': {}", policy_script_, r.error());
         }
+        policy_path_ = policy_script_;
     } else if (!config_.security_script.empty()) {
         if (auto r = security_manager_->loadPolicyScript(config_.security_script); r.hasError()) {
             SGRN_WARN_LOG("Policy script '{}' failed: {} — falling back to legacy ACL", config_.security_script, r.error());
+        } else {
+            policy_path_ = config_.security_script;
         }
     }
 
@@ -546,6 +551,7 @@ Result<void, std::string> GatewayApplication::startAdapters() {
                 config_.http->rate_limit_max_requests, config_.http->rate_limit_window_s);
             auto vmap = modbus_adapter_ ? &modbus_adapter_->virtualMap() : nullptr;
             http_adapter_->configure(symbolic_store_, server_, node_db_, security_manager_, vmap);
+            http_adapter_->setRuntimePaths(config_path_, schema_path_, policy_path_);
             if (!config_.identity.webhook_secret.empty()) {
                 http_adapter_->setWebhookSecret(config_.identity.webhook_secret);
             }

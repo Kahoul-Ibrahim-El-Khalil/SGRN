@@ -170,7 +170,7 @@ Result<void> DatastoreShell::cmdPasswd(const std::vector<std::string>& t_args) {
         else if ((a == "--new" || a == "--new-password") && i + 1 < t_args.size())
             new_pw = t_args[++i];
         else
-            return ::sgrn::Error(fmt::format("unexpected argument '{}'", a));
+            RETURN_ERROR(fmt::format("unexpected argument '{}'", a));
     }
     if (old_pw.empty())
         old_pw = promptSecretInput("current password: ");

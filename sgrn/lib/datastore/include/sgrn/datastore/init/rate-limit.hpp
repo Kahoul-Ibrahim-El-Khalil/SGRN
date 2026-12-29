@@ -113,9 +113,16 @@ inline void initRateLimiting() {
                 t_proceed(); // CORS preflights are never limited
                 return;
             }
+            const std::string ip = tsp_req->getPeerAddr().toIp();
+            // Internal loopback token introspection is called on every proxied
+            // request by Nginx auth_request, Platform, and Prompt — never apply
+            // the brute-force auth rate limit to it or normal browsing trips 429/500.
+            if (tsp_req->path() == "/api/v1/auth/introspect" && (ip == "127.0.0.1" || ip == "::1")) {
+                t_proceed();
+                return;
+            }
             const RateLimitConfig live = holder->snapshot();
             const RateClass cls = classifyPath(tsp_req->path());
-            const std::string ip = tsp_req->getPeerAddr().toIp();
             const std::string key = buildKey(cls, ip, authAccountId(tsp_req));
             const uint32_t limit = effectiveLimit(live, cls);
             const uint64_t window = windowMs(live, cls);

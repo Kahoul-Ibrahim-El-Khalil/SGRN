@@ -282,19 +282,19 @@ Result<std::unique_ptr<ColumnarDatasetReader>> ColumnarDatasetReader::open(const
     struct stat st{};
     if (fstat(fd, &st) < 0) {
         close(fd);
-        return ::sgrn::Error("Failed to stat file: " + t_path);
+        RETURN_ERROR("Failed to stat file: " + t_path);
     }
 
     size_t file_size = static_cast<size_t>(st.st_size);
     if (file_size < sizeof(FileHeader)) {
         close(fd);
-        return ::sgrn::Error("Dataset file too small: " + t_path);
+        RETURN_ERROR("Dataset file too small: " + t_path);
     }
 
     void* mapped = mmap(nullptr, file_size, PROT_READ, MAP_SHARED, fd, 0);
     if (mapped == MAP_FAILED) {
         close(fd);
-        return ::sgrn::Error("Failed to mmap file: " + t_path);
+        RETURN_ERROR("Failed to mmap file: " + t_path);
     }
 
     reader->fd_ = fd;
@@ -306,19 +306,19 @@ Result<std::unique_ptr<ColumnarDatasetReader>> ColumnarDatasetReader::open(const
     LARGE_INTEGER liSize;
     if (!GetFileSizeEx(hFile, &liSize)) {
         CloseHandle(hFile);
-        return ::sgrn::Error("Failed to get file size: " + t_path);
+        RETURN_ERROR("Failed to get file size: " + t_path);
     }
     size_t file_size = static_cast<size_t>(liSize.QuadPart);
     HANDLE hMap = CreateFileMappingA(hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
     if (!hMap) {
         CloseHandle(hFile);
-        return ::sgrn::Error("Failed to create file mapping: " + t_path);
+        RETURN_ERROR("Failed to create file mapping: " + t_path);
     }
     void* mapped = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, 0);
     CloseHandle(hMap);
     if (!mapped) {
         CloseHandle(hFile);
-        return ::sgrn::Error("Failed to MapViewOfFile: " + t_path);
+        RETURN_ERROR("Failed to MapViewOfFile: " + t_path);
     }
     reader->fd_ = static_cast<int>(reinterpret_cast<intptr_t>(hFile));
     reader->p_data_ = static_cast<uint8_t*>(mapped);

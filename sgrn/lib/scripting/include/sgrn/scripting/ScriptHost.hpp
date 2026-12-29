@@ -89,7 +89,7 @@ public:
             if (r == asEXECUTION_EXCEPTION)
                 err = "Exception: " + std::string(p_ctx->GetExceptionString());
             p_ctx->Release();
-            return ::sgrn::Error(err);
+            RETURN_ERROR(err);
         }
 
         if constexpr (std::is_same_v<T, void>) {

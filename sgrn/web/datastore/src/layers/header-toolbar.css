@@ -103,6 +103,24 @@
     color: hsl(var(--foreground));
 }
 
+.signin-error {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid hsl(var(--destructive) / 0.4);
+    background: hsl(var(--destructive) / 0.08);
+    color: hsl(var(--destructive));
+    font-size: 12px;
+}
+
+.signin-note {
+    display: block;
+    margin-top: 12px;
+    font-size: 11px;
+    line-height: 1.45;
+    color: hsl(var(--muted-foreground));
+}
+
 .signin-submit {
     width: 100%;
     min-height: 36px;

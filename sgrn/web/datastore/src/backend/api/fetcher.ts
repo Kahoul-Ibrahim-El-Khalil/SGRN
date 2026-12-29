@@ -1,12 +1,14 @@
 // @/backend/api/fetcher.ts
 
 import { appPath } from "@/lib/appPath";
+import { clearSession } from "@/lib/session";
 import { authenticatedFetch as sharedAuthenticatedFetch, jsonBody, processResponse, rawJson } from "@sgrn/datastore/web";
 
 export async function authenticatedFetch(t_url: string, t_http_options: RequestInit = {}) {
     return sharedAuthenticatedFetch(t_url, t_http_options, {
         onUnauthorized: () => {
             if (!window.location.pathname.includes("/signin")) {
+                clearSession();
                 window.location.href = appPath("/signin");
             }
         },

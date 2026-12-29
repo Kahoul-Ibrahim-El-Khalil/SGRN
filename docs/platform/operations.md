@@ -1,21 +1,21 @@
 # Platform Dashboard Operations Runbook
 
-After running `sudo ./.build/bin/sgrn install` (or `sudo ./.build/bin/sgrn dev install`), day-to-day administration runs from the unified web dashboards under `/sgrn/`.
+After running `.dist/linux-static/bin/sgrn install` (or `./.build/bin/sgrn install`), day-to-day administration runs from the unified web dashboards under `/sgrn/`.
 
 ## Services & Log Viewers
 
 The Platform dashboard (`GET /sgrn/api/v1/status`) reports the state of:
 
-| Name | Systemd Unit | Core (affects `ok`/`degraded`) | Dashboard Controls |
-| --- | --- | --- | --- |
-| `datastore` | `SGRN-datastore.service` | Yes | Logs, Restart APIs |
-| `gateway` | `SGRN-gateway.service` | Yes | Start, Stop, Restart, Reload policy (`SIGHUP`), Edit/Rollback `gateway.json` & `.scl`, Logs |
-| `prompt` | `SGRN-prompt.service` | Yes | Start, Stop, Restart, Logs |
-| `semantic` | `SGRN-semantic-index.timer` / `.service` | No | Enable/Disable timer, Run once, Logs (`semantic-worker`) |
-| `postgres` | `SGRN-postgres.service` | No | Status (read-only) |
-| `garage` | `SGRN-garage.service` | No | Status (read-only) |
-| `nginx` | `SGRN-nginx.service` | No | Status (read-only) |
-| `ollama` | `ollama.service` | No | Start, Stop, Restart, Logs, Model selector & Load LLM |
+| Name        | Systemd Unit                                   | Core (affects `ok`/`degraded`) | Dashboard Controls                                                                          |
+| ----------- | ---------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------- |
+| `datastore` | `SGRN-datastore.service`                       | Yes                            | Logs, Restart APIs                                                                          |
+| `gateway`   | `SGRN-gateway.service`                         | Yes                            | Start, Stop, Restart, Reload policy (`SIGHUP`), Edit/Rollback `gateway.json` & `.scl`, Logs |
+| `prompt`    | `SGRN-prompt.service`                          | No                             | Start, Stop, Restart, Logs                                                                  |
+| `semantic`  | `SGRN-semantic-index.timer` / `.service`       | No                             | Enable/Disable timer, Run once, Logs (`semantic-worker`)                                    |
+| `postgres`  | `SGRN-postgres.service` / `postgresql.service` | No                             | Status (read-only)                                                                          |
+| `garage`    | `SGRN-garage.service`                          | No                             | Status (read-only)                                                                          |
+| `nginx`     | `SGRN-nginx.service`                           | No                             | Status (read-only)                                                                          |
+| `ollama`    | `ollama.service`                               | No                             | Start, Stop, Restart, Logs, Model selector & Load LLM                                       |
 
 All `systemctl` and `journalctl` invocations run via `fork` + `execvp` (no shell parsing) and privileged actions are restricted to the allowlist in `sgrn/lib/datastore/configs/sudoers.d/SGRN-platform`.
 
@@ -50,6 +50,6 @@ ollama pull qwen3:8b
 
 ## Host-Only Tasks (CLI)
 
-- Rebuilding/upgrading binaries and embedded dashboards: `xmake -j8` then `sudo ./.build/bin/sgrn install`.
+- Rebuilding/upgrading binaries and embedded dashboards: `xmake -j6` then `.dist/linux-static/bin/sgrn install`.
 - Managing TLS certificates, Nginx routes, PostgreSQL/Garage storage volumes, and `ollama pull`.
 - Raising local build cache limit if needed: `ccache -M 15G`.

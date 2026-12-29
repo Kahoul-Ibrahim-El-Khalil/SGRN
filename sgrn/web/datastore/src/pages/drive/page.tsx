@@ -19,7 +19,8 @@
 //     DriveContent         – grid/list + pagination
 //     DetailsModal         – centered details dialog (+ version dropdown)
 
-import { useState, useCallback, useEffect, useRef, lazy, Suspense } from "react";
+import { useState, useCallback, useEffect, useReducer, useRef, lazy, Suspense } from "react";
+import { createInitialDriveListingState, createInitialDriveUiState, driveListingReducer, driveUiReducer } from "./driveState";
 import { Loader2, Upload } from "lucide-react";
 import { PageLayout } from "@/components/PageLayout";
 import { DriveBar } from "@/pages/drive/components/DriveBar";
@@ -27,7 +28,7 @@ import { useDriveUpload } from "@/pages/drive/hooks/useDriveUpload";
 import { useDriveActions, getDriveItemKey } from "@/pages/drive/hooks/useDriveActions";
 import { DriveContent } from "@/pages/drive/components/DriveContent";
 import { NewFolderPrompt } from "@/pages/drive/components/NewFolderPrompt";
-import { listDirectory, copyDriveItem, type StorageScope, type DriveSortKey, type DriveSortOrder } from "@/pages/drive/api";
+import { listDirectory, copyDriveItem, type StorageScope, type DriveSortKey } from "@/pages/drive/api";
 import { toDisplayDrivePath } from "@/pages/drive/pathDisplay";
 import { RenameModal } from "@/pages/drive/components/RenameModal";
 import { CopyToModal } from "@/pages/drive/components/CopyToModal";
@@ -66,49 +67,21 @@ function createEmptyListing(path: string): DriveListing {
 
 // ─── custom hooks ────────────────────────────────────────────────────────────
 
-/** Manages the active storage scope and current path. */
-function useDriveScope() {
-    const [currentScope, setCurrentScope] = useState<StorageScope>("personal");
-    const [currentPath, setCurrentPath] = useState("/");
-
-    // The root of every non-personal scope is a namespace listing (domains,
-    // users, services), not a real folder, so nothing can be created there.
-    const isNamespaceRoot = currentScope !== "personal" && currentPath === "/";
-
-    const switchScope = useCallback((scope: StorageScope) => {
-        setCurrentScope(scope);
-        setCurrentPath("/");
-    }, []);
-
-    const navigate = useCallback((path: string) => {
-        setCurrentPath(path);
-    }, []);
-
-    return { currentScope, currentPath, isNamespaceRoot, switchScope, navigate };
-}
-
 /** Handles fetching the directory listing with search and pagination. */
 function useDriveListing(currentPath: string, currentScope: StorageScope, showEvent: ReturnType<typeof useEvent>["showEvent"]) {
-    const [listing, setListing] = useState<DriveListing | null>(null);
-    const [loading, setLoading] = useState(false);
-    const [currentPage, setCurrentPage] = useState(1);
-    const [searchQuery, setSearchQuery] = useState("");
-    const [debouncedSearch, setDebouncedSearch] = useState("");
-    const [sortBy, setSortBy] = useState<DriveSortKey>("name");
-    const [sortOrder, setSortOrder] = useState<DriveSortOrder>("asc");
-    const [initialized, setInitialized] = useState(false);
+    const [state, dispatch] = useReducer(driveListingReducer, undefined, createInitialDriveListingState);
+    const { listing, loading, currentPage, searchQuery, debouncedSearch, sortBy, sortOrder, initialized } = state;
     const requestGeneration = useRef(0);
 
-    // reset page when path / scope / ordering change
+    // reset page when path / scope change
     useEffect(() => {
-        setCurrentPage(1);
-    }, [currentPath, currentScope, sortBy, sortOrder]);
+        dispatch({ type: "page/set", page: 1 });
+    }, [currentPath, currentScope]);
 
     // debounce search input
     useEffect(() => {
         const t = setTimeout(() => {
-            setDebouncedSearch(searchQuery);
-            setCurrentPage(1);
+            dispatch({ type: "search/commit", query: searchQuery });
         }, 300);
         return () => clearTimeout(t);
     }, [searchQuery]);
@@ -123,7 +96,7 @@ function useDriveListing(currentPath: string, currentScope: StorageScope, showEv
             order = sortOrder,
         ) => {
             const generation = ++requestGeneration.current;
-            setLoading(true);
+            dispatch({ type: "load/start" });
 
             try {
                 const result = await listDirectory(path, scope, page, PAGE_SIZE, search, sort, order);
@@ -133,21 +106,19 @@ function useDriveListing(currentPath: string, currentScope: StorageScope, showEv
 
                 if (isError(result)) {
                     showEvent("error", result.error);
-                    setListing(createEmptyListing(path));
+                    dispatch({ type: "load/done", listing: createEmptyListing(path) });
                     return null;
                 }
 
-                setListing(result.data);
+                dispatch({ type: "load/done", listing: result.data });
                 return result.data;
             } catch (error: unknown) {
                 if (generation === requestGeneration.current) {
                     const message = error instanceof Error ? error.message : String(error);
                     showEvent("error", `Failed to load directory: ${message}`);
-                    setListing(createEmptyListing(path));
+                    dispatch({ type: "load/done", listing: createEmptyListing(path) });
                 }
                 return null;
-            } finally {
-                if (generation === requestGeneration.current) setLoading(false);
             }
         },
         [currentPath, currentScope, currentPage, debouncedSearch, sortBy, sortOrder, showEvent],
@@ -167,21 +138,18 @@ function useDriveListing(currentPath: string, currentScope: StorageScope, showEv
         fetchListing(currentPath, currentScope, currentPage, debouncedSearch, sortBy, sortOrder);
     }, [initialized, currentPath, currentScope, currentPage, debouncedSearch, sortBy, sortOrder, fetchListing]);
 
-    /** Clicking an active column flips direction; a new column starts ascending. */
-    const toggleSort = useCallback(
-        (key: DriveSortKey) => {
-            // Keep the updater pure: never call setSortOrder from inside the
-            // setSortBy updater (StrictMode double-invokes updaters, which would
-            // flip the direction twice and cancel the toggle out).
-            if (key === sortBy) {
-                setSortOrder((o) => (o === "asc" ? "desc" : "asc"));
-            } else {
-                setSortBy(key);
-                setSortOrder("asc");
-            }
-        },
-        [sortBy],
-    );
+    const toggleSort = useCallback((key: DriveSortKey) => {
+        dispatch({ type: "sort/toggle", key });
+    }, []);
+    const setCurrentPage = useCallback((page: number) => {
+        dispatch({ type: "page/set", page });
+    }, []);
+    const setSearchQuery = useCallback((query: string) => {
+        dispatch({ type: "search/input", query });
+    }, []);
+    const setInitialized = useCallback((value: boolean) => {
+        if (value) dispatch({ type: "init" });
+    }, []);
 
     return {
         listing,
@@ -297,7 +265,11 @@ export default function DrivePage() {
     const { showEvent } = useEvent();
     const { user } = useAuth();
 
-    const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+    const [ui, dispatchUi] = useReducer(driveUiReducer, undefined, createInitialDriveUiState);
+    const { scope: currentScope, path: currentPath, viewMode, previewFile, copyModalOpen } = ui;
+    const setViewMode = useCallback((mode: "grid" | "list") => dispatchUi({ type: "view/set", mode }), []);
+    const setPreviewFile = useCallback((file: DriveFile | null) => dispatchUi({ type: "preview/set", file }), []);
+    const setCopyModalOpen = useCallback((open: boolean) => dispatchUi({ type: "copyModal/set", open }), []);
 
     const isAdmin = isAdminRole(user?.role);
     const adminLevel = user?.is_platform_admin ? 3 : (user?.admin_level ?? 0);
@@ -313,11 +285,15 @@ export default function DrivePage() {
         },
         [showEvent],
     );
-    const [previewFile, setPreviewFile] = useState<DriveFile | null>(null);
-    const [copyModalOpen, setCopyModalOpen] = useState(false);
 
     // hooks
-    const scope = useDriveScope();
+    const scope = {
+        currentScope,
+        currentPath,
+        isNamespaceRoot: currentScope !== "personal" && currentPath === "/",
+        switchScope: useCallback((next: StorageScope) => dispatchUi({ type: "scope/switch", scope: next }), []),
+        navigate: useCallback((path: string) => dispatchUi({ type: "path/navigate", path }), []),
+    };
     const listing = useDriveListing(scope.currentPath, scope.currentScope, showEvent);
     const selection = useDriveSelection();
 

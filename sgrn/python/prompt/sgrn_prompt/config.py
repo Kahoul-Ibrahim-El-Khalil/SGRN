@@ -35,8 +35,10 @@ class Settings(BaseSettings):
     num_ctx: int = 8192
     max_agent_steps: int = 8
     max_tool_chars: int = 2500
+    tool_timeout_s: float = 15.0
     max_concurrent_requests: int = 2
     max_concurrent_semantic_searches: int = 1
+    harness_db: str = "sgrn_harness.sqlite3"
 
     # --- RAG
     embed_model: str = "bge-m3"

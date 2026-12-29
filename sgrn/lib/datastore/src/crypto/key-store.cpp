@@ -52,13 +52,13 @@ Result<void> initKeyStore(const KeyStoreConfig& t_config) {
     const Result<void> iso_res = verifyKeyDbIsolation(effective_path, eff_garage, eff_pg);
     if (iso_res.hasError()) {
         SGRN_ERROR("KeyStore", "Key DB isolation check failed: {}", iso_res.error());
-        return ::sgrn::Error(iso_res.error());
+        RETURN_ERROR(iso_res.error());
     }
 
     Result<std::unique_ptr<SqliteKeyProvider>> provider_res = SqliteKeyProvider::open(effective_path, t_config.chunk_size);
     if (provider_res.hasError()) {
         SGRN_ERROR("KeyStore", "Failed to open key store at {}: {}", effective_path, provider_res.error());
-        return ::sgrn::Error(provider_res.error());
+        RETURN_ERROR(provider_res.error());
     }
 
     g_key_store_instance = std::move(provider_res.value());

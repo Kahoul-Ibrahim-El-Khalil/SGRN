@@ -7,6 +7,7 @@ import type { IdNamePair } from "@/types/IdNamePair";
 import type { LoginResponse } from "./types.ts";
 import type { SgrnResult } from "@sgrn/types";
 import { isSuccess } from "@sgrn/types";
+import { clearSession } from "@/lib/session";
 
 export async function fetchOrganisations(): Promise<IdNamePair[]> {
     try {
@@ -88,9 +89,6 @@ export async function handleSignOut() {
             method: "POST",
         });
     } finally {
-        localStorage.removeItem("SGRN-TOKEN");
-        localStorage.removeItem("user_info");
-        sessionStorage.removeItem("SGRN-TOKEN");
-        sessionStorage.removeItem("user_info");
+        clearSession();
     }
 }

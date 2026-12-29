@@ -4,6 +4,7 @@
   import Dashboard from "./pages/Dashboard.svelte";
   import Projections from "./pages/Projections.svelte";
   import SecurityPolicy from "./pages/SecurityPolicy.svelte";
+  import Admin from "./pages/Admin.svelte";
   import DocsLayout from "./pages/DocsLayout.svelte";
   import Header from "./components/Header.svelte";
   import { theme } from "./lib/theme";
@@ -14,6 +15,7 @@
     "/": Dashboard,
     "/projections": Projections,
     "/policy": SecurityPolicy,
+    "/admin": Admin,
     "/docs": DocsLayout,
     "/docs/:doc": DocsLayout,
   };

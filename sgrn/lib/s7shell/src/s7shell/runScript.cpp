@@ -92,7 +92,7 @@ static Result<std::string, std::string> extractLiteralOrConstArg(const std::stri
         if (std::regex_search(t_content, var_match, var_regex))
             return var_match[1].str();
     } catch (const std::exception& e) {
-        return ::sgrn::Error(e.what());
+        RETURN_ERROR(e.what());
     }
     return "";
 }

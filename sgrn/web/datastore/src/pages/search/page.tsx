@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import {
     Check,
     Copy,
@@ -26,9 +26,6 @@ import {
     searchHybridDocuments,
     searchSemanticDocuments,
     fetchSemanticChunk,
-    type IndexedDocumentContent,
-    type SemanticChunkContent,
-    type IndexingStatusCounts,
     type SearchHit,
 } from "@/backend/api/indexing";
 import {
@@ -37,10 +34,9 @@ import {
     downloadExtractedText,
     downloadOriginal,
     downloadResultsBundle,
-    type BundleOptions,
-    type BundleProgress,
     type BundleQuery,
 } from "@/pages/search/exportBundle";
+import { createInitialSearchState, searchReducer, type SearchFilters } from "./searchState";
 import { authenticatedFetch, readBody } from "@/backend/api/fetcher";
 
 function formatBytes(t_bytes: number): string {
@@ -73,45 +69,13 @@ export default function SearchPage() {
     const canChooseOrganisation = adminLevel >= 3;
     const searchRequest = useRef(0);
 
-    interface SearchFilters {
-        query: string;
-        organisation: string;
-        domain: string;
-        pathPrefix: string;
-        extension: string;
-        mode: "fts" | "trigram" | "semantic" | "hybrid";
-        offset: number;
-    }
-
-    const [filters, setFilters] = useState<SearchFilters>({
-        query: "",
-        organisation: "",
-        domain: "",
-        pathPrefix: "",
-        extension: "",
-        mode: "hybrid",
-        offset: 0,
-    });
-    const patchFilters = useCallback((t_patch: Partial<SearchFilters>) => setFilters((prev) => ({ ...prev, ...t_patch })), []);
-
-    const [searching, setSearching] = useState(false);
-    const [hits, setHits] = useState<SearchHit[]>([]);
-    const [totalHits, setTotalHits] = useState(0);
-    const [hasSearched, setHasSearched] = useState(false);
-
-    const [counts, setCounts] = useState<IndexingStatusCounts | null>(null);
-    const [semanticAvailable, setSemanticAvailable] = useState(false);
-    const [busyIndex, setBusyIndex] = useState(false);
-
-    const [activeDoc, setActiveDoc] = useState<IndexedDocumentContent | null>(null);
-    const [activeChunk, setActiveChunk] = useState<SemanticChunkContent | null>(null);
-    const [loadingDoc, setLoadingDoc] = useState(false);
-    const [showFilters, setShowFilters] = useState(false);
-    const [copiedDoc, setCopiedDoc] = useState(false);
-    const [selected, setSelected] = useState<Map<number, SearchHit>>(new Map());
-    const [bundleOptions, setBundleOptions] = useState<BundleOptions>({ includeOriginals: true, includeText: true });
-    const [exportProgress, setExportProgress] = useState<BundleProgress | null>(null);
-    const [busyDownload, setBusyDownload] = useState<string | null>(null);
+    const [state, dispatch] = useReducer(searchReducer, undefined, createInitialSearchState);
+    const { filters, showFilters, results, indexing, preview, exportState } = state;
+    const { searching, hits, totalHits, hasSearched } = results;
+    const { counts, semanticAvailable, busyIndex, indexingFile } = indexing;
+    const { activeDoc, activeChunk, loadingDoc, copiedDoc } = preview;
+    const { selected, bundleOptions, progress: exportProgress, busyDownload } = exportState;
+    const patchFilters = useCallback((t_patch: Partial<SearchFilters>) => dispatch({ type: "filters/patch", patch: t_patch }), []);
     const exportAbort = useRef<AbortController | null>(null);
 
     const hasActiveFilters = Boolean(
@@ -122,8 +86,7 @@ export default function SearchPage() {
         if (!activeDoc && !activeChunk) return;
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.key === "Escape") {
-                setActiveDoc(null);
-                setActiveChunk(null);
+                dispatch({ type: "preview/close" });
             }
         };
         window.addEventListener("keydown", onKeyDown);
@@ -133,7 +96,7 @@ export default function SearchPage() {
     const loadStatus = useCallback(async () => {
         const res = await fetchIndexingStatus();
         if (res.data) {
-            setCounts(res.data.counts);
+            dispatch({ type: "indexing/counts", counts: res.data.counts });
         }
     }, []);
 
@@ -149,13 +112,10 @@ export default function SearchPage() {
                 const body = await readBody<{ semantic?: { enabled?: boolean } }>(response);
                 const enabled = response.ok && body.semantic?.enabled === true;
                 if (!active) return;
-                setSemanticAvailable(enabled);
-                if (!enabled)
-                    setFilters((prev) => (prev.mode === "semantic" || prev.mode === "hybrid" ? { ...prev, mode: "fts", offset: 0 } : prev));
+                dispatch({ type: "indexing/semanticAvailable", enabled });
             } catch {
                 if (active) {
-                    setSemanticAvailable(false);
-                    setFilters((prev) => (prev.mode === "semantic" || prev.mode === "hybrid" ? { ...prev, mode: "fts", offset: 0 } : prev));
+                    dispatch({ type: "indexing/semanticAvailable", enabled: false });
                 }
             }
         };
@@ -180,8 +140,7 @@ export default function SearchPage() {
                 patchFilters({ mode: "fts", offset: 0 });
                 return;
             }
-            setSearching(true);
-            if (requestedOffset === 0) setSelected(new Map());
+            dispatch({ type: "search/start", clearSelection: requestedOffset === 0 });
             const requestId = ++searchRequest.current;
             try {
                 const searchParams = {
@@ -206,21 +165,19 @@ export default function SearchPage() {
                     return;
                 }
                 if (requestId === searchRequest.current) {
-                    setHits(res.data.hits);
-                    setTotalHits(res.data.total_hits);
-                    setHasSearched(true);
+                    dispatch({ type: "search/success", hits: res.data.hits, totalHits: res.data.total_hits });
                 }
             } finally {
                 if (requestId === searchRequest.current) {
-                    setSearching(false);
+                    dispatch({ type: "search/finish" });
                 }
             }
         },
-        [filters, canChooseOrganisation, semanticAvailable, showEvent],
+        [filters, canChooseOrganisation, patchFilters, semanticAvailable, showEvent],
     );
 
     const handleBootstrapAndIndex = useCallback(async () => {
-        setBusyIndex(true);
+        dispatch({ type: "indexing/busy", busy: true });
         try {
             const boot = await bootstrapIndexing({
                 organisation: canChooseOrganisation ? filters.organisation.trim() || undefined : undefined,
@@ -242,15 +199,13 @@ export default function SearchPage() {
             );
             await loadStatus();
         } finally {
-            setBusyIndex(false);
+            dispatch({ type: "indexing/busy", busy: false });
         }
-    }, [filters.organisation, filters.domain, filters.pathPrefix, canChooseOrganisation, loadStatus, showEvent]);
-
-    const [indexingFile, setIndexingFile] = useState<number | null>(null);
+    }, [filters.organisation, filters.domain, filters.pathPrefix, canChooseOrganisation, semanticAvailable, loadStatus, showEvent]);
 
     const handleIndexFile = useCallback(
         async (fileId: number) => {
-            setIndexingFile(fileId);
+            dispatch({ type: "indexing/file", fileId });
             try {
                 const res = await indexFile(fileId, true);
                 if (res.error || !res.data) {
@@ -263,7 +218,7 @@ export default function SearchPage() {
                 );
                 await loadStatus();
             } finally {
-                setIndexingFile(null);
+                dispatch({ type: "indexing/file", fileId: null });
             }
         },
         [loadStatus, showEvent],
@@ -271,7 +226,7 @@ export default function SearchPage() {
 
     const handleOpenDocument = useCallback(
         async (hit: SearchHit) => {
-            setLoadingDoc(true);
+            dispatch({ type: "preview/loading", loading: true });
             try {
                 if (filters.mode === "semantic" && hit.chunk_id) {
                     const chunk = await fetchSemanticChunk(hit.chunk_id);
@@ -279,8 +234,7 @@ export default function SearchPage() {
                         showEvent("error", chunk.error || "Failed to load semantic chunk");
                         return;
                     }
-                    setActiveDoc(null);
-                    setActiveChunk(chunk.data);
+                    dispatch({ type: "preview/chunk", chunk: chunk.data });
                     return;
                 }
                 const res = await fetchIndexedDocument(hit.file_id);
@@ -288,10 +242,9 @@ export default function SearchPage() {
                     showEvent("error", res.error || "Failed to load extracted content");
                     return;
                 }
-                setActiveDoc(res.data);
-                setActiveChunk(null);
+                dispatch({ type: "preview/doc", doc: res.data });
             } finally {
-                setLoadingDoc(false);
+                dispatch({ type: "preview/loading", loading: false });
             }
         },
         [filters.mode, showEvent],
@@ -301,8 +254,8 @@ export default function SearchPage() {
         if (!activeDoc && !activeChunk) return;
         try {
             await navigator.clipboard.writeText(activeChunk?.content_text ?? activeDoc?.content_text ?? "");
-            setCopiedDoc(true);
-            setTimeout(() => setCopiedDoc(false), 1800);
+            dispatch({ type: "preview/copied", copied: true });
+            setTimeout(() => dispatch({ type: "preview/copied", copied: false }), 1800);
         } catch {
             showEvent("error", "Clipboard write failed");
         }
@@ -311,34 +264,21 @@ export default function SearchPage() {
     const pageAllSelected = hits.length > 0 && hits.every((h) => selected.has(h.file_id));
 
     const toggleSelected = useCallback((hit: SearchHit) => {
-        setSelected((prev) => {
-            const next = new Map(prev);
-            if (next.has(hit.file_id)) next.delete(hit.file_id);
-            else next.set(hit.file_id, hit);
-            return next;
-        });
+        dispatch({ type: "export/toggleOne", hit });
     }, []);
 
     const toggleSelectPage = useCallback(() => {
-        setSelected((prev) => {
-            const next = new Map(prev);
-            const allSelected = hits.length > 0 && hits.every((h) => next.has(h.file_id));
-            for (const h of hits) {
-                if (allSelected) next.delete(h.file_id);
-                else next.set(h.file_id, h);
-            }
-            return next;
-        });
+        dispatch({ type: "export/togglePage", hits });
     }, [hits]);
 
     const handleDownloadOne = useCallback(
         async (hit: SearchHit, kind: "original" | "text") => {
-            setBusyDownload(`${kind}:${hit.file_id}`);
+            dispatch({ type: "export/busyDownload", key: `${kind}:${hit.file_id}` });
             try {
                 const res = kind === "original" ? await downloadOriginal(hit) : await downloadExtractedText(hit);
                 if (!res.ok) showEvent("error", res.error);
             } finally {
-                setBusyDownload(null);
+                dispatch({ type: "export/busyDownload", key: null });
             }
         },
         [showEvent],
@@ -366,7 +306,7 @@ export default function SearchPage() {
             }
             const controller = new AbortController();
             exportAbort.current = controller;
-            setExportProgress({ done: 0, total: 0 });
+            dispatch({ type: "export/progress", progress: { done: 0, total: 0 } });
             try {
                 const bundleQuery = buildBundleQuery();
                 let targets: SearchHit[];
@@ -393,12 +333,12 @@ export default function SearchPage() {
                     return;
                 }
 
-                setExportProgress({ done: 0, total: targets.length });
+                dispatch({ type: "export/progress", progress: { done: 0, total: targets.length } });
                 const res = await downloadResultsBundle(
                     targets,
                     { ...bundleQuery, total_hits: total },
                     bundleOptions,
-                    (p) => setExportProgress(p),
+                    (p) => dispatch({ type: "export/progress", progress: p }),
                     controller.signal,
                 );
                 if (!res.ok) {
@@ -416,7 +356,7 @@ export default function SearchPage() {
                     .join(", ");
                 showEvent(note ? "warning" : "success", `Saved ${filename}: ${included} files${note ? ` · ${note}` : ""}`);
             } finally {
-                setExportProgress(null);
+                dispatch({ type: "export/progress", progress: null });
                 exportAbort.current = null;
             }
         },
@@ -523,15 +463,17 @@ export default function SearchPage() {
                             </div>
 
                             <div className="search-mode-group" role="group" aria-label="Search mode">
-                                <button
-                                    type="button"
-                                    aria-pressed={filters.mode === "hybrid"}
-                                    className={`search-mode-btn ${filters.mode === "hybrid" ? "search-mode-btn--active" : ""}`}
-                                    onClick={() => patchFilters({ mode: "hybrid", offset: 0 })}
-                                    title="Combines exact, fuzzy, and semantic retrieval"
-                                >
-                                    HYBRID
-                                </button>
+                                {semanticAvailable && (
+                                    <button
+                                        type="button"
+                                        aria-pressed={filters.mode === "hybrid"}
+                                        className={`search-mode-btn ${filters.mode === "hybrid" ? "search-mode-btn--active" : ""}`}
+                                        onClick={() => patchFilters({ mode: "hybrid", offset: 0 })}
+                                        title="Combines exact, fuzzy, and semantic retrieval"
+                                    >
+                                        HYBRID
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     aria-pressed={filters.mode === "fts"}
@@ -540,31 +482,31 @@ export default function SearchPage() {
                                 >
                                     FULL-TEXT
                                 </button>
+                                <button
+                                    type="button"
+                                    aria-pressed={filters.mode === "trigram"}
+                                    className={`search-mode-btn ${filters.mode === "trigram" ? "search-mode-btn--active" : ""}`}
+                                    onClick={() => patchFilters({ mode: "trigram", offset: 0 })}
+                                >
+                                    FUZZY
+                                </button>
                                 {semanticAvailable && (
                                     <button
                                         type="button"
-                                        aria-pressed={filters.mode === "trigram"}
-                                        className={`search-mode-btn ${filters.mode === "trigram" ? "search-mode-btn--active" : ""}`}
-                                        onClick={() => patchFilters({ mode: "trigram", offset: 0 })}
+                                        aria-pressed={filters.mode === "semantic"}
+                                        className={`search-mode-btn ${filters.mode === "semantic" ? "search-mode-btn--active" : ""}`}
+                                        onClick={() => patchFilters({ mode: "semantic", offset: 0 })}
+                                        title="Uses the configured prompt-service embedding model and datastore vector index"
                                     >
-                                        FUZZY
+                                        SEMANTIC
                                     </button>
                                 )}
-                                <button
-                                    type="button"
-                                    aria-pressed={filters.mode === "semantic"}
-                                    className={`search-mode-btn ${filters.mode === "semantic" ? "search-mode-btn--active" : ""}`}
-                                    onClick={() => patchFilters({ mode: "semantic", offset: 0 })}
-                                    title="Uses the configured prompt-service embedding model and datastore vector index"
-                                >
-                                    SEMANTIC
-                                </button>
                             </div>
 
                             <button
                                 type="button"
                                 className="btn-desktop"
-                                onClick={() => setShowFilters((v) => !v)}
+                                onClick={() => dispatch({ type: "filters/togglePanel" })}
                                 aria-expanded={showFilters}
                             >
                                 <Filter size={14} />
@@ -689,7 +631,9 @@ export default function SearchPage() {
                                     <input
                                         type="checkbox"
                                         checked={bundleOptions.includeOriginals}
-                                        onChange={(e) => setBundleOptions((o) => ({ ...o, includeOriginals: e.target.checked }))}
+                                        onChange={(e) =>
+                                            dispatch({ type: "export/options", patch: { includeOriginals: e.target.checked } })
+                                        }
                                     />
                                     <span>ORIGINALS</span>
                                 </label>
@@ -697,7 +641,7 @@ export default function SearchPage() {
                                     <input
                                         type="checkbox"
                                         checked={bundleOptions.includeText}
-                                        onChange={(e) => setBundleOptions((o) => ({ ...o, includeText: e.target.checked }))}
+                                        onChange={(e) => dispatch({ type: "export/options", patch: { includeText: e.target.checked } })}
                                     />
                                     <span>TEXT</span>
                                 </label>
@@ -902,8 +846,7 @@ export default function SearchPage() {
                                     type="button"
                                     className="btn-desktop"
                                     onClick={() => {
-                                        setActiveDoc(null);
-                                        setActiveChunk(null);
+                                        dispatch({ type: "preview/close" });
                                     }}
                                     aria-label="Close extracted text"
                                     title="Close (Esc)"

@@ -734,6 +734,8 @@ int install(const Options& options, const char* argv0) {
         journal.artifactDone("binary.sgrn", supervisor_digest.value());
         std::vector<fs::path> datastore_candidates = {
             bin_dir / "sgrn_datastore",
+            bin_dir.parent_path() / "linux" / "x86_64" / "release" / "sgrn_datastore",
+            bin_dir.parent_path() / "linux" / "x86_64" / "debug" / "sgrn_datastore",
             bin_dir.parent_path() / "sgrn" / "apps" / "datastore" / "sgrn_datastore",
         };
         fs::path datastore;
@@ -745,7 +747,8 @@ int install(const Options& options, const char* argv0) {
         }
         if (datastore.empty()) {
             journal.failed("preflight", 1, "missing companion sgrn_datastore binary");
-            std::cerr << "missing companion binary; looked beside sgrn and under build-tree sgrn/apps/datastore\n";
+            std::cerr << "missing companion binary; looked beside sgrn, under .build/linux/x86_64/{release,debug}, and under build-tree "
+                         "sgrn/apps/datastore\n";
             return 1;
         }
         journal.artifactStarted("binary.sgrn_datastore", "binary", datastore.string(), datastore.string());

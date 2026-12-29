@@ -99,7 +99,7 @@ Result<void> DatastoreShell::cmdStoragePurge(const std::vector<std::string>& t_a
                 joined += "\n";
             joined += res.errors[i];
         }
-        return ::sgrn::Error(std::move(joined));
+        RETURN_ERROR(std::move(joined));
     }
     return {};
 }

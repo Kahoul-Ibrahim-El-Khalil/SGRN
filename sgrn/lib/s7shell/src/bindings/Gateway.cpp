@@ -91,15 +91,15 @@ public:
         auto snapshot_fn = [rt]() -> std::string { return rt->getMemory().getDigitalTwinJsonString(); };
         WebSocketAdapter::BinaryReadFn read_fn = [rt](
                                                      uint16_t t_db, size_t t_offset, size_t t_size, uint8_t* tp_out) -> sgrn::Result<void> {
-            if (rt->getMemory().readDbMemory(t_db, t_offset, t_size, tp_out))
-                return {};
-            return ::sgrn::Error("readDbMemory failed for DB" + std::to_string(t_db));
+            RETURN_ERROR_IF(
+                !rt->getMemory().readDbMemory(t_db, t_offset, t_size, tp_out), "readDbMemory failed for DB" + std::to_string(t_db));
+            return {};
         };
         WebSocketAdapter::BinaryWriteFn write_fn = [rt](uint16_t t_db, size_t t_offset, size_t t_size,
                                                        const uint8_t* tp_data) -> sgrn::Result<void> {
-            if (rt->getMemory().writeDbMemory(t_db, t_offset, t_size, tp_data))
-                return {};
-            return ::sgrn::Error("writeDbMemory failed for DB" + std::to_string(t_db));
+            RETURN_ERROR_IF(
+                !rt->getMemory().writeDbMemory(t_db, t_offset, t_size, tp_data), "writeDbMemory failed for DB" + std::to_string(t_db));
+            return {};
         };
 
         // Leaf dictionary for flat id-keyed deltas — the same wire form the

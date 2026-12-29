@@ -61,6 +61,12 @@
 
   <div class="sidebar-section-label">Reference</div>
   <a
+    href="/docs/admin"
+    use:link
+    class="sidebar-link"
+    class:active={router.location === "/docs/admin"}>Administration</a
+  >
+  <a
     href="/docs/config"
     use:link
     class="sidebar-link"

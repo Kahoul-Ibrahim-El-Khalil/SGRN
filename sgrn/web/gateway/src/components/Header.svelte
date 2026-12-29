@@ -8,18 +8,28 @@
     statusText,
     statusDotClass,
   } from "../lib/telemetryStore";
+  import {
+    fetchIdentityInfo,
+    isAdminIdentity,
+    readAuthToken,
+  } from "../lib/adminClient";
 
   let gatewayName = "";
+  let canAdmin = true;
 
   // Dashboard variant: the replay dashboard inherits this header but is not
   // the gateway dashboard — it hides gateway-only nav (docs/policy/etc).
   export let variant: "gateway" | "replay" = "gateway";
 
-  onMount(() => {
+  onMount(async () => {
     gatewayName =
       new URLSearchParams(window.location.search).get("gatewayName")?.trim() ??
       "";
     if (gatewayName) document.title = `${gatewayName} | SGRN Gateway`;
+    if (variant === "gateway") {
+      const info = await fetchIdentityInfo(readAuthToken());
+      canAdmin = isAdminIdentity(info);
+    }
   });
 
   function toggleTheme() {
@@ -60,6 +70,14 @@
         class="nav-link"
         class:active={router.location === "/policy"}>Policy</a
       >
+      {#if canAdmin}
+        <a
+          href="/admin"
+          use:link
+          class="nav-link"
+          class:active={router.location === "/admin"}>Admin</a
+        >
+      {/if}
       <a
         href="/docs"
         use:link

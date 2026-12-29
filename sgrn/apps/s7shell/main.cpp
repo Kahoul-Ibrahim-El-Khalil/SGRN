@@ -2,6 +2,8 @@
 // s7shell.cpp – S7 Automation Shell runtime entry point (Bun-like runtime)
 // ─────────────────────────────────────────────────────────────────────────────
 #include <fmt/format.h>
+#include <sgrn/gateway/adapters/http.hpp>
+#include <sgrn/gateway/adapters/web-assets.hpp>
 #include <sgrn/s7shell/S7Shell.hpp>
 #include <sgrn/s7shell/commands/commands.hpp>
 #include <cstring>
@@ -14,6 +16,7 @@ using namespace sgrn::s7shell::shell;
 using namespace sgrn::s7shell::commands;
 
 int main(int t_argc, char* t_argv[]) {
+    sgrn::gateway::adapters::HttpAdapter::setWebAssetsRegistrar(&sgrn::gateway::adapters::registerGatewayWebAssets);
     if (t_argc > 1) {
         const char* sub = t_argv[1];
 
@@ -87,8 +90,9 @@ int main(int t_argc, char* t_argv[]) {
 
         if (result.count("file")) {
             const auto& files = result["file"].as<std::vector<std::string>>();
-            if (files.size() == 1)
-                return shell.runScript(files[0]);
+
+            RETURN_IF(files.size() == 1, shell.runScript(files[0]));
+
             return shell.runScripts(files);
         }
 

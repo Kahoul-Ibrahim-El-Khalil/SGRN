@@ -251,14 +251,13 @@ target("sgrn_gateway")
               "gateway/src/adapters/http/put-handler.cpp", "gateway/src/adapters/http/memory-handlers.cpp",
               "gateway/src/adapters/http/post-handler.cpp", "gateway/src/adapters/http/read-handlers.cpp",
               "gateway/src/adapters/http/tags-handlers.cpp", "gateway/src/adapters/http/assets.cpp",
+              "gateway/src/adapters/http/runtime-files.cpp", "gateway/src/adapters/http/gateway-auth.cpp",
               "gateway/src/adapters/s7/callbacks.cpp",
               "gateway/src/adapters/websocket/WebSocketAdapter.cpp",
               "gateway/src/adapters/websocket/delta-push.cpp",
               "gateway/src/adapters/websocket/client-messages.cpp",
               "gateway/src/gateway.cpp")
     add_includedirs("gateway/include", {public = true})
-    add_includedirs("$(projectdir)/$(buildir)/gen/gateway/web",
-                    "$(projectdir)/$(buildir)/gen/gateway/doc")
     add_deps("sgrn_utils", "sgrn_datastore_client", "sgrn_gateway_database", "sgrn_gateway_s7",
              "sgrn_gateway_twin", "sgrn_gateway_opcua", "sgrn_gateway_ethernetip", "sgrn_gateway_modbus",
              "sgrn_scl", "sgrn_common", "sgrn_gateway_ports", {public = true})
@@ -268,9 +267,25 @@ target("sgrn_gateway")
     if winlibs then add_syslinks("mswsock", "ws2_32", {public = true}) end
     add_rules("sgrn.pch")
     set_values("sgrn.pch", "gateway")
+
+-- Standalone embedded gateway SPA library. Linked only by executables that
+-- serve the dashboard (`gateway`, `sgrn_replay`, `s7shell`) so web edits do
+-- not rebuild `sgrn_gateway`, `sgrn_s7shell`, `mbproxy`, or tests.
+target("sgrn_gateway_web_assets")
+    set_kind("static")
+    add_files("gateway/src/adapters/http/web-assets.cpp")
+    add_includedirs("$(projectdir)/$(buildir)/gen/gateway/web")
+    add_deps("sgrn_gateway")
     before_build(function (target)
         import("sgrn.assets")
         assets.gateway_web()
+    end)
+
+-- Standalone gateway docs asset target (not depended on by `sgrn_gateway`).
+target("sgrn_gateway_doc_assets")
+    set_kind("phony")
+    before_build(function (target)
+        import("sgrn.assets")
         assets.gateway_doc()
     end)
 
@@ -316,12 +331,19 @@ target("sgrn_s7shell")
         add_deps("sgrn_gateway_opcua")
     end
     add_includedirs("s7shell/include", {public = true})
-    add_includedirs("$(projectdir)/$(buildir)/gen/s7shell/doc")
     add_deps("sgrn_gateway", "sgrn_gateway_twin", "sgrn_gateway_s7", "sgrn_plcsim", "sgrn_scl", "sgrn_scripting", {public = true})
     add_packages("angelscript", "ixwebsocket", "cxxopts", {public = true})
     add_packages("cpp-httplib")
     add_rules("sgrn.pch")
     set_values("sgrn.pch", "s7shell")
+
+-- Standalone embedded README asset library for `s7shell --help`.
+-- Kept off `sgrn_s7shell` so README edits do not rebuild the library or tests.
+target("sgrn_s7shell_doc_assets")
+    set_kind("static")
+    add_files("s7shell/src/s7shell/doc-assets.cpp")
+    add_includedirs("s7shell/include", "$(projectdir)/$(buildir)/gen/s7shell/doc")
+    add_deps("sgrn_utils")
     before_build(function (target)
         import("sgrn.assets")
         assets.s7shell_doc()

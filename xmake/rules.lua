@@ -25,7 +25,16 @@ local function _mark_external_pkg_headers_system(target)
     if target:kind() == "headeronly" then return end
     local seen = {}
     local function add_pkg_dirs(t)
-        for _, pkg in pairs(t:pkgs() or {}) do
+        -- Sort package keys so -isystem flags are emitted in a deterministic order;
+        -- bare pairs() order varies across runs and invalidates xmake's .o.d flag check.
+        local pkgs = t:pkgs() or {}
+        local pkg_names = {}
+        for name in pairs(pkgs) do
+            table.insert(pkg_names, name)
+        end
+        table.sort(pkg_names)
+        for _, name in ipairs(pkg_names) do
+            local pkg = pkgs[name]
             local dirs = pkg:get("includedirs")
             if type(dirs) == "string" then
                 dirs = {dirs}

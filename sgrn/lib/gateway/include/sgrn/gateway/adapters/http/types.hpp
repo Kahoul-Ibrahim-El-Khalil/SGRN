@@ -42,6 +42,12 @@ struct HttpRequest {
 
     /// Per-request cached identity lookup (populated lazily by HttpAdapter).
     mutable std::optional<sgrn::common::IdentityLookup> resolved_identity;
+    /// Per-request cached local gateway session user (independent of IdP).
+    mutable bool local_session_checked{false};
+    mutable bool local_session_valid{false};
+    mutable int64_t local_user_id{0};
+    mutable std::string local_username;
+    mutable std::string local_user_role;
 
     bool has_header(const std::string& t_name) const;
     /// Returns "" when the header is absent (mirrors httplib semantics).

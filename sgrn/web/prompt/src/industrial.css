@@ -1,0 +1,263 @@
+/* Prompt console skin: control-cabinet look. Loaded after index.css. */
+
+:root {
+  --plate: 207 30% 17%;
+  --plate-2: 207 27% 23%;
+  --plate-fg: 45 25% 94%;
+  --signal: 40 100% 50%;
+  --signal-fg: 207 40% 10%;
+  --sgrn-font:
+    "IBM Plex Sans", "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --sgrn-head:
+    "Bahnschrift", "IBM Plex Sans Condensed", "Roboto Condensed",
+    "DejaVu Sans Condensed", sans-serif;
+}
+
+:root.light {
+  --background: 200 9% 85%;
+  --foreground: 207 32% 13%;
+  --card: 48 25% 97%;
+  --primary: 199 85% 26%;
+  --ring: 199 85% 26%;
+  --muted: 200 10% 91%;
+  --secondary: 200 10% 91%;
+  --muted-foreground: 205 12% 34%;
+  --border: 205 12% 56%;
+  --input: 0 0% 100%;
+  --success: 145 72% 27%;
+  --destructive: 4 74% 43%;
+  --warning: 32 95% 34%;
+}
+
+:root.dark {
+  --background: 207 18% 10%;
+  --foreground: 45 15% 88%;
+  --card: 207 18% 14%;
+  --plate: 207 28% 20%;
+  --plate-2: 207 24% 27%;
+  --primary: 196 80% 58%;
+  --primary-foreground: 207 40% 8%;
+  --ring: 196 80% 58%;
+  --muted: 207 16% 18%;
+  --secondary: 207 16% 21%;
+  --muted-foreground: 205 12% 66%;
+  --border: 207 14% 32%;
+  --input: 207 22% 9%;
+}
+
+/* Other themes keep their own palettes */
+:root:not(.light):not(.dark) {
+  --plate: var(--muted);
+  --plate-2: var(--secondary);
+  --plate-fg: var(--foreground);
+  --signal: var(--primary);
+  --signal-fg: var(--primary-foreground);
+}
+
+body {
+  background-image:
+    linear-gradient(hsl(var(--border) / 0.18) 1px, transparent 1px),
+    linear-gradient(90deg, hsl(var(--border) / 0.18) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.sgrn-page-title,
+.sgrn-panel-title,
+.sgrn-topbar-brand,
+.sgrn-topbar-link,
+.sgrn-btn,
+.sgrn-signin-brand-title,
+.empty-state h3,
+.proposal-card h3 {
+  font-family: var(--sgrn-head);
+  letter-spacing: 0.02em;
+}
+
+/* Top bar and sign-in title plate */
+.sgrn-topbar,
+.sgrn-signin-titlebar {
+  background: hsl(var(--plate));
+  color: hsl(var(--plate-fg));
+  border-bottom: 0;
+  border-image: repeating-linear-gradient(
+      135deg,
+      hsl(var(--signal)) 0 8px,
+      hsl(var(--signal-fg)) 8px 16px
+    )
+    4;
+  border-bottom: 4px solid;
+}
+.sgrn-topbar {
+  height: 56px;
+}
+.sgrn-topbar-brand,
+.sgrn-signin-titlebar-label,
+.sgrn-topbar-user-name {
+  color: hsl(var(--plate-fg));
+}
+.sgrn-topbar-brand {
+  font-size: 17px;
+  border-right-color: hsl(var(--plate-fg) / 0.25);
+}
+.sgrn-topbar-brand-mark {
+  background: hsl(var(--signal));
+  color: hsl(var(--signal-fg));
+}
+.sgrn-topbar-link {
+  height: 52px;
+  border-bottom: 0;
+  font-size: 14px;
+  color: hsl(var(--plate-fg) / 0.75);
+}
+.sgrn-topbar-link:hover {
+  background: hsl(var(--plate-2));
+  color: hsl(var(--plate-fg));
+}
+.sgrn-topbar-link.active {
+  background: hsl(var(--plate-2));
+  color: hsl(var(--plate-fg));
+  box-shadow: inset 0 -3px hsl(var(--signal));
+}
+.sgrn-topbar-user-role {
+  color: hsl(var(--plate-fg) / 0.65);
+}
+.sgrn-topbar-sep {
+  background: hsl(var(--plate-fg) / 0.3);
+}
+.sgrn-topbar .sgrn-theme-select,
+.sgrn-signin-titlebar .sgrn-theme-select,
+.sgrn-topbar .sgrn-btn,
+.sgrn-panel-header .sgrn-btn {
+  background: hsl(var(--plate-2));
+  color: hsl(var(--plate-fg));
+  border-color: hsl(var(--plate-fg) / 0.35);
+  box-shadow: none;
+}
+
+/* Page and panels */
+.sgrn-page {
+  width: min(1360px, 100%);
+}
+.sgrn-page-title {
+  font-size: 28px;
+  line-height: 1.15;
+}
+.sgrn-panel,
+.sgrn-signin-window,
+.prompt-status-strip {
+  border: 1px solid hsl(var(--border));
+  box-shadow: 4px 4px 0 hsl(var(--plate) / 0.22);
+}
+.sgrn-panel-header {
+  background: hsl(var(--plate));
+  border-bottom: 0;
+  min-height: 42px;
+}
+.sgrn-panel-title {
+  color: hsl(var(--plate-fg));
+  font-size: 15px;
+}
+.count-badge {
+  background: hsl(var(--signal));
+  color: hsl(var(--signal-fg));
+  border: 0;
+}
+.workspace {
+  gap: 16px;
+}
+.side-column {
+  gap: 16px;
+}
+
+/* Proposals write to the plant: mark them */
+.side-column .sgrn-panel:last-child .sgrn-panel-header {
+  box-shadow: inset 6px 0 hsl(var(--signal));
+}
+
+/* Indicator lamps */
+.sgrn-badge {
+  padding: 4px 10px;
+  font-size: 12px;
+  background: hsl(var(--muted));
+}
+.sgrn-badge::before {
+  width: 9px;
+  height: 9px;
+  border-radius: 0;
+  background: hsl(var(--muted-foreground) / 0.45);
+}
+.sgrn-badge-ok {
+  border-color: hsl(var(--success));
+  background: hsl(var(--success) / 0.1);
+}
+.sgrn-badge-ok::before {
+  background: hsl(var(--success));
+  box-shadow: 0 0 0 2px hsl(var(--success) / 0.3);
+}
+
+/* Buttons and inputs */
+.sgrn-btn {
+  min-height: 32px;
+  font-size: 13px;
+  box-shadow: 2px 2px 0 hsl(var(--plate) / 0.3);
+}
+.sgrn-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: none;
+}
+.sgrn-btn-primary,
+.sgrn-btn-primary:hover:not(:disabled) {
+  background: hsl(var(--signal));
+  border-color: hsl(var(--signal-fg) / 0.6);
+  color: hsl(var(--signal-fg));
+}
+.sgrn-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.sgrn-input {
+  box-shadow: inset 2px 2px 0 hsl(var(--plate) / 0.1);
+}
+
+/* Conversation */
+.message p {
+  border: 1px solid hsl(var(--border) / 0.6);
+  border-left: 4px solid hsl(var(--primary));
+  background: hsl(var(--muted));
+  font-size: 14px;
+}
+.message-user p {
+  border-left-color: hsl(var(--signal));
+  background: hsl(var(--signal) / 0.1);
+}
+.typing span {
+  border-radius: 0;
+  background: hsl(var(--signal));
+}
+.composer {
+  background: hsl(var(--muted));
+  border-top-color: hsl(var(--border));
+}
+.empty-state h3 {
+  font-size: 20px;
+}
+
+/* Sign-in */
+.sgrn-signin-window {
+  width: min(420px, 100%);
+  box-shadow: 8px 8px 0 hsl(var(--plate) / 0.3);
+}
+.sgrn-signin-brand-title {
+  font-size: 26px;
+}
+.sgrn-signin-submit {
+  min-height: 40px;
+}
+.sgrn-signin-clock-dot {
+  border-radius: 0;
+}
+
+@media (max-width: 720px) {
+  .sgrn-topbar-link {
+    padding: 0 10px;
+  }
+}

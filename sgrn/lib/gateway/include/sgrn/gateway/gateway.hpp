@@ -185,6 +185,9 @@ private:
     std::string schema_override_;
     std::string policy_override_;
     std::string policy_script_;
+    std::string config_path_;
+    std::string schema_path_;
+    std::string policy_path_;
 
     sgrn::scl::PlcSchemaStore symbolic_store_;
     sgrn::gateway::twin::PlcState plc_state_;
