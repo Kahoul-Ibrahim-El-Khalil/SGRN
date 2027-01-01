@@ -131,52 +131,52 @@ const DEFAULT_FILE_ICON: FileIconConfig = {
     className: "file-grid-icon--generic",
 };
 
-function formatFileSize(bytes: number): string {
-    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+function formatFileSize(t_bytes: number): string {
+    if (!Number.isFinite(t_bytes) || t_bytes <= 0) return "0 B";
 
     const units = ["B", "KB", "MB", "GB", "TB"] as const;
-    const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-    const value = bytes / 1024 ** unitIndex;
+    const unit_index = Math.min(Math.floor(Math.log(t_bytes) / Math.log(1024)), units.length - 1);
+    const value = t_bytes / 1024 ** unit_index;
 
-    return `${value.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+    return `${value.toFixed(unit_index === 0 ? 0 : 1)} ${units[unit_index]}`;
 }
 
-function getFileIcon(extension: string): React.ReactElement {
-    const normalizedExtension = extension.toLowerCase().replace(/^\./, "");
-    const { Icon, className } = FILE_ICON_BY_EXTENSION[normalizedExtension] ?? DEFAULT_FILE_ICON;
+function getFileIcon(t_extension: string): React.ReactElement {
+    const normalized_extension = t_extension.toLowerCase().replace(/^\./, "");
+    const { Icon, className: class_name } = FILE_ICON_BY_EXTENSION[normalized_extension] ?? DEFAULT_FILE_ICON;
 
-    return <Icon size={20} className={`file-grid-icon ${className}`} />;
+    return <Icon size={20} className={`file-grid-icon ${class_name}`} />;
 }
 
-function getFolderLabel(folder: DriveFolder): string {
-    return folder.display_name || folder.name;
+function getFolderLabel(t_folder: DriveFolder): string {
+    return t_folder.display_name || t_folder.name;
 }
 
-function toFolderMoveItem(folder: DriveFolder): DriveMoveItem | null {
-    if (folder.id == null) return null;
+function toFolderMoveItem(t_folder: DriveFolder): DriveMoveItem | null {
+    if (t_folder.id == null) return null;
 
     return {
-        id: folder.id,
+        id: t_folder.id,
         type: "folder",
-        source_path: folder.path,
-        name: getFolderLabel(folder),
+        source_path: t_folder.path,
+        name: getFolderLabel(t_folder),
     };
 }
 
-function toFileMoveItem(file: DriveFile): DriveMoveItem {
+function toFileMoveItem(t_file: DriveFile): DriveMoveItem {
     return {
-        id: file.id,
+        id: t_file.id,
         type: "file",
-        source_path: file.path,
-        name: file.name,
+        source_path: t_file.path,
+        name: t_file.name,
     };
 }
 
 /** Validate data read from DataTransfer before treating it as an internal item. */
-function isDriveMoveItem(value: unknown): value is DriveMoveItem {
-    if (typeof value !== "object" || value === null) return false;
+function isDriveMoveItem(t_value: unknown): t_value is DriveMoveItem {
+    if (typeof t_value !== "object" || t_value === null) return false;
 
-    const candidate = value as Record<string, unknown>;
+    const candidate = t_value as Record<string, unknown>;
     return (
         (candidate.type === "file" || candidate.type === "folder") &&
         typeof candidate.id === "number" &&
@@ -186,9 +186,9 @@ function isDriveMoveItem(value: unknown): value is DriveMoveItem {
     );
 }
 
-function handleDragStart(event: React.DragEvent<HTMLElement>, item: DriveMoveItem): void {
-    event.dataTransfer.setData("application/json", JSON.stringify(item));
-    event.dataTransfer.effectAllowed = "move";
+function handleDragStart(t_event: React.DragEvent<HTMLElement>, t_item: DriveMoveItem): void {
+    t_event.dataTransfer.setData("application/json", JSON.stringify(t_item));
+    t_event.dataTransfer.effectAllowed = "move";
 }
 
 function FileGridEmptyState(): React.ReactElement {
@@ -207,16 +207,21 @@ interface CardActionButtonProps {
     danger?: boolean;
 }
 
-function CardActionButton({ icon: Icon, label, onClick, danger = false }: CardActionButtonProps): React.ReactElement {
+function CardActionButton({
+    icon: Icon,
+    label: t_label,
+    onClick: t_on_click,
+    danger: t_danger = false,
+}: CardActionButtonProps): React.ReactElement {
     return (
         <button
             type="button"
-            className={`file-card-action-btn${danger ? " file-card-action-btn--danger" : ""}`}
-            title={label}
-            aria-label={label}
-            onClick={(event) => {
-                event.stopPropagation();
-                onClick();
+            className={`file-card-action-btn${t_danger ? " file-card-action-btn--danger" : ""}`}
+            title={t_label}
+            aria-label={t_label}
+            onClick={(t_event) => {
+                t_event.stopPropagation();
+                t_on_click();
             }}
         >
             <Icon size={11} />
@@ -241,63 +246,63 @@ interface FolderCardProps {
 }
 
 function FolderCard({
-    folder,
-    selected,
-    dragOver,
-    searchQuery,
-    onFolderClick,
-    onFolderDownload,
-    onInfo,
-    onRename,
-    onDelete,
-    onToggleSelection,
-    onMoveItems,
-    onDrop,
-    setDragOverPath,
+    folder: t_folder,
+    selected: t_selected,
+    dragOver: t_drag_over,
+    searchQuery: t_search_query,
+    onFolderClick: t_on_folder_click,
+    onFolderDownload: t_on_folder_download,
+    onInfo: t_on_info,
+    onRename: t_on_rename,
+    onDelete: t_on_delete,
+    onToggleSelection: t_on_toggle_selection,
+    onMoveItems: t_on_move_items,
+    onDrop: t_on_drop,
+    setDragOverPath: t_set_drag_over_path,
 }: FolderCardProps): React.ReactElement {
-    const moveItem = toFolderMoveItem(folder);
-    const canMove = moveItem !== null && onMoveItems !== undefined;
+    const move_item = toFolderMoveItem(t_folder);
+    const can_move = move_item !== null && t_on_move_items !== undefined;
 
     return (
         <div
-            className={`file-card group${selected ? " file-card--selected" : ""}${dragOver ? " file-card--drag-over" : ""}`}
-            draggable={canMove}
-            onClick={() => onFolderClick(folder)}
-            onDragStart={(event) => {
-                if (moveItem && canMove) handleDragStart(event, moveItem);
+            className={`file-card group${t_selected ? " file-card--selected" : ""}${t_drag_over ? " file-card--drag-over" : ""}`}
+            draggable={can_move}
+            onClick={() => t_on_folder_click(t_folder)}
+            onDragStart={(t_event) => {
+                if (move_item && can_move) handleDragStart(t_event, move_item);
             }}
-            onDragOver={(event) => {
-                if (!onMoveItems || folder.id == null) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = "move";
-                setDragOverPath(folder.path);
+            onDragOver={(t_event) => {
+                if (!t_on_move_items || t_folder.id == null) return;
+                t_event.preventDefault();
+                t_event.dataTransfer.dropEffect = "move";
+                t_set_drag_over_path(t_folder.path);
             }}
-            onDragLeave={(event) => {
-                const nextTarget = event.relatedTarget;
-                if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) {
+            onDragLeave={(t_event) => {
+                const next_target = t_event.relatedTarget;
+                if (next_target instanceof Node && t_event.currentTarget.contains(next_target)) {
                     return;
                 }
-                setDragOverPath((currentPath) => (currentPath === folder.path ? null : currentPath));
+                t_set_drag_over_path((t_current_path) => (t_current_path === t_folder.path ? null : t_current_path));
             }}
-            onDragEnd={() => setDragOverPath(null)}
-            onDrop={(event) => onDrop(event, folder)}
+            onDragEnd={() => t_set_drag_over_path(null)}
+            onDrop={(t_event) => t_on_drop(t_event, t_folder)}
         >
             <div className="file-card-top">
                 <div className="file-card-icon-wrap">
                     <Folder
-                        className={folder.token ? "file-grid-icon file-grid-icon--service" : "file-grid-icon file-grid-icon--folder"}
+                        className={t_folder.token ? "file-grid-icon file-grid-icon--service" : "file-grid-icon file-grid-icon--folder"}
                         size={20}
                     />
                 </div>
-                {moveItem && (
+                {move_item && (
                     <div className="file-card-check">
                         <input
                             type="checkbox"
-                            checked={selected}
-                            aria-label={`Select folder ${getFolderLabel(folder)}`}
+                            checked={t_selected}
+                            aria-label={`Select folder ${getFolderLabel(t_folder)}`}
                             className="checkbox-industrial"
-                            onChange={() => onToggleSelection(moveItem)}
-                            onClick={(event) => event.stopPropagation()}
+                            onChange={() => t_on_toggle_selection(move_item)}
+                            onClick={(t_event) => t_event.stopPropagation()}
                         />
                     </div>
                 )}
@@ -305,23 +310,23 @@ function FolderCard({
 
             <div className="file-card-body">
                 <div className="file-card-name">
-                    <Highlight text={getFolderLabel(folder)} query={searchQuery} />
+                    <Highlight text={getFolderLabel(t_folder)} query={t_search_query} />
                 </div>
-                <div className="file-card-type">{folder.token ? "INFRASTRUCTURE" : "DIRECTORY"}</div>
+                <div className="file-card-type">{t_folder.token ? "INFRASTRUCTURE" : "DIRECTORY"}</div>
             </div>
 
-            <div className="file-card-actions" onClick={(event) => event.stopPropagation()}>
-                {folder.id != null && onFolderDownload && (
-                    <CardActionButton icon={Download} label="Download folder" onClick={() => onFolderDownload(folder)} />
+            <div className="file-card-actions" onClick={(t_event) => t_event.stopPropagation()}>
+                {t_folder.id != null && t_on_folder_download && (
+                    <CardActionButton icon={Download} label="Download folder" onClick={() => t_on_folder_download(t_folder)} />
                 )}
-                {folder.id != null && onInfo && (
-                    <CardActionButton icon={Info} label="Folder information" onClick={() => onInfo(folder, "folder")} />
+                {t_folder.id != null && t_on_info && (
+                    <CardActionButton icon={Info} label="Folder information" onClick={() => t_on_info(t_folder, "folder")} />
                 )}
-                {folder.id != null && onRename && (
-                    <CardActionButton icon={Edit3} label="Rename folder" onClick={() => onRename(folder, "folder")} />
+                {t_folder.id != null && t_on_rename && (
+                    <CardActionButton icon={Edit3} label="Rename folder" onClick={() => t_on_rename(t_folder, "folder")} />
                 )}
-                {folder.id != null && onDelete && (
-                    <CardActionButton icon={Trash2} label="Delete folder" danger onClick={() => onDelete(folder, "folder")} />
+                {t_folder.id != null && t_on_delete && (
+                    <CardActionButton icon={Trash2} label="Delete folder" danger onClick={() => t_on_delete(t_folder, "folder")} />
                 )}
             </div>
         </div>
@@ -335,22 +340,22 @@ interface UploadVersionButtonProps {
 
 type UploadStatus = "idle" | "uploading" | "success" | "error";
 
-function UploadVersionButton({ file, onUploadNewVersion }: UploadVersionButtonProps): React.ReactElement {
-    const inputRef = useRef<HTMLInputElement>(null);
+function UploadVersionButton({ file: t_file, onUploadNewVersion: t_on_upload_new_version }: UploadVersionButtonProps): React.ReactElement {
+    const input_ref = useRef<HTMLInputElement>(null);
     const [status, setStatus] = useState<UploadStatus>("idle");
-    const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [error_message, setErrorMessage] = useState<string | null>(null);
 
-    const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
-        const replacementFile = event.currentTarget.files?.[0];
+    const handleFileChange = async (t_event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+        const replacement_file = t_event.currentTarget.files?.[0];
         // Reset so selecting the same local file again triggers onChange.
-        event.currentTarget.value = "";
-        if (!replacementFile) return;
+        t_event.currentTarget.value = "";
+        if (!replacement_file) return;
 
         setStatus("uploading");
         setErrorMessage(null);
 
         try {
-            await onUploadNewVersion(file, replacementFile);
+            await t_on_upload_new_version(t_file, replacement_file);
             setStatus("success");
         } catch (error: unknown) {
             setStatus("error");
@@ -361,11 +366,11 @@ function UploadVersionButton({ file, onUploadNewVersion }: UploadVersionButtonPr
     return (
         <>
             <input
-                ref={inputRef}
+                ref={input_ref}
                 type="file"
                 className="visually-hidden"
                 tabIndex={-1}
-                aria-label={`Choose a replacement file for ${file.name}`}
+                aria-label={`Choose a replacement file for ${t_file.name}`}
                 onChange={handleFileChange}
             />
             <button
@@ -375,9 +380,9 @@ function UploadVersionButton({ file, onUploadNewVersion }: UploadVersionButtonPr
                 aria-label="Upload new version"
                 aria-busy={status === "uploading"}
                 disabled={status === "uploading"}
-                onClick={(event) => {
-                    event.stopPropagation();
-                    inputRef.current?.click();
+                onClick={(t_event) => {
+                    t_event.stopPropagation();
+                    input_ref.current?.click();
                 }}
             >
                 {status === "uploading" ? <Loader2 size={11} className="drive-spin" /> : <History size={11} />}
@@ -385,7 +390,7 @@ function UploadVersionButton({ file, onUploadNewVersion }: UploadVersionButtonPr
             <span className="visually-hidden" role="status" aria-live="polite">
                 {status === "uploading" && "Uploading new version"}
                 {status === "success" && "New version uploaded"}
-                {status === "error" && errorMessage}
+                {status === "error" && error_message}
             </span>
         </>
     );
@@ -397,12 +402,16 @@ interface FileDownloadActionProps {
     onDownloadDecompressed?: (file: DriveFile) => void;
 }
 
-function FileDownloadAction({ file, onFileClick, onDownloadDecompressed }: FileDownloadActionProps): React.ReactElement | null {
-    const isZstdFile = file.name.toLowerCase().endsWith(".zst");
-    if (!isZstdFile || !onDownloadDecompressed) return null;
+function FileDownloadAction({
+    file: t_file,
+    onFileClick: t_on_file_click,
+    onDownloadDecompressed: t_on_download_decompressed,
+}: FileDownloadActionProps): React.ReactElement | null {
+    const is_zstd_file = t_file.name.toLowerCase().endsWith(".zst");
+    if (!is_zstd_file || !t_on_download_decompressed) return null;
 
     return (
-        <div onClick={(event) => event.stopPropagation()}>
+        <div onClick={(t_event) => t_event.stopPropagation()}>
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                     <button type="button" className="file-card-action-btn" title="Download options" aria-label="Download options">
@@ -412,11 +421,14 @@ function FileDownloadAction({ file, onFileClick, onDownloadDecompressed }: FileD
                 <DropdownMenuContent align="end" className="w-48 bg-popover border-border text-popover-foreground shadow-xl">
                     <DropdownMenuItem
                         className="cursor-pointer hover:bg-white/10 focus:bg-white/10 py-2"
-                        onClick={() => onDownloadDecompressed(file)}
+                        onClick={() => t_on_download_decompressed(t_file)}
                     >
                         Download Decompressed
                     </DropdownMenuItem>
-                    <DropdownMenuItem className="cursor-pointer hover:bg-white/10 focus:bg-white/10 py-2" onClick={() => onFileClick(file)}>
+                    <DropdownMenuItem
+                        className="cursor-pointer hover:bg-white/10 focus:bg-white/10 py-2"
+                        onClick={() => t_on_file_click(t_file)}
+                    >
                         Download Original (.zst)
                     </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -442,54 +454,54 @@ interface FileCardProps {
 }
 
 function FileCard({
-    file,
-    selected,
-    searchQuery,
-    onFileClick,
-    onPreview,
-    onInfo,
-    onRename,
-    onDelete,
-    onToggleSelection,
-    onDownloadDecompressed,
-    onUploadNewVersion,
-    onIndexFile,
-    onDragStart,
+    file: t_file,
+    selected: t_selected,
+    searchQuery: t_search_query,
+    onFileClick: t_on_file_click,
+    onPreview: t_on_preview,
+    onInfo: t_on_info,
+    onRename: t_on_rename,
+    onDelete: t_on_delete,
+    onToggleSelection: t_on_toggle_selection,
+    onDownloadDecompressed: t_on_download_decompressed,
+    onUploadNewVersion: t_on_upload_new_version,
+    onIndexFile: t_on_index_file,
+    onDragStart: t_on_drag_start,
 }: FileCardProps): React.ReactElement {
-    const moveItem = toFileMoveItem(file);
+    const move_item = toFileMoveItem(t_file);
 
     return (
         <div
-            className={`file-card group${selected ? " file-card--selected" : ""}`}
+            className={`file-card group${t_selected ? " file-card--selected" : ""}`}
             draggable
-            onDragStart={(event) => onDragStart(event, file)}
-            onClick={() => onFileClick(file)}
+            onDragStart={(t_event) => t_on_drag_start(t_event, t_file)}
+            onClick={() => t_on_file_click(t_file)}
         >
             <div className="file-card-top">
-                <div className="file-card-icon-wrap">{getFileIcon(file.extension)}</div>
+                <div className="file-card-icon-wrap">{getFileIcon(t_file.extension)}</div>
                 <div className="file-card-check">
                     <input
                         type="checkbox"
-                        checked={selected}
-                        aria-label={`Select file ${file.name}`}
+                        checked={t_selected}
+                        aria-label={`Select file ${t_file.name}`}
                         className="checkbox-industrial"
-                        onChange={() => onToggleSelection(moveItem)}
-                        onClick={(event) => event.stopPropagation()}
+                        onChange={() => t_on_toggle_selection(move_item)}
+                        onClick={(t_event) => t_event.stopPropagation()}
                     />
                 </div>
             </div>
 
             <div className="file-card-body">
                 <div className="file-card-name">
-                    <Highlight text={file.name} query={searchQuery} />
+                    <Highlight text={t_file.name} query={t_search_query} />
                 </div>
                 <div className="file-card-meta">
-                    <span className="file-card-type">{file.extension || "DATA"}</span>
-                    <span className="file-card-size">{formatFileSize(file.size)}</span>
-                    {file.is_encrypted && (
+                    <span className="file-card-type">{t_file.extension || "DATA"}</span>
+                    <span className="file-card-size">{formatFileSize(t_file.size)}</span>
+                    {t_file.is_encrypted && (
                         <span
                             className="inline-flex items-center gap-0.5 text-[9px] font-mono text-amber-500 font-semibold"
-                            title={`Encrypted (Key: ${file.key_id || "AES-256-GCM"})`}
+                            title={`Encrypted (Key: ${t_file.key_id || "AES-256-GCM"})`}
                         >
                             <Lock size={10} className="stroke-[2.5]" />
                             <span>ENC</span>
@@ -498,113 +510,113 @@ function FileCard({
                 </div>
             </div>
 
-            <div className="file-card-actions" onClick={(event) => event.stopPropagation()}>
-                {onPreview && <CardActionButton icon={Eye} label="Preview file" onClick={() => onPreview(file)} />}
-                {onInfo && <CardActionButton icon={Info} label="File information" onClick={() => onInfo(file, "file")} />}
-                {onRename && <CardActionButton icon={Edit3} label="Rename file" onClick={() => onRename(file, "file")} />}
-                {onUploadNewVersion && <UploadVersionButton file={file} onUploadNewVersion={onUploadNewVersion} />}
-                {onIndexFile && <CardActionButton icon={DatabaseZap} label="Index file" onClick={() => onIndexFile(file)} />}
-                <FileDownloadAction file={file} onFileClick={onFileClick} onDownloadDecompressed={onDownloadDecompressed} />
-                {onDelete && <CardActionButton icon={Trash2} label="Delete file" danger onClick={() => onDelete(file, "file")} />}
+            <div className="file-card-actions" onClick={(t_event) => t_event.stopPropagation()}>
+                {t_on_preview && <CardActionButton icon={Eye} label="Preview file" onClick={() => t_on_preview(t_file)} />}
+                {t_on_info && <CardActionButton icon={Info} label="File information" onClick={() => t_on_info(t_file, "file")} />}
+                {t_on_rename && <CardActionButton icon={Edit3} label="Rename file" onClick={() => t_on_rename(t_file, "file")} />}
+                {t_on_upload_new_version && <UploadVersionButton file={t_file} onUploadNewVersion={t_on_upload_new_version} />}
+                {t_on_index_file && <CardActionButton icon={DatabaseZap} label="Index file" onClick={() => t_on_index_file(t_file)} />}
+                <FileDownloadAction file={t_file} onFileClick={t_on_file_click} onDownloadDecompressed={t_on_download_decompressed} />
+                {t_on_delete && <CardActionButton icon={Trash2} label="Delete file" danger onClick={() => t_on_delete(t_file, "file")} />}
             </div>
         </div>
     );
 }
 
 export function FileGrid({
-    folders,
-    files,
-    onFolderClick,
-    onFolderDownload,
-    onFileClick,
-    onDownloadDecompressed,
-    onPreview,
-    onDelete,
-    onRename,
-    onInfo,
-    isSelected,
-    onToggleSelection,
-    onMoveItems,
-    onUploadNewVersion,
-    onIndexFile,
-    searchQuery = "",
+    folders: t_folders,
+    files: t_files,
+    onFolderClick: t_on_folder_click,
+    onFolderDownload: t_on_folder_download,
+    onFileClick: t_on_file_click,
+    onDownloadDecompressed: t_on_download_decompressed,
+    onPreview: t_on_preview,
+    onDelete: t_on_delete,
+    onRename: t_on_rename,
+    onInfo: t_on_info,
+    isSelected: t_is_selected,
+    onToggleSelection: t_on_toggle_selection,
+    onMoveItems: t_on_move_items,
+    onUploadNewVersion: t_on_upload_new_version,
+    onIndexFile: t_on_index_file,
+    searchQuery: t_search_query = "",
 }: FileGridProps): React.ReactElement {
-    const [dragOverPath, setDragOverPath] = useState<DriveFolder["path"] | null>(null);
+    const [drag_over_path, setDragOverPath] = useState<DriveFolder["path"] | null>(null);
 
-    const handleDrop = (event: React.DragEvent<HTMLDivElement>, targetFolder: DriveFolder): void => {
-        event.preventDefault();
+    const handleDrop = (t_event: React.DragEvent<HTMLDivElement>, t_target_folder: DriveFolder): void => {
+        t_event.preventDefault();
         setDragOverPath(null);
 
-        if (!onMoveItems || targetFolder.id == null) return;
+        if (!t_on_move_items || t_target_folder.id == null) return;
 
-        const serializedItem = event.dataTransfer.getData("application/json");
-        if (!serializedItem) return;
+        const serialized_item = t_event.dataTransfer.getData("application/json");
+        if (!serialized_item) return;
 
-        let draggedItem: unknown;
+        let dragged_item: unknown;
         try {
-            draggedItem = JSON.parse(serializedItem) as unknown;
+            dragged_item = JSON.parse(serialized_item) as unknown;
         } catch {
             return;
         }
 
-        if (!isDriveMoveItem(draggedItem)) return;
-        if (draggedItem.type === "folder" && draggedItem.id === targetFolder.id) {
+        if (!isDriveMoveItem(dragged_item)) return;
+        if (dragged_item.type === "folder" && dragged_item.id === t_target_folder.id) {
             return;
         }
 
-        onMoveItems([draggedItem], targetFolder.id);
+        t_on_move_items([dragged_item], t_target_folder.id);
     };
 
-    const hasItems = folders.length > 0 || files.length > 0;
-    if (!hasItems) {
+    const has_items = t_folders.length > 0 || t_files.length > 0;
+    if (!has_items) {
         return <FileGridEmptyState />;
     }
 
     return (
         <div className="grid-industrial-drive">
-            {folders.map((folder) => {
-                const moveItem = toFolderMoveItem(folder);
-                const selected = moveItem ? isSelected(moveItem) : false;
+            {t_folders.map((t_folder) => {
+                const move_item = toFolderMoveItem(t_folder);
+                const selected = move_item ? t_is_selected(move_item) : false;
 
                 return (
                     <FolderCard
-                        key={folder.path}
-                        folder={folder}
+                        key={t_folder.path}
+                        folder={t_folder}
                         selected={selected}
-                        dragOver={dragOverPath === folder.path}
-                        searchQuery={searchQuery}
-                        onFolderClick={onFolderClick}
-                        onFolderDownload={onFolderDownload}
-                        onInfo={onInfo}
-                        onRename={onRename}
-                        onDelete={onDelete}
-                        onToggleSelection={onToggleSelection}
-                        onMoveItems={onMoveItems}
+                        dragOver={drag_over_path === t_folder.path}
+                        searchQuery={t_search_query}
+                        onFolderClick={t_on_folder_click}
+                        onFolderDownload={t_on_folder_download}
+                        onInfo={t_on_info}
+                        onRename={t_on_rename}
+                        onDelete={t_on_delete}
+                        onToggleSelection={t_on_toggle_selection}
+                        onMoveItems={t_on_move_items}
                         onDrop={handleDrop}
                         setDragOverPath={setDragOverPath}
                     />
                 );
             })}
 
-            {files.map((file) => {
-                const moveItem = toFileMoveItem(file);
+            {t_files.map((t_file) => {
+                const move_item = toFileMoveItem(t_file);
                 return (
                     <FileCard
-                        key={file.id}
-                        file={file}
-                        selected={isSelected(moveItem)}
-                        searchQuery={searchQuery}
-                        onFileClick={onFileClick}
-                        onPreview={onPreview}
-                        onInfo={onInfo}
-                        onRename={onRename}
-                        onDelete={onDelete}
-                        onToggleSelection={onToggleSelection}
-                        onDownloadDecompressed={onDownloadDecompressed}
-                        onUploadNewVersion={onUploadNewVersion}
-                        onIndexFile={onIndexFile}
-                        onDragStart={(event, draggedFile) => {
-                            handleDragStart(event, toFileMoveItem(draggedFile));
+                        key={t_file.id}
+                        file={t_file}
+                        selected={t_is_selected(move_item)}
+                        searchQuery={t_search_query}
+                        onFileClick={t_on_file_click}
+                        onPreview={t_on_preview}
+                        onInfo={t_on_info}
+                        onRename={t_on_rename}
+                        onDelete={t_on_delete}
+                        onToggleSelection={t_on_toggle_selection}
+                        onDownloadDecompressed={t_on_download_decompressed}
+                        onUploadNewVersion={t_on_upload_new_version}
+                        onIndexFile={t_on_index_file}
+                        onDragStart={(t_event, t_dragged_file) => {
+                            handleDragStart(t_event, toFileMoveItem(t_dragged_file));
                         }}
                     />
                 );

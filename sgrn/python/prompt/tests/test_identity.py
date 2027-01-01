@@ -6,9 +6,9 @@ from sgrn_prompt.config import Settings
 from sgrn_prompt.identity import IdentityResolver
 
 
-def _resolver(upstream, **kw):
+def _resolver(t_upstream, **kw):
     s = Settings(identity_provider="datastore", datastore_url="http://ds", **kw)
-    return IdentityResolver(s, httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
+    return IdentityResolver(s, httpx.AsyncClient(transport=httpx.MockTransport(t_upstream)))
 
 
 async def test_introspect_ok_and_cached(upstream):

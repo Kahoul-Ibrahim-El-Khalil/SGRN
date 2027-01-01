@@ -7,179 +7,179 @@ import { isError } from "@sgrn/types";
 import type { DriveListing, DriveMoveItem } from "@/pages/drive/types";
 import { uploadDriveFileVersion } from "@/pages/drive/versioning";
 
-export function getDriveItemKey(item: DriveMoveItem) {
-    return `${item.type}:${item.id}`;
+export function getDriveItemKey(t_item: DriveMoveItem) {
+    return `${t_item.type}:${t_item.id}`;
 }
 
 export function useDriveActions(
-    currentPath: string,
-    currentScope: StorageScope,
-    onRefresh: () => void,
-    onClearSelection: () => void,
-    showEvent: ReturnType<typeof useEvent>["showEvent"],
-    listing?: DriveListing | null,
-    onDownloadFile?: (file: DriveFile) => void | Promise<void>,
-    encryptUploads: boolean = false,
+    t_current_path: string,
+    t_current_scope: StorageScope,
+    t_on_refresh: () => void,
+    t_on_clear_selection: () => void,
+    t_show_event: ReturnType<typeof useEvent>["showEvent"],
+    t_listing?: DriveListing | null,
+    t_on_download_file?: (file: DriveFile) => void | Promise<void>,
+    t_encrypt_uploads: boolean = false,
 ) {
-    const [newFolder, setNewFolder] = useState<{ show: boolean; name: string; creating: boolean }>({
+    const [new_folder, setNewFolder] = useState<{ show: boolean; name: string; creating: boolean }>({
         show: false,
         name: "",
         creating: false,
     });
-    const [renamingItem, setRenamingItem] = useState<{ id: number; type: "file" | "folder"; name: string } | null>(null);
-    const [infoItem, setInfoItem] = useState<DriveFolder | DriveFile | null>(null);
-    const newFolderInputRef = useRef<HTMLInputElement>(null);
+    const [renaming_item, setRenamingItem] = useState<{ id: number; type: "file" | "folder"; name: string } | null>(null);
+    const [info_item, setInfoItem] = useState<DriveFolder | DriveFile | null>(null);
+    const new_folder_input_ref = useRef<HTMLInputElement>(null);
 
     // Auto-focus the field without leaving a timer alive after the prompt closes.
     useEffect(() => {
-        if (!newFolder.show) return;
-        const timer = window.setTimeout(() => newFolderInputRef.current?.focus(), 50);
+        if (!new_folder.show) return;
+        const timer = window.setTimeout(() => new_folder_input_ref.current?.focus(), 50);
         return () => window.clearTimeout(timer);
-    }, [newFolder.show]);
+    }, [new_folder.show]);
 
     const openNewFolder = useCallback(() => {
-        const canWrite = listing?.capabilities?.can_write !== false;
+        const canWrite = t_listing?.capabilities?.can_write !== false;
         if (!canWrite) {
-            showEvent("error", "Write permission denied in this workspace");
+            t_show_event("error", "Write permission denied in this workspace");
             return;
         }
         setNewFolder({ show: true, name: "", creating: false });
-    }, [listing, showEvent]);
+    }, [t_listing, t_show_event]);
 
     const submitNewFolder = useCallback(async () => {
-        const canWrite = listing?.capabilities?.can_write !== false;
+        const canWrite = t_listing?.capabilities?.can_write !== false;
         if (!canWrite) {
-            showEvent("error", "Write permission denied in this workspace");
+            t_show_event("error", "Write permission denied in this workspace");
             return;
         }
 
-        const name = newFolder.name.trim();
+        const name = new_folder.name.trim();
         if (!name) return;
         if (name.includes("/") || name === "." || name === "..") {
-            showEvent("error", "Invalid folder name");
+            t_show_event("error", "Invalid folder name");
             return;
         }
 
-        const fullPath = currentPath === "/" ? `/${name}` : `${currentPath}/${name}`;
-        setNewFolder((prev) => ({ ...prev, creating: true }));
+        const full_path = t_current_path === "/" ? `/${name}` : `${t_current_path}/${name}`;
+        setNewFolder((t_prev) => ({ ...t_prev, creating: true }));
         try {
-            const result = await createDirectory(fullPath, currentScope);
+            const result = await createDirectory(full_path, t_current_scope);
             if (isError(result)) {
-                showEvent("error", result.error);
+                t_show_event("error", result.error);
                 return;
             }
 
-            showEvent("success", `Folder "${name}" created`);
+            t_show_event("success", `Folder "${name}" created`);
             setNewFolder({ show: false, name: "", creating: false });
-            onRefresh();
-            onClearSelection();
+            t_on_refresh();
+            t_on_clear_selection();
         } catch (error: unknown) {
-            showEvent("error", `Failed to create folder: ${error instanceof Error ? error.message : String(error)}`);
+            t_show_event("error", `Failed to create folder: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
-            setNewFolder((prev) => ({ ...prev, creating: false }));
+            setNewFolder((t_prev) => ({ ...t_prev, creating: false }));
         }
-    }, [newFolder.name, currentPath, currentScope, showEvent, onRefresh, onClearSelection, listing]);
+    }, [new_folder.name, t_current_path, t_current_scope, t_show_event, t_on_refresh, t_on_clear_selection, t_listing]);
 
     const handleDelete = useCallback(
-        async (item: DriveFolder | DriveFile, type: "file" | "folder") => {
-            const canDelete = listing?.capabilities?.can_delete !== false;
+        async (t_item: DriveFolder | DriveFile, t_type: "file" | "folder") => {
+            const canDelete = t_listing?.capabilities?.can_delete !== false;
             if (!canDelete) {
-                showEvent("error", "Delete permission denied in this workspace");
+                t_show_event("error", "Delete permission denied in this workspace");
                 return;
             }
 
-            const id = item.id;
+            const id = t_item.id;
             if (id == null) {
-                showEvent("error", "Cannot delete virtual folders");
+                t_show_event("error", "Cannot delete virtual folders");
                 return;
             }
-            if (!confirm(`Are you sure you want to delete this ${type}?`)) return;
+            if (!confirm(`Are you sure you want to delete this ${t_type}?`)) return;
 
-            showEvent("info", `Deleting ${item.name}...`);
-            const result = await deleteDriveItem(id, type, currentScope);
-            if (isError(result)) showEvent("error", result.error);
+            t_show_event("info", `Deleting ${t_item.name}...`);
+            const result = await deleteDriveItem(id, t_type, t_current_scope);
+            if (isError(result)) t_show_event("error", result.error);
             else {
-                showEvent("success", `${item.name} deleted`);
-                onRefresh();
-                onClearSelection();
+                t_show_event("success", `${t_item.name} deleted`);
+                t_on_refresh();
+                t_on_clear_selection();
             }
         },
-        [currentScope, showEvent, onRefresh, onClearSelection, listing],
+        [t_current_scope, t_show_event, t_on_refresh, t_on_clear_selection, t_listing],
     );
 
     const handleBulkDelete = useCallback(
-        async (selectedItems: DriveMoveItem[]) => {
-            const canDelete = listing?.capabilities?.can_delete !== false;
+        async (t_selected_items: DriveMoveItem[]) => {
+            const canDelete = t_listing?.capabilities?.can_delete !== false;
             if (!canDelete) {
-                showEvent("error", "Delete permission denied in this workspace");
+                t_show_event("error", "Delete permission denied in this workspace");
                 return;
             }
 
-            if (!selectedItems.length) return;
-            if (!confirm(`Are you sure you want to delete ${selectedItems.length} items?`)) return;
+            if (!t_selected_items.length) return;
+            if (!confirm(`Are you sure you want to delete ${t_selected_items.length} items?`)) return;
 
-            const items = selectedItems.map(({ id, type }) => ({ id, type }));
-            const result = await bulkAction("delete", items, undefined, currentScope);
+            const items = t_selected_items.map(({ id: t_id, type: t_type }) => ({ id: t_id, type: t_type }));
+            const result = await bulkAction("delete", items, undefined, t_current_scope);
 
             if (isError(result)) {
-                showEvent("error", result.error);
+                t_show_event("error", result.error);
             } else {
-                showEvent("success", `Processed ${result.data.success_count} of ${result.data.total} items`);
-                onClearSelection();
-                onRefresh();
+                t_show_event("success", `Processed ${result.data.success_count} of ${result.data.total} items`);
+                t_on_clear_selection();
+                t_on_refresh();
             }
         },
-        [currentScope, showEvent, onRefresh, onClearSelection, listing],
+        [t_current_scope, t_show_event, t_on_refresh, t_on_clear_selection, t_listing],
     );
 
     const handleRenameConfirm = useCallback(
-        async (newName: string): Promise<boolean> => {
-            const canWrite = listing?.capabilities?.can_write !== false;
+        async (t_new_name: string): Promise<boolean> => {
+            const canWrite = t_listing?.capabilities?.can_write !== false;
             if (!canWrite) {
-                showEvent("error", "Rename permission denied in this workspace");
+                t_show_event("error", "Rename permission denied in this workspace");
                 return false;
             }
 
-            if (!renamingItem) return false;
-            const result = await renameItem(renamingItem.id, renamingItem.type, newName, currentScope);
+            if (!renaming_item) return false;
+            const result = await renameItem(renaming_item.id, renaming_item.type, t_new_name, t_current_scope);
             if (isError(result)) {
-                showEvent("error", result.error);
+                t_show_event("error", result.error);
                 return false;
             }
-            showEvent("success", "Item renamed successfully");
-            onRefresh();
+            t_show_event("success", "Item renamed successfully");
+            t_on_refresh();
             return true;
         },
-        [renamingItem, currentScope, showEvent, onRefresh, listing],
+        [renaming_item, t_current_scope, t_show_event, t_on_refresh, t_listing],
     );
 
     const handleFileClick = useCallback(
-        async (file: DriveFile) => {
+        async (t_file: DriveFile) => {
             try {
-                if (onDownloadFile) {
-                    await onDownloadFile(file);
+                if (t_on_download_file) {
+                    await t_on_download_file(t_file);
                     return;
                 }
 
-                showEvent("info", `Downloading ${file.name}...`);
-                const result = await downloadDriveFile(file.path, file.name, currentScope);
-                if (isError(result)) showEvent("error", result.error);
-                else showEvent("success", `${file.name} downloaded successfully`);
+                t_show_event("info", `Downloading ${t_file.name}...`);
+                const result = await downloadDriveFile(t_file.path, t_file.name, t_current_scope);
+                if (isError(result)) t_show_event("error", result.error);
+                else t_show_event("success", `${t_file.name} downloaded successfully`);
             } catch (error: unknown) {
-                showEvent("error", `Download failed: ${error instanceof Error ? error.message : String(error)}`);
+                t_show_event("error", `Download failed: ${error instanceof Error ? error.message : String(error)}`);
             }
         },
-        [showEvent, currentScope, onDownloadFile],
+        [t_show_event, t_current_scope, t_on_download_file],
     );
 
     const handleFileDownloadDecompressed = useCallback(
-        async (file: DriveFile) => {
-            showEvent("info", `Decompressing & downloading ${file.name}...`);
+        async (t_file: DriveFile) => {
+            t_show_event("info", `Decompressing & downloading ${t_file.name}...`);
             try {
-                const { fetchDriveFileContent } = await import("@/pages/drive/api");
-                const result = await fetchDriveFileContent(file.path, currentScope);
+                const { fetchDriveFileContent: fetch_drive_file_content } = await import("@/pages/drive/api");
+                const result = await fetch_drive_file_content(t_file.path, t_current_scope);
                 if (isError(result)) {
-                    showEvent("error", result.error);
+                    t_show_event("error", result.error);
                     return;
                 }
 
@@ -190,190 +190,197 @@ export function useDriveActions(
                 const url = URL.createObjectURL(blob);
                 const anchor = document.createElement("a");
                 anchor.href = url;
-                const newName = file.name.toLowerCase().endsWith(".zst") ? file.name.slice(0, -4) : file.name;
-                anchor.download = newName;
+                const new_name = t_file.name.toLowerCase().endsWith(".zst") ? t_file.name.slice(0, -4) : t_file.name;
+                anchor.download = new_name;
                 document.body.appendChild(anchor);
                 anchor.click();
                 document.body.removeChild(anchor);
                 window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                showEvent("success", `${newName} decompressed successfully`);
+                t_show_event("success", `${new_name} decompressed successfully`);
             } catch (error: unknown) {
-                showEvent("error", `Failed to decompress ${file.name}: ${error instanceof Error ? error.message : String(error)}`);
+                t_show_event("error", `Failed to decompress ${t_file.name}: ${error instanceof Error ? error.message : String(error)}`);
             }
         },
-        [showEvent, currentScope],
+        [t_show_event, t_current_scope],
     );
 
     const handleFolderDownload = useCallback(
-        async (folder: DriveFolder) => {
-            showEvent("info", `Preparing to download folder ${folder.name}...`);
+        async (t_folder: DriveFolder) => {
+            t_show_event("info", `Preparing to download folder ${t_folder.name}...`);
 
             try {
                 const JSZip = (await import("jszip")).default;
-                const { fetchDriveFileContent, listDirectory } = await import("@/pages/drive/api");
+                const { fetchDriveFileContent: fetch_drive_file_content, listDirectory: list_directory } =
+                    await import("@/pages/drive/api");
 
                 const zip = new JSZip();
-                let downloadedFiles = 0;
+                let downloaded_files = 0;
 
                 type ZipFolder = InstanceType<typeof import("jszip")>;
-                const processFolder = async (path: string, currentZipFolder: ZipFolder): Promise<void> => {
+                const processFolder = async (t_path: string, t_current_zip_folder: ZipFolder): Promise<void> => {
                     let page = 1;
-                    let hasMore = true;
-                    while (hasMore) {
-                        const result = await listDirectory(path, currentScope, page, 100);
-                        if (isError(result)) throw new Error(`Failed to list ${path}: ${result.error}`);
-                        const directoryListing = result.data;
+                    let has_more = true;
+                    while (has_more) {
+                        const result = await list_directory(t_path, t_current_scope, page, 100);
+                        if (isError(result)) throw new Error(`Failed to list ${t_path}: ${result.error}`);
+                        const directory_listing = result.data;
 
                         // Process files
-                        for (const file of directoryListing.files) {
-                            showEvent("info", `Downloading ${file.name}...`);
+                        for (const file of directory_listing.files) {
+                            t_show_event("info", `Downloading ${file.name}...`);
 
-                            const fileRes = await fetchDriveFileContent(file.path, currentScope);
-                            if (isError(fileRes)) throw new Error(`Failed to download ${file.path}: ${fileRes.error}`);
+                            const file_res = await fetch_drive_file_content(file.path, t_current_scope);
+                            if (isError(file_res)) throw new Error(`Failed to download ${file.path}: ${file_res.error}`);
                             {
-                                const buffer = fileRes.data;
+                                const buffer = file_res.data;
                                 const view = new Uint8Array(buffer);
 
-                                let isZstd = file.name.toLowerCase().endsWith(".zst");
+                                let is_zstd = file.name.toLowerCase().endsWith(".zst");
                                 if (
-                                    !isZstd &&
+                                    !is_zstd &&
                                     view.length >= 4 &&
                                     view[0] === 0x28 &&
                                     view[1] === 0xb5 &&
                                     view[2] === 0x2f &&
                                     view[3] === 0xfd
                                 ) {
-                                    isZstd = true;
+                                    is_zstd = true;
                                 }
 
-                                let dataToSave: Uint8Array | ArrayBuffer = buffer;
-                                let fileName = file.name;
+                                let data_to_save: Uint8Array | ArrayBuffer = buffer;
+                                let file_name = file.name;
 
-                                if (isZstd) {
+                                if (is_zstd) {
                                     try {
                                         const { decompress } = await import("fzstd");
                                         const decompressed = decompress(view).slice();
-                                        dataToSave = decompressed;
-                                        if (fileName.toLowerCase().endsWith(".zst")) {
-                                            fileName = fileName.slice(0, -4);
+                                        data_to_save = decompressed;
+                                        if (file_name.toLowerCase().endsWith(".zst")) {
+                                            file_name = file_name.slice(0, -4);
                                         }
                                     } catch (error: unknown) {
                                         // Preserve the original compressed file rather than writing corrupt bytes under an uncompressed name.
-                                        showEvent(
+                                        t_show_event(
                                             "info",
                                             `Could not decompress ${file.name}; adding the original .zst file to the archive.`,
                                         );
                                     }
                                 }
 
-                                currentZipFolder.file(fileName, dataToSave);
-                                downloadedFiles++;
+                                t_current_zip_folder.file(file_name, data_to_save);
+                                downloaded_files++;
                             }
                         }
 
                         // Process subfolders sequentially to avoid swamping the server
-                        for (const sub of directoryListing.folders) {
+                        for (const sub of directory_listing.folders) {
                             if (sub.token) continue; // Skip virtual infrastructure folders if they exist
-                            const subFolderZip = currentZipFolder.folder(sub.name);
-                            if (subFolderZip) await processFolder(sub.path, subFolderZip);
+                            const sub_folder_zip = t_current_zip_folder.folder(sub.name);
+                            if (sub_folder_zip) await processFolder(sub.path, sub_folder_zip);
                         }
 
-                        hasMore = page < directoryListing.total_pages;
+                        has_more = page < directory_listing.total_pages;
                         page++;
                     }
                 };
 
-                const rootZipFolder = zip.folder(folder.name);
-                if (!rootZipFolder) throw new Error("Unable to create the ZIP root folder.");
-                await processFolder(folder.path, rootZipFolder);
+                const root_zip_folder = zip.folder(t_folder.name);
+                if (!root_zip_folder) throw new Error("Unable to create the ZIP root folder.");
+                await processFolder(t_folder.path, root_zip_folder);
 
-                if (downloadedFiles === 0) {
-                    showEvent("info", "Folder is empty.");
+                if (downloaded_files === 0) {
+                    t_show_event("info", "Folder is empty.");
                     return;
                 }
 
-                showEvent("info", `Zipping ${downloadedFiles} files...`);
+                t_show_event("info", `Zipping ${downloaded_files} files...`);
                 const blob = await zip.generateAsync({ type: "blob" });
 
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
                 a.href = url;
-                a.download = `${folder.name}.zip`;
+                a.download = `${t_folder.name}.zip`;
                 document.body.appendChild(a);
                 a.click();
                 document.body.removeChild(a);
                 window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                showEvent("success", `Downloaded ${folder.name}.zip`);
+                t_show_event("success", `Downloaded ${t_folder.name}.zip`);
             } catch (err: unknown) {
-                showEvent("error", `Error creating zip: ${err instanceof Error ? err.message : String(err)}`);
+                t_show_event("error", `Error creating zip: ${err instanceof Error ? err.message : String(err)}`);
             }
         },
-        [showEvent, currentScope],
+        [t_show_event, t_current_scope],
     );
 
     const handleMoveItems = useCallback(
-        async (items: DriveMoveItem[], targetId: number) => {
-            if (!items.length) return;
-            if (listing?.capabilities?.can_write === false) {
-                showEvent("error", "Write permission denied in this workspace");
+        async (t_items: DriveMoveItem[], t_target_id: number) => {
+            if (!t_items.length) return;
+            if (t_listing?.capabilities?.can_write === false) {
+                t_show_event("error", "Write permission denied in this workspace");
                 return;
             }
-            if (!Number.isSafeInteger(targetId) || targetId <= 0) {
-                showEvent("error", "The target folder is invalid");
+            if (!Number.isSafeInteger(t_target_id) || t_target_id <= 0) {
+                t_show_event("error", "The target folder is invalid");
                 return;
             }
-            showEvent("info", `Moving ${items.length} item${items.length > 1 ? "s" : ""}...`);
+            t_show_event("info", `Moving ${t_items.length} item${t_items.length > 1 ? "s" : ""}...`);
 
             const result = await bulkAction(
                 "move",
-                items.map((i) => ({ id: i.id, type: i.type })),
-                targetId,
-                currentScope,
+                t_items.map((t_i) => ({ id: t_i.id, type: t_i.type })),
+                t_target_id,
+                t_current_scope,
             );
 
             if (isError(result)) {
-                showEvent("error", result.error);
+                t_show_event("error", result.error);
             } else {
-                showEvent("success", `Moved ${result.data.success_count} of ${result.data.total} items`);
-                onRefresh();
-                onClearSelection();
+                t_show_event("success", `Moved ${result.data.success_count} of ${result.data.total} items`);
+                t_on_refresh();
+                t_on_clear_selection();
             }
         },
-        [currentScope, showEvent, onRefresh, onClearSelection, listing],
+        [t_current_scope, t_show_event, t_on_refresh, t_on_clear_selection, t_listing],
     );
 
     const handleUploadNewVersion = useCallback<UploadNewVersionHandler>(
-        async (existingFile, replacementFile, onProgress) => {
-            const canWrite = listing?.capabilities?.can_write !== false;
+        async (t_existing_file, t_replacement_file, t_on_progress) => {
+            const canWrite = t_listing?.capabilities?.can_write !== false;
             if (!canWrite) {
                 const message = "Write permission denied in this workspace";
-                showEvent("error", message);
+                t_show_event("error", message);
                 throw new Error(message);
             }
 
-            showEvent("info", `Uploading a new version of ${existingFile.name}...`);
-            const result = await uploadDriveFileVersion(existingFile, replacementFile, currentScope, onProgress, encryptUploads);
+            t_show_event("info", `Uploading a new version of ${t_existing_file.name}...`);
+            const result = await uploadDriveFileVersion(
+                t_existing_file,
+                t_replacement_file,
+                t_current_scope,
+                t_on_progress,
+                t_encrypt_uploads,
+            );
             if (isError(result)) {
-                showEvent("error", result.error);
+                t_show_event("error", result.error);
                 throw new Error(result.error);
             }
 
-            const encrypted = result.data.is_encrypted ?? (encryptUploads || existingFile.is_encrypted);
-            showEvent(
+            const encrypted = result.data.is_encrypted ?? (t_encrypt_uploads || t_existing_file.is_encrypted);
+            t_show_event(
                 "success",
-                `New version of ${existingFile.name} uploaded successfully${encrypted ? " (AES-256-GCM encrypted)" : ""}.`,
+                `New version of ${t_existing_file.name} uploaded successfully${encrypted ? " (AES-256-GCM encrypted)" : ""}.`,
             );
-            onRefresh();
+            t_on_refresh();
         },
-        [currentScope, encryptUploads, listing, onRefresh, showEvent],
+        [t_current_scope, t_encrypt_uploads, t_listing, t_on_refresh, t_show_event],
     );
 
     return {
-        newFolder,
+        newFolder: new_folder,
         setNewFolder,
-        newFolderInputRef,
-        renamingItem,
-        infoItem,
+        newFolderInputRef: new_folder_input_ref,
+        renamingItem: renaming_item,
+        infoItem: info_item,
         setRenamingItem,
         setInfoItem,
         openNewFolder,

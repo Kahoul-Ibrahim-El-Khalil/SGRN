@@ -6,20 +6,20 @@
 
 export const DOMAIN_PATH_PREFIX = "/domains/";
 
-export function toDisplayDrivePath(p: string | null | undefined): string {
-    if (!p) return "";
-    return p.startsWith(DOMAIN_PATH_PREFIX) ? "@" + p.slice(DOMAIN_PATH_PREFIX.length) : p;
+export function toDisplayDrivePath(t_p: string | null | undefined): string {
+    if (!t_p) return "";
+    return t_p.startsWith(DOMAIN_PATH_PREFIX) ? "@" + t_p.slice(DOMAIN_PATH_PREFIX.length) : t_p;
 }
 
 /** Extracts the domain segment of a canonical path, "" if not domain-scoped. */
-export function domainOfPath(p: string | null | undefined): string {
-    if (!p || !p.startsWith(DOMAIN_PATH_PREFIX)) return "";
-    const rest = p.slice(DOMAIN_PATH_PREFIX.length);
+export function domainOfPath(t_p: string | null | undefined): string {
+    if (!t_p || !t_p.startsWith(DOMAIN_PATH_PREFIX)) return "";
+    const rest = t_p.slice(DOMAIN_PATH_PREFIX.length);
     return rest.slice(0, Math.max(0, rest.indexOf("/")));
 }
 
 /** "@acme" when the path lives inside the /domains/<name> namespace, else null. */
-export function domainDisplaySegment(p: string | null | undefined): { name: string; path: string } | null {
-    const domain = domainOfPath(p);
+export function domainDisplaySegment(t_p: string | null | undefined): { name: string; path: string } | null {
+    const domain = domainOfPath(t_p);
     return domain ? { name: "@" + domain, path: DOMAIN_PATH_PREFIX + domain } : null;
 }

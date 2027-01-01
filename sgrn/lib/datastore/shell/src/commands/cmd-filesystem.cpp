@@ -151,13 +151,8 @@ Result<void> DatastoreShell::cmdCp(const std::vector<std::string>& t_args) {
         const std::string query = raw_src.substr(qpos + 1);
         raw_src = raw_src.substr(0, qpos);
         if (query.rfind("version=", 0) == 0) {
-            try {
-                const int32_t v = std::stoi(query.substr(8));
-                RETURN_ERROR_IF(v <= 0, "version must be a positive integer");
-                version = v;
-            } catch (...) {
-                RETURN_ERROR(fmt::format("invalid version query '{}'", query));
-            }
+            version = parseInt<int32_t>(std::string_view(query).substr(8));
+            RETURN_ERROR_IF(!version || *version <= 0, fmt::format("invalid version query '{}'", query));
         } else {
             RETURN_ERROR(fmt::format("unsupported query parameter '{}'", query));
         }

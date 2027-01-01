@@ -58,8 +58,8 @@ _ENGINE_RANK = {"manifold": 3, "conformal": 2, "classical": 1}
 _STATE_RANK = {"normal": 0, "uncertain": 1, "abnormal": 2}
 
 
-def _worstState(stateA: str, stateB: str) -> str:
-    return stateA if _STATE_RANK[stateA] >= _STATE_RANK[stateB] else stateB
+def _worstState(t_state_a: str, t_state_b: str) -> str:
+    return t_state_a if _STATE_RANK[t_state_a] >= _STATE_RANK[t_state_b] else t_state_b
 
 
 class UnifiedAnomalyDetector:
@@ -177,21 +177,21 @@ class UnifiedAnomalyDetector:
         same (approximate, exchangeability-caveated) guarantee as the
         neural engines. Stride-1 autocorrelation caveat applies here too.
         """
-        X = np.asarray(calibData, dtype=np.float64)
-        if X.ndim == 1:
-            X = X.reshape(1, -1)
-        if X.shape[1] != self.input_dim:
+        x = np.asarray(calibData, dtype=np.float64)
+        if x.ndim == 1:
+            x = x.reshape(1, -1)
+        if x.shape[1] != self.input_dim:
             raise ValueError(
-                f"calibData feature dim {X.shape[1]} != expected {self.input_dim}")
+                f"calibData feature dim {x.shape[1]} != expected {self.input_dim}")
 
         self.fallback_stats = StreamingStats(dim=self.input_dim)
         # StreamingStats.update expects ONE observation (dim,) per call —
         # feed rows individually so per-coordinate Welford stays exact.
-        for row in X:
+        for row in x:
             self.fallback_stats.update(row)
 
         stds = self.fallback_stats.std
-        z = (X - self.fallback_stats.mean) / stds
+        z = (x - self.fallback_stats.mean) / stds
         scores = np.mean(z ** 2, axis=1).tolist()
         self.classical_scores_cal = scores
         self.classical_threshold = _conformalQuantile(scores, self.alpha)
@@ -326,10 +326,10 @@ class UnifiedAnomalyDetector:
             "window_size": self.window_size,
         }
 
-    def _fuseState(self, engine_results: List[Dict[str, Any]]) -> str:
+    def _fuseState(self, t_engine_results: List[Dict[str, Any]]) -> str:
         """3-state union over available engines, honouring the fusion mode."""
         states = [
-            r["state"] for r in engine_results
+            r["state"] for r in t_engine_results
             if r.get("state") in _STATE_RANK
         ]
         if not states:
@@ -341,17 +341,17 @@ class UnifiedAnomalyDetector:
             return state
         # priority: the highest-ranked healthy engine's own verdict
         # engine_results arrive in descending rank order; take first valid
-        for r in engine_results:
+        for r in t_engine_results:
             if r.get("state") in _STATE_RANK:
                 return r["state"]
         return "uncertain"
 
     def _fuseScore(
-        self, engine_results: List[Dict[str, Any]]
+        self, t_engine_results: List[Dict[str, Any]]
     ) -> Tuple[float, float]:
         """Normalised exceedance (score / threshold, capped at inf handling)."""
         best = 0.0
-        for r in engine_results:
+        for r in t_engine_results:
             t = r.get("threshold", float("inf"))
             s = float(r.get("score", 0.0))
             if t and np.isfinite(t) and t > 0:
@@ -360,12 +360,12 @@ class UnifiedAnomalyDetector:
                 best = max(best, s)  # uncalibrated: raw score dominates
         return round(float(best), 4), best
 
-    def _selectEngine(self, engine_results: List[Dict[str, Any]]) -> str:
+    def _selectEngine(self, t_engine_results: List[Dict[str, Any]]) -> str:
         """Which engine's anatomy drives the verdict/attribution."""
         if self.fusion == "ensemble":
             # pick the engine that fired the largest normalised exceedance
             best_engine, best_val = "classical", -1.0
-            for r in engine_results:
+            for r in t_engine_results:
                 t = r.get("threshold", float("inf"))
                 s = float(r.get("score", 0.0))
                 v = (s / t) if (t and np.isfinite(t) and t > 0) else s
@@ -376,19 +376,19 @@ class UnifiedAnomalyDetector:
                     best_engine, best_val = r["engine"], v
             return best_engine
         # priority: first engine with a usable state
-        for r in engine_results:
+        for r in t_engine_results:
             if r.get("state") in _STATE_RANK:
                 return r["engine"]
         return "classical"
 
     def _fuseAttribution(
-        self, engine_results: List[Dict[str, Any]], engineUsed: str
+        self, t_engine_results: List[Dict[str, Any]], t_engine_used: str
     ) -> Dict[str, float]:
         """Per-feature attribution dict compatible with sgrn.ai.doer."""
         chosen = next(
-            (r for r in engine_results if r["engine"] == engineUsed), None)
+            (r for r in t_engine_results if r["engine"] == t_engine_used), None)
         if chosen is None:
-            chosen = engine_results[-1] if engine_results else {}
+            chosen = t_engine_results[-1] if t_engine_results else {}
         attribution = chosen.get("attribution")
         if not attribution:
             attribution = {

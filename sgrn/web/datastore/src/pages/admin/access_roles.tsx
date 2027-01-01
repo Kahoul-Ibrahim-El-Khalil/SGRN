@@ -43,33 +43,39 @@ const INITIAL_ROLE_ASSIGN_STATE: RoleAssignState = {
 };
 
 export function RolesPanel() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const [roles, setRoles] = useState<RoleEntry[]>([]);
     const [assignments, setAssignments] = useState<RoleAssignment[]>([]);
-    const [loadingRoles, setLoadingRoles] = useState(false);
-    const [newRoleForm, setNewRoleForm] = useState<NewRoleFormState>(INITIAL_NEW_ROLE_FORM);
-    const patchNewRoleForm = useCallback((t_patch: Partial<NewRoleFormState>) => setNewRoleForm((prev) => ({ ...prev, ...t_patch })), []);
+    const [loading_roles, setLoadingRoles] = useState(false);
+    const [new_role_form, setNewRoleForm] = useState<NewRoleFormState>(INITIAL_NEW_ROLE_FORM);
+    const patchNewRoleForm = useCallback(
+        (t_patch: Partial<NewRoleFormState>) => setNewRoleForm((t_prev) => ({ ...t_prev, ...t_patch })),
+        [],
+    );
 
-    const [roleEdits, setRoleEdits] = useState<Record<number, { description: string; perms: string }>>({});
-    const [busyRoleId, setBusyRoleId] = useState<number | null>(null);
-    const [armingDeleteRoleId, setArmingDeleteRoleId] = useState<number | null>(null);
-    const [assignState, setAssignState] = useState<RoleAssignState>(INITIAL_ROLE_ASSIGN_STATE);
-    const patchAssignState = useCallback((t_patch: Partial<RoleAssignState>) => setAssignState((prev) => ({ ...prev, ...t_patch })), []);
+    const [role_edits, setRoleEdits] = useState<Record<number, { description: string; perms: string }>>({});
+    const [busy_role_id, setBusyRoleId] = useState<number | null>(null);
+    const [arming_delete_role_id, setArmingDeleteRoleId] = useState<number | null>(null);
+    const [assign_state, setAssignState] = useState<RoleAssignState>(INITIAL_ROLE_ASSIGN_STATE);
+    const patchAssignState = useCallback(
+        (t_patch: Partial<RoleAssignState>) => setAssignState((t_prev) => ({ ...t_prev, ...t_patch })),
+        [],
+    );
 
     const roleEditFor = useCallback(
         (t_role: RoleEntry): { description: string; perms: string } =>
-            roleEdits[t_role.id] ?? {
+            role_edits[t_role.id] ?? {
                 description: t_role.description || "",
                 perms: Array.isArray(t_role.permissions) ? t_role.permissions.join(", ") : "",
             },
-        [roleEdits],
+        [role_edits],
     );
 
     const setRoleEdit = useCallback((t_role: RoleEntry, t_patch: Partial<{ description: string; perms: string }>) => {
-        setRoleEdits((prev) => ({
-            ...prev,
+        setRoleEdits((t_prev) => ({
+            ...t_prev,
             [t_role.id]: {
-                ...(prev[t_role.id] ?? {
+                ...(t_prev[t_role.id] ?? {
                     description: t_role.description || "",
                     perms: Array.isArray(t_role.permissions) ? t_role.permissions.join(", ") : "",
                 }),
@@ -86,12 +92,12 @@ export function RolesPanel() {
                 if (!res.ok) return;
                 const data = await readBody(res);
                 if (!Array.isArray(data)) return;
-                const parsed: AssignTarget[] = data.map((entry: Record<string, unknown>) =>
+                const parsed: AssignTarget[] = data.map((t_entry: Record<string, unknown>) =>
                     t_kind === "user"
-                        ? { id: Number(entry.id) || 0, label: String(entry.email || `user #${entry.id}`) }
-                        : { id: Number(entry.id) || 0, label: String(entry.name || `service #${entry.id}`) },
+                        ? { id: Number(t_entry.id) || 0, label: String(t_entry.email || `user #${t_entry.id}`) }
+                        : { id: Number(t_entry.id) || 0, label: String(t_entry.name || `service #${t_entry.id}`) },
                 );
-                patchAssignState({ targets: parsed.filter((t) => t.id > 0) });
+                patchAssignState({ targets: parsed.filter((t_t) => t_t.id > 0) });
             } catch {
                 // directory is best-effort; assignment still works by typing an id
             }
@@ -113,11 +119,11 @@ export function RolesPanel() {
             }
         } catch (error) {
             console.error("Failed to fetch roles:", error);
-            showEvent("error", "Unable to load dynamic roles");
+            show_event("error", "Unable to load dynamic roles");
         } finally {
             setLoadingRoles(false);
         }
-    }, [showEvent]);
+    }, [show_event]);
 
     useEffect(() => {
         void loadRoles();
@@ -126,50 +132,51 @@ export function RolesPanel() {
 
     const handleUpdateRole = useCallback(
         async (t_role: RoleEntry) => {
-            const edit = roleEdits[t_role.id];
+            const edit = role_edits[t_role.id];
             if (!edit) return;
-            const permsArray = edit.perms
+            const perms_array = edit.perms
                 .split(",")
-                .map((p) => p.trim())
+                .map((t_p) => t_p.trim())
                 .filter(Boolean);
-            const descriptionChanged = edit.description !== (t_role.description || "");
-            const permsChanged = JSON.stringify(permsArray) !== JSON.stringify(Array.isArray(t_role.permissions) ? t_role.permissions : []);
-            if (!descriptionChanged && !permsChanged) {
-                showEvent("info", "No role changes to save");
+            const description_changed = edit.description !== (t_role.description || "");
+            const perms_changed =
+                JSON.stringify(perms_array) !== JSON.stringify(Array.isArray(t_role.permissions) ? t_role.permissions : []);
+            if (!description_changed && !perms_changed) {
+                show_event("info", "No role changes to save");
                 return;
             }
             setBusyRoleId(t_role.id);
             try {
                 const body: Record<string, unknown> = {};
-                if (descriptionChanged) body.description = edit.description;
-                if (permsChanged) body.permissions = permsArray;
+                if (description_changed) body.description = edit.description;
+                if (perms_changed) body.permissions = perms_array;
                 const result = await updateRole(t_role.id, body);
                 if (result.error || !result.data) {
                     throw new Error(result.error || "Failed to update role");
                 }
-                showEvent("success", `Role '${t_role.name}' updated`);
-                setRoleEdits((prev) => {
-                    const next = { ...prev };
+                show_event("success", `Role '${t_role.name}' updated`);
+                setRoleEdits((t_prev) => {
+                    const next = { ...t_prev };
                     delete next[t_role.id];
                     return next;
                 });
                 await loadRoles();
             } catch (error) {
-                showEvent("error", error instanceof Error ? error.message : "Failed to update role");
+                show_event("error", error instanceof Error ? error.message : "Failed to update role");
             } finally {
                 setBusyRoleId(null);
             }
         },
-        [roleEdits, loadRoles, showEvent],
+        [role_edits, loadRoles, show_event],
     );
 
     const handleDeleteRole = useCallback(
         async (t_role: RoleEntry) => {
             if (t_role.is_system) {
-                showEvent("error", "System roles cannot be deleted");
+                show_event("error", "System roles cannot be deleted");
                 return;
             }
-            if (armingDeleteRoleId !== t_role.id) {
+            if (arming_delete_role_id !== t_role.id) {
                 setArmingDeleteRoleId(t_role.id);
                 return;
             }
@@ -180,79 +187,79 @@ export function RolesPanel() {
                 if (result.error || !result.data) {
                     throw new Error(result.error || "Failed to delete role");
                 }
-                showEvent("success", `Role '${t_role.name}' deleted`);
+                show_event("success", `Role '${t_role.name}' deleted`);
                 await loadRoles();
             } catch (error) {
-                showEvent("error", error instanceof Error ? error.message : "Failed to delete role");
+                show_event("error", error instanceof Error ? error.message : "Failed to delete role");
             } finally {
                 setBusyRoleId(null);
             }
         },
-        [armingDeleteRoleId, loadRoles, showEvent],
+        [arming_delete_role_id, loadRoles, show_event],
     );
 
     const handleAssignRevokeRole = useCallback(
         async (t_revoke: boolean) => {
-            const roleId = Number(assignState.roleId);
-            const targetId = Number(assignState.targetId);
+            const roleId = Number(assign_state.roleId);
+            const targetId = Number(assign_state.targetId);
             if (!roleId || !targetId) {
-                showEvent("error", "Select both a target and a role");
+                show_event("error", "Select both a target and a role");
                 return;
             }
             patchAssignState({ assigning: true });
             try {
                 const payload =
-                    assignState.targetKind === "user"
+                    assign_state.targetKind === "user"
                         ? { role_id: roleId, user_id: targetId }
                         : { role_id: roleId, automated_service_id: targetId };
                 const result = t_revoke ? await revokeRole(payload) : await assignRole(payload);
                 if (result.error || !result.data) {
                     throw new Error(result.error || (t_revoke ? "Failed to revoke role" : "Failed to assign role"));
                 }
-                showEvent(
+                show_event(
                     "success",
                     `${t_revoke ? "Revoked" : "Assigned"} role #${roleId} ${t_revoke ? "from" : "to"} ${
-                        assignState.targetKind === "user" ? "user" : "service"
+                        assign_state.targetKind === "user" ? "user" : "service"
                     } #${targetId}`,
                 );
                 await loadRoles();
             } catch (error) {
-                showEvent("error", error instanceof Error ? error.message : t_revoke ? "Failed to revoke role" : "Failed to assign role");
+                show_event("error", error instanceof Error ? error.message : t_revoke ? "Failed to revoke role" : "Failed to assign role");
             } finally {
                 patchAssignState({ assigning: false });
             }
         },
-        [assignState.roleId, assignState.targetId, assignState.targetKind, patchAssignState, loadRoles, showEvent],
+        [assign_state.roleId, assign_state.targetId, assign_state.targetKind, patchAssignState, loadRoles, show_event],
     );
 
     const handleCreateRole = useCallback(async () => {
-        if (!newRoleForm.name.trim()) {
-            showEvent("error", "Role name is required");
+        if (!new_role_form.name.trim()) {
+            show_event("error", "Role name is required");
             return;
         }
         patchNewRoleForm({ creating: true });
         try {
-            const permsArray = newRoleForm.perms
+            const perms_array = new_role_form.perms
                 .split(",")
-                .map((p) => p.trim())
+                .map((t_p) => t_p.trim())
                 .filter(Boolean);
             const result = await createRole({
-                name: newRoleForm.name.trim(),
-                description: newRoleForm.description.trim(),
-                permissions: permsArray,
+                name: new_role_form.name.trim(),
+                description: new_role_form.description.trim(),
+                permissions: perms_array,
             });
             if (result.error || !result.data) {
                 throw new Error(result.error || "Failed to create role");
             }
-            showEvent("success", `Custom role '${newRoleForm.name.trim()}' created successfully`);
+            show_event("success", `Custom role '${new_role_form.name.trim()}' created successfully`);
             setNewRoleForm(INITIAL_NEW_ROLE_FORM);
             await loadRoles();
         } catch (error) {
-            showEvent("error", error instanceof Error ? error.message : "Failed to create role");
+            show_event("error", error instanceof Error ? error.message : "Failed to create role");
         } finally {
             patchNewRoleForm({ creating: false });
         }
-    }, [newRoleForm.name, newRoleForm.description, newRoleForm.perms, patchNewRoleForm, loadRoles, showEvent]);
+    }, [new_role_form.name, new_role_form.description, new_role_form.perms, patchNewRoleForm, loadRoles, show_event]);
 
     return (
         <div className="roster-card admin-mt-2">
@@ -260,8 +267,8 @@ export function RolesPanel() {
                 <span className="flex items-center gap-2">
                     <Shield size={16} /> Dynamic RBAC Roles & Permissions Matrix
                 </span>
-                <button className="btn-desktop-primary" onClick={loadRoles} disabled={loadingRoles}>
-                    {loadingRoles ? <Loader2 className="animate-spin" size={18} /> : <RefreshCw size={14} />}
+                <button className="btn-desktop-primary" onClick={loadRoles} disabled={loading_roles}>
+                    {loading_roles ? <Loader2 className="animate-spin" size={18} /> : <RefreshCw size={14} />}
                     <span>&nbsp;Refresh Roles</span>
                 </button>
             </div>
@@ -279,51 +286,55 @@ export function RolesPanel() {
                             </tr>
                         </thead>
                         <tbody>
-                            {roles.map((r) => (
-                                <tr key={r.id}>
-                                    <td>#{r.id}</td>
-                                    <td className="admin-cell-bold">{r.name}</td>
+                            {roles.map((t_r) => (
+                                <tr key={t_r.id}>
+                                    <td>#{t_r.id}</td>
+                                    <td className="admin-cell-bold">{t_r.name}</td>
                                     <td>
                                         <input
                                             className="input-desktop w-44"
-                                            value={roleEditFor(r).description}
+                                            value={roleEditFor(t_r).description}
                                             placeholder="Description"
-                                            onChange={(e) => setRoleEdit(r, { description: e.target.value })}
+                                            onChange={(t_e) => setRoleEdit(t_r, { description: t_e.target.value })}
                                         />
                                     </td>
                                     <td>
-                                        <span className={`role-badge ${r.is_system ? "role-badge--system" : "role-badge--custom"}`}>
-                                            {r.is_system ? "SYSTEM" : "CUSTOM"}
+                                        <span className={`role-badge ${t_r.is_system ? "role-badge--system" : "role-badge--custom"}`}>
+                                            {t_r.is_system ? "SYSTEM" : "CUSTOM"}
                                         </span>
                                     </td>
                                     <td>
                                         <div className="admin-inline-row admin-inline-row--top">
                                             <input
                                                 className="input-desktop font-mono admin-input-wide"
-                                                value={roleEditFor(r).perms}
+                                                value={roleEditFor(t_r).perms}
                                                 placeholder="storage:read, storage:write"
-                                                onChange={(e) => setRoleEdit(r, { perms: e.target.value })}
+                                                onChange={(t_e) => setRoleEdit(t_r, { perms: t_e.target.value })}
                                             />
                                             <button
                                                 className="btn-desktop h-7 px-3"
-                                                onClick={() => handleUpdateRole(r)}
-                                                disabled={busyRoleId === r.id || r.is_system}
-                                                title={r.is_system ? "System roles are read-only" : "Save description / permissions"}
+                                                onClick={() => handleUpdateRole(t_r)}
+                                                disabled={busy_role_id === t_r.id || t_r.is_system}
+                                                title={t_r.is_system ? "System roles are read-only" : "Save description / permissions"}
                                             >
-                                                {busyRoleId === r.id ? <Loader2 className="animate-spin" size={14} /> : <Save size={14} />}
+                                                {busy_role_id === t_r.id ? (
+                                                    <Loader2 className="animate-spin" size={14} />
+                                                ) : (
+                                                    <Save size={14} />
+                                                )}
                                             </button>
                                             <button
                                                 className={`btn-desktop h-7 px-3 ${
-                                                    armingDeleteRoleId === r.id ? "btn-desktop-primary btn-desktop--danger" : ""
+                                                    arming_delete_role_id === t_r.id ? "btn-desktop-primary btn-desktop--danger" : ""
                                                 }`}
-                                                onClick={() => handleDeleteRole(r)}
+                                                onClick={() => handleDeleteRole(t_r)}
                                                 onBlur={() => {
-                                                    if (armingDeleteRoleId === r.id) setArmingDeleteRoleId(null);
+                                                    if (arming_delete_role_id === t_r.id) setArmingDeleteRoleId(null);
                                                 }}
-                                                disabled={busyRoleId === r.id || r.is_system}
-                                                title={r.is_system ? "System roles cannot be deleted" : "Delete this custom role"}
+                                                disabled={busy_role_id === t_r.id || t_r.is_system}
+                                                title={t_r.is_system ? "System roles cannot be deleted" : "Delete this custom role"}
                                             >
-                                                {armingDeleteRoleId === r.id ? "Confirm Delete" : <Trash2 size={14} />}
+                                                {arming_delete_role_id === t_r.id ? "Confirm Delete" : <Trash2 size={14} />}
                                             </button>
                                         </div>
                                     </td>
@@ -350,14 +361,14 @@ export function RolesPanel() {
                             </tr>
                         </thead>
                         <tbody>
-                            {assignments.map((a, idx) => (
-                                <tr key={`${a.role_id}-${a.target_type}-${a.target_id}-${idx}`}>
+                            {assignments.map((t_a, t_idx) => (
+                                <tr key={`${t_a.role_id}-${t_a.target_type}-${t_a.target_id}-${t_idx}`}>
                                     <td className="admin-cell-bold">
-                                        #{a.role_id} {a.role_name}
+                                        #{t_a.role_id} {t_a.role_name}
                                     </td>
-                                    <td className="font-mono">{a.target_label}</td>
+                                    <td className="font-mono">{t_a.target_label}</td>
                                     <td>
-                                        <span className="badge-status">{a.target_type === "user" ? "USER" : "SERVICE"}</span>
+                                        <span className="badge-status">{t_a.target_type === "user" ? "USER" : "SERVICE"}</span>
                                     </td>
                                 </tr>
                             ))}
@@ -369,9 +380,9 @@ export function RolesPanel() {
             <div className="query-controls-row admin-mt-1-5">
                 <select
                     className="input-desktop w-32"
-                    value={assignState.targetKind}
-                    onChange={(e) => {
-                        const kind = e.target.value as "user" | "service";
+                    value={assign_state.targetKind}
+                    onChange={(t_e) => {
+                        const kind = t_e.target.value as "user" | "service";
                         patchAssignState({ targetKind: kind });
                         loadAssignTargets(kind);
                     }}
@@ -381,41 +392,41 @@ export function RolesPanel() {
                 </select>
                 <select
                     className="input-desktop flex-1"
-                    value={assignState.targetId}
-                    onChange={(e) => patchAssignState({ targetId: e.target.value })}
+                    value={assign_state.targetId}
+                    onChange={(t_e) => patchAssignState({ targetId: t_e.target.value })}
                 >
-                    <option value="">TARGET {assignState.targetKind.toUpperCase()} *</option>
-                    {assignState.targets.map((t) => (
-                        <option key={t.id} value={t.id}>
-                            {t.label}
+                    <option value="">TARGET {assign_state.targetKind.toUpperCase()} *</option>
+                    {assign_state.targets.map((t_t) => (
+                        <option key={t_t.id} value={t_t.id}>
+                            {t_t.label}
                         </option>
                     ))}
                 </select>
                 <select
                     className="input-desktop w-56"
-                    value={assignState.roleId}
-                    onChange={(e) => patchAssignState({ roleId: e.target.value })}
+                    value={assign_state.roleId}
+                    onChange={(t_e) => patchAssignState({ roleId: t_e.target.value })}
                 >
                     <option value="">ROLE *</option>
-                    {roles.map((r) => (
-                        <option key={r.id} value={r.id}>
-                            #{r.id} {r.name}
+                    {roles.map((t_r) => (
+                        <option key={t_r.id} value={t_r.id}>
+                            #{t_r.id} {t_r.name}
                         </option>
                     ))}
                 </select>
                 <button
                     className="btn-desktop-primary"
                     onClick={() => handleAssignRevokeRole(false)}
-                    disabled={assignState.assigning}
+                    disabled={assign_state.assigning}
                     title="Grant this role to the target (self-assignment is refused server-side)"
                 >
-                    {assignState.assigning ? <Loader2 className="animate-spin" size={18} /> : <UserPlus size={18} />}
+                    {assign_state.assigning ? <Loader2 className="animate-spin" size={18} /> : <UserPlus size={18} />}
                     <span>&nbsp;Assign</span>
                 </button>
                 <button
                     className="btn-desktop"
                     onClick={() => handleAssignRevokeRole(true)}
-                    disabled={assignState.assigning}
+                    disabled={assign_state.assigning}
                     title="Revoke this role from the target"
                 >
                     <UserMinus size={18} />
@@ -427,23 +438,23 @@ export function RolesPanel() {
                 <input
                     className="input-desktop w-48"
                     placeholder="Role name"
-                    value={newRoleForm.name}
-                    onChange={(e) => patchNewRoleForm({ name: e.target.value })}
+                    value={new_role_form.name}
+                    onChange={(t_e) => patchNewRoleForm({ name: t_e.target.value })}
                 />
                 <input
                     className="input-desktop flex-1"
                     placeholder="Description"
-                    value={newRoleForm.description}
-                    onChange={(e) => patchNewRoleForm({ description: e.target.value })}
+                    value={new_role_form.description}
+                    onChange={(t_e) => patchNewRoleForm({ description: t_e.target.value })}
                 />
                 <input
                     className="input-desktop flex-1"
                     placeholder="Permissions (e.g. storage:read, storage:write)"
-                    value={newRoleForm.perms}
-                    onChange={(e) => patchNewRoleForm({ perms: e.target.value })}
+                    value={new_role_form.perms}
+                    onChange={(t_e) => patchNewRoleForm({ perms: t_e.target.value })}
                 />
-                <button className="btn-desktop-primary" onClick={handleCreateRole} disabled={newRoleForm.creating}>
-                    {newRoleForm.creating ? <Loader2 className="animate-spin" size={18} /> : <Plus size={18} />}
+                <button className="btn-desktop-primary" onClick={handleCreateRole} disabled={new_role_form.creating}>
+                    {new_role_form.creating ? <Loader2 className="animate-spin" size={18} /> : <Plus size={18} />}
                     <span>&nbsp;Create Role</span>
                 </button>
             </div>

@@ -70,23 +70,23 @@ class SemanticSchema:
         self.udts: Dict[str, Any] = {}
 
         if isinstance(schema_path_or_dict, str):
-            self._load_from_path(schema_path_or_dict)
+            self._loadFromPath(schema_path_or_dict)
         elif isinstance(schema_path_or_dict, dict):
             self.raw_schema = schema_path_or_dict
-            self._parse_schema()
+            self._parseSchema()
 
-    def _load_from_path(self, path: str) -> None:
-        if not os.path.exists(path):
-            raise FileNotFoundError(f"Schema file not found: {path}")
+    def _loadFromPath(self, t_path: str) -> None:
+        if not os.path.exists(t_path):
+            raise FileNotFoundError(f"Schema file not found: {t_path}")
 
-        with open(path, "r", encoding="utf-8") as f:
-            if path.endswith(".json"):
+        with open(t_path, "r", encoding="utf-8") as f:
+            if t_path.endswith(".json"):
                 self.raw_schema = json.load(f)
-                self._parse_schema()
+                self._parseSchema()
             else:
-                self._parse_scl_text(f.read())
+                self._parseSclText(f.read())
 
-    def _parse_schema(self) -> None:
+    def _parseSchema(self) -> None:
         dbs_node = self.raw_schema.get("data_blocks", self.raw_schema.get("dbs", []))
         for db in dbs_node:
             db_num = db.get("number", db.get("db_number", 1))
@@ -94,21 +94,21 @@ class SemanticSchema:
             self.dbs[db_num] = db_name
 
             fields_node = db.get("fields", [])
-            self._extract_fields(db_name, db_num, fields_node, prefix="")
+            self._extractFields(db_name, db_num, fields_node, prefix="")
 
-    def _extract_fields(self, db_name: str, db_num: int, fields: List[Dict[str, Any]], prefix: str) -> None:
-        for f in fields:
+    def _extractFields(self, t_db_name: str, t_db_num: int, t_fields: List[Dict[str, Any]], prefix: str) -> None:
+        for f in t_fields:
             name = f.get("name", "")
             full_path = f"{prefix}.{name}" if prefix else name
-            key = f"{db_name}.{full_path}"
+            key = f"{t_db_name}.{full_path}"
 
             enum_map = f.get("enum_map", {})
             inv_enum = {v: k for k, v in enum_map.items()} if enum_map else {}
 
             meta = FieldMetadata(
                 name=full_path,
-                db_name=db_name,
-                db_number=db_num,
+                db_name=t_db_name,
+                db_number=t_db_num,
                 data_type=f.get("type", "Real"),
                 offset=f.get("offset", 0),
                 bit_index=f.get("bit_index", 0),
@@ -124,9 +124,9 @@ class SemanticSchema:
             self.fields[key] = meta
 
             if "children" in f and f["children"]:
-                self._extract_fields(db_name, db_num, f["children"], prefix=full_path)
+                self._extractFields(t_db_name, t_db_num, f["children"], prefix=full_path)
 
-    def _parse_scl_text(self, text: str) -> None:
+    def _parseSclText(self, t_text: str) -> None:
         """Minimal SCL text parser: DB names plus leaf field declarations.
 
         Understands ``DATA_BLOCK "Name" DB<n>`` … ``VAR`` … ``END_VAR``
@@ -141,7 +141,7 @@ class SemanticSchema:
         current_db: Optional[str] = None
         db_num = 0
         in_var = False
-        for raw_line in text.splitlines():
+        for raw_line in t_text.splitlines():
             line = raw_line.strip()
             if not line or line.startswith("//"):
                 continue

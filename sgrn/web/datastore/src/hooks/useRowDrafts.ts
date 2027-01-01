@@ -33,21 +33,21 @@ export function useRowDrafts<Row, Draft, K extends string | number = number>(
         draftFor: (t_row) => edited.get(t_keyOf(t_row)) ?? t_makeDraft(t_row),
         peek: (t_row) => edited.get(t_keyOf(t_row)),
         patch: (t_row, t_patch) =>
-            setEdited((prev) => {
+            setEdited((t_prev) => {
                 const key = t_keyOf(t_row);
-                const next = new Map(prev);
-                next.set(key, { ...(prev.get(key) ?? t_makeDraft(t_row)), ...t_patch });
+                const next = new Map(t_prev);
+                next.set(key, { ...(t_prev.get(key) ?? t_makeDraft(t_row)), ...t_patch });
                 return next;
             }),
         begin: (t_row) =>
-            setEdited((prev) => {
-                const next = new Map(prev);
+            setEdited((t_prev) => {
+                const next = new Map(t_prev);
                 next.set(t_keyOf(t_row), t_makeDraft(t_row));
                 return next;
             }),
         discard: (t_row) =>
-            setEdited((prev) => {
-                const next = new Map(prev);
+            setEdited((t_prev) => {
+                const next = new Map(t_prev);
                 next.delete(t_keyOf(t_row));
                 return next;
             }),

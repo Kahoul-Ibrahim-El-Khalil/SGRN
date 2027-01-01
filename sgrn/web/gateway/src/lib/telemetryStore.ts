@@ -9,14 +9,14 @@ export const liveTelemetryValues = writable<
   Record<string, { value: unknown; ts: number }>
 >({});
 
-let workerRef: { postMessage: (msg: any) => void } | null = null;
+let worker_ref: { postMessage: (msg: any) => void } | null = null;
 
-export function setWorkerRef(w: any) {
-  workerRef = w;
+export function setWorkerRef(t_w: any) {
+  worker_ref = t_w;
 }
 
-export function sendWorkerCommand(command: string, args: any) {
-  if (workerRef) {
-    workerRef.postMessage({ command, args });
+export function sendWorkerCommand(t_command: string, t_args: any) {
+  if (worker_ref) {
+    worker_ref.postMessage({ command: t_command, args: t_args });
   }
 }

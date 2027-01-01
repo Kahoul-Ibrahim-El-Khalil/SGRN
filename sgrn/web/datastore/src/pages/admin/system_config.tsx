@@ -20,7 +20,7 @@ function LiveSessionsSection() {
     const [sessions, setSessions] = useState<ActiveSessionResponse[]>([]);
     const [loading, setLoading] = useState(false);
     const [revoking, setRevoking] = useState<string | null>(null);
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
 
     const loadSessions = useCallback(async () => {
         setLoading(true);
@@ -47,16 +47,16 @@ function LiveSessionsSection() {
                 if (!res.ok) {
                     throw new Error(data.error || `Failed to revoke session (HTTP ${res.status})`);
                 }
-                showEvent("success", `Session of ${t_actor} terminated`);
+                show_event("success", `Session of ${t_actor} terminated`);
                 await loadSessions();
             } catch (e: unknown) {
                 console.error(e);
-                showEvent("error", errorMessage(e, "Failed to revoke session"));
+                show_event("error", errorMessage(e, "Failed to revoke session"));
             } finally {
                 setRevoking(null);
             }
         },
-        [loadSessions, showEvent],
+        [loadSessions, show_event],
     );
 
     useEffect(() => {
@@ -96,28 +96,28 @@ function LiveSessionsSection() {
                                 </td>
                             </tr>
                         ) : (
-                            sessions.map((s, idx) => (
-                                <tr key={idx}>
-                                    <td className="font-mono">{s.actor_name}</td>
+                            sessions.map((t_s, t_idx) => (
+                                <tr key={t_idx}>
+                                    <td className="font-mono">{t_s.actor_name}</td>
                                     <td>
                                         <span
-                                            className={`badge-status ${s.actor_type === "automated_service" ? "badge-status--active" : ""}`}
+                                            className={`badge-status ${t_s.actor_type === "automated_service" ? "badge-status--active" : ""}`}
                                         >
-                                            {s.actor_type}
+                                            {t_s.actor_type}
                                         </span>
                                     </td>
-                                    <td className="font-mono">{s.ip}</td>
-                                    <td className="text-xs text-gray-400">{s.created_at}</td>
-                                    <td className="text-xs text-gray-400">{s.expires_at}</td>
+                                    <td className="font-mono">{t_s.ip}</td>
+                                    <td className="text-xs text-gray-400">{t_s.created_at}</td>
+                                    <td className="text-xs text-gray-400">{t_s.expires_at}</td>
                                     <td>
                                         <div className="admin-actions-right">
                                             <button
                                                 className="btn-desktop h-7 px-3"
-                                                onClick={() => revokeSession(s.token, s.actor_name)}
-                                                disabled={revoking === s.token}
+                                                onClick={() => revokeSession(t_s.token, t_s.actor_name)}
+                                                disabled={revoking === t_s.token}
                                                 title="Terminate this session immediately (audited as session.revoked)"
                                             >
-                                                {revoking === s.token ? (
+                                                {revoking === t_s.token ? (
                                                     <Loader2 size={14} className="animate-spin" />
                                                 ) : (
                                                     <LogOut size={14} />
@@ -162,8 +162,8 @@ function WebhooksSection() {
         loadWebhooks();
     }, [loadWebhooks]);
 
-    const handleCreate = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleCreate = async (t_e: React.FormEvent) => {
+        t_e.preventDefault();
         if (!url) return;
         setCreating(true);
         try {
@@ -183,9 +183,9 @@ function WebhooksSection() {
         }
     };
 
-    const handleDelete = async (id: number) => {
+    const handleDelete = async (t_id: number) => {
         try {
-            const res = await authenticatedFetch(AdminBackendApiEndpoints.WEBHOOK_ITEM(id), { method: "DELETE" });
+            const res = await authenticatedFetch(AdminBackendApiEndpoints.WEBHOOK_ITEM(t_id), { method: "DELETE" });
             if (res.ok) {
                 await loadWebhooks();
             }
@@ -212,14 +212,14 @@ function WebhooksSection() {
                     required
                     placeholder="https://example.com/webhook"
                     value={url}
-                    onChange={(e) => setUrl(e.target.value)}
+                    onChange={(t_e) => setUrl(t_e.target.value)}
                     className="input-desktop flex-1 text-sm"
                 />
                 <input
                     type="text"
                     placeholder="Secret Key (Optional)"
                     value={secret}
-                    onChange={(e) => setSecret(e.target.value)}
+                    onChange={(t_e) => setSecret(t_e.target.value)}
                     className="input-desktop w-48 text-sm"
                 />
                 <button type="submit" disabled={creating} className="btn-desktop-primary flex items-center gap-1 text-sm">
@@ -245,17 +245,17 @@ function WebhooksSection() {
                                 </td>
                             </tr>
                         ) : (
-                            webhooks.map((w) => (
-                                <tr key={w.id}>
-                                    <td className="font-mono text-xs">{w.url}</td>
+                            webhooks.map((t_w) => (
+                                <tr key={t_w.id}>
+                                    <td className="font-mono text-xs">{t_w.url}</td>
                                     <td>
-                                        <span className={`badge-status ${w.is_active ? "badge-status--active" : ""}`}>
-                                            {w.is_active ? "ACTIVE" : "INACTIVE"}
+                                        <span className={`badge-status ${t_w.is_active ? "badge-status--active" : ""}`}>
+                                            {t_w.is_active ? "ACTIVE" : "INACTIVE"}
                                         </span>
                                     </td>
-                                    <td className="text-xs text-gray-400">{w.created_at}</td>
+                                    <td className="text-xs text-gray-400">{t_w.created_at}</td>
                                     <td className="text-right">
-                                        <button onClick={() => handleDelete(w.id)} className="text-red-400 hover:text-red-600 p-1">
+                                        <button onClick={() => handleDelete(t_w.id)} className="text-red-400 hover:text-red-600 p-1">
                                             <Trash2 size={16} />
                                         </button>
                                     </td>
@@ -292,7 +292,7 @@ function FieldEditor({
     if (t_spec.type === "bool") {
         return (
             <label className="admin-config-check">
-                <input type="checkbox" checked={t_value === true} onChange={(e) => t_on_change(e.target.checked)} />
+                <input type="checkbox" checked={t_value === true} onChange={(t_e) => t_on_change(t_e.target.checked)} />
                 <span>{t_value === true ? "ON" : "OFF"}</span>
             </label>
         );
@@ -304,11 +304,11 @@ function FieldEditor({
                 className="input-desktop flex-1"
                 value={text}
                 placeholder={t_value !== undefined ? "" : "—"}
-                onChange={(e) => {
-                    const items = e.target.value
+                onChange={(t_e) => {
+                    const items = t_e.target.value
                         .split(",")
-                        .map((s) => s.trim())
-                        .filter((s) => s.length > 0);
+                        .map((t_s) => t_s.trim())
+                        .filter((t_s) => t_s.length > 0);
                     t_on_change(items);
                 }}
             />
@@ -324,12 +324,12 @@ function FieldEditor({
                 max={t_spec.max}
                 value={typeof t_value === "number" || typeof t_value === "string" ? t_value : ""}
                 placeholder={t_value !== undefined ? "" : "—"}
-                onChange={(e) => {
-                    if (e.target.value === "") {
+                onChange={(t_e) => {
+                    if (t_e.target.value === "") {
                         t_on_change(undefined);
                         return;
                     }
-                    t_on_change(t_spec.type === "double" ? Number(e.target.value) : Math.trunc(Number(e.target.value)));
+                    t_on_change(t_spec.type === "double" ? Number(t_e.target.value) : Math.trunc(Number(t_e.target.value)));
                 }}
             />
         );
@@ -340,18 +340,18 @@ function FieldEditor({
             type="text"
             value={typeof t_value === "number" || typeof t_value === "string" ? t_value : ""}
             placeholder={t_value !== undefined ? "" : "—"}
-            onChange={(e) => t_on_change(e.target.value)}
+            onChange={(t_e) => t_on_change(t_e.target.value)}
         />
     );
 }
 
 export default function SystemConfigPanel() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const [doc, setDoc] = useState<SystemConfigDocument | null>(null);
     const [draft, setDraft] = useState<Record<string, unknown>>({});
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
-    const [lastResult, setLastResult] = useState<SystemConfigSaveResult | null>(null);
+    const [last_result, setLastResult] = useState<SystemConfigSaveResult | null>(null);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -365,11 +365,11 @@ export default function SystemConfigPanel() {
             setDraft(JSON.parse(JSON.stringify(result.data.values ?? {})) as Record<string, unknown>);
         } catch (error) {
             console.error("Failed to fetch system config:", error);
-            showEvent("error", "Unable to load system config");
+            show_event("error", "Unable to load system config");
         } finally {
             setLoading(false);
         }
-    }, [showEvent]);
+    }, [show_event]);
 
     useEffect(() => {
         load();
@@ -385,23 +385,23 @@ export default function SystemConfigPanel() {
             }
             grouped.get(spec.section)!.push(spec);
         }
-        return order.map((name) => ({ name, fields: grouped.get(name)! }));
+        return order.map((t_name) => ({ name: t_name, fields: grouped.get(t_name)! }));
     }, [doc]);
 
-    const dirtyPaths = useMemo(() => {
+    const dirty_paths = useMemo(() => {
         if (!doc) return [];
         return (doc.schema ?? [])
-            .filter((s) => isDirty(getFieldValue(doc.values, s.path), getFieldValue(draft, s.path)))
-            .map((s) => s.path);
+            .filter((t_s) => isDirty(getFieldValue(doc.values, t_s.path), getFieldValue(draft, t_s.path)))
+            .map((t_s) => t_s.path);
     }, [doc, draft]);
 
     const handleSave = useCallback(async () => {
-        if (!doc || dirtyPaths.length === 0) return;
+        if (!doc || dirty_paths.length === 0) return;
         setSaving(true);
         try {
             // Send only changed leaves: smaller blast radius, clearer report.
             let diff: Record<string, unknown> = {};
-            for (const path of dirtyPaths) {
+            for (const path of dirty_paths) {
                 diff = setFieldValue(diff, path, getFieldValue(draft, path));
             }
             const result = await updateSystemConfig(diff);
@@ -410,22 +410,22 @@ export default function SystemConfigPanel() {
             }
             setLastResult(result.data);
             if (result.data.applied_hot.length > 0) {
-                showEvent("success", `${result.data.applied_hot.length} setting(s) applied live`);
+                show_event("success", `${result.data.applied_hot.length} setting(s) applied live`);
             }
             if (result.data.restart_required.length > 0) {
-                showEvent("warning", `${result.data.restart_required.length} setting(s) need a restart`);
+                show_event("warning", `${result.data.restart_required.length} setting(s) need a restart`);
             }
             if (result.data.warnings.length > 0) {
-                for (const w of result.data.warnings) showEvent("warning", w);
+                for (const w of result.data.warnings) show_event("warning", w);
             }
             await load();
         } catch (error) {
             console.error("System config save failed:", error);
-            showEvent("error", error instanceof Error ? error.message : "System config save failed");
+            show_event("error", error instanceof Error ? error.message : "System config save failed");
         } finally {
             setSaving(false);
         }
-    }, [doc, draft, dirtyPaths, load, showEvent]);
+    }, [doc, draft, dirty_paths, load, show_event]);
 
     if (loading && !doc) {
         return (
@@ -480,13 +480,13 @@ export default function SystemConfigPanel() {
                 </div>
             )}
 
-            {sections.map((section) => (
-                <div className="roster-card" key={section.name}>
-                    <div className="roster-title">{section.name.toUpperCase()}</div>
+            {sections.map((t_section) => (
+                <div className="roster-card" key={t_section.name}>
+                    <div className="roster-title">{t_section.name.toUpperCase()}</div>
                     <div className="datagrid-wrapper">
                         <table className="datagrid-industrial">
                             <tbody>
-                                {section.fields.map((spec) => {
+                                {t_section.fields.map((spec) => {
                                     const original = getFieldValue(doc.values, spec.path);
                                     const current = getFieldValue(draft, spec.path);
                                     const dirty = isDirty(original, current);
@@ -500,7 +500,7 @@ export default function SystemConfigPanel() {
                                                 <FieldEditor
                                                     t_spec={spec}
                                                     t_value={current}
-                                                    t_on_change={(next) => setDraft((d) => setFieldValue(d, spec.path, next))}
+                                                    t_on_change={(next) => setDraft((t_d) => setFieldValue(t_d, spec.path, next))}
                                                 />
                                             </td>
                                             <td>
@@ -521,11 +521,11 @@ export default function SystemConfigPanel() {
 
             <div className="query-controls">
                 <div className="query-controls-row">
-                    <button className="btn-desktop-primary" onClick={handleSave} disabled={saving || dirtyPaths.length === 0}>
+                    <button className="btn-desktop-primary" onClick={handleSave} disabled={saving || dirty_paths.length === 0}>
                         {saving ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
-                        <span>&nbsp;SAVE {dirtyPaths.length > 0 ? `(${dirtyPaths.length} CHANGED)` : ""}</span>
+                        <span>&nbsp;SAVE {dirty_paths.length > 0 ? `(${dirty_paths.length} CHANGED)` : ""}</span>
                     </button>
-                    {dirtyPaths.length > 0 && (
+                    {dirty_paths.length > 0 && (
                         <button
                             className="btn-desktop"
                             onClick={() => {
@@ -538,7 +538,7 @@ export default function SystemConfigPanel() {
                 </div>
             </div>
 
-            {lastResult && (
+            {last_result && (
                 <div className="json-explorer">
                     <div className="explorer-header">
                         <div className="explorer-header-left">
@@ -546,7 +546,7 @@ export default function SystemConfigPanel() {
                         </div>
                     </div>
                     <div className="explorer-body">
-                        <pre>{JSON.stringify(lastResult, null, 2)}</pre>
+                        <pre>{JSON.stringify(last_result, null, 2)}</pre>
                     </div>
                 </div>
             )}

@@ -6,17 +6,17 @@ import { readDriveMoveItem, writeDriveMoveItem } from "@/pages/drive/dragAndDrop
 
 const INTERNAL_DRAG_TYPES = new Set(["application/x-sgrn-drive-item+json", "application/json"]);
 
-export function useFileListDragAndDrop(onMoveItems?: (items: DriveMoveItem[], targetId: number) => void) {
-    const [dragOverPath, setDragOverPath] = useState<string | null>(null);
+export function useFileListDragAndDrop(t_on_move_items?: (items: DriveMoveItem[], targetId: number) => void) {
+    const [drag_over_path, setDragOverPath] = useState<string | null>(null);
 
     const handleDragStart = useCallback(
-        (event: DragEvent<HTMLElement>, item: DriveMoveItem) => {
-            if (!onMoveItems) return;
+        (t_event: DragEvent<HTMLElement>, t_item: DriveMoveItem) => {
+            if (!t_on_move_items) return;
 
-            event.dataTransfer.effectAllowed = "move";
-            writeDriveMoveItem(event.dataTransfer, item);
+            t_event.dataTransfer.effectAllowed = "move";
+            writeDriveMoveItem(t_event.dataTransfer, t_item);
         },
-        [onMoveItems],
+        [t_on_move_items],
     );
 
     const handleDragEnd = useCallback(() => {
@@ -24,48 +24,48 @@ export function useFileListDragAndDrop(onMoveItems?: (items: DriveMoveItem[], ta
     }, []);
 
     const handleFolderDragOver = useCallback(
-        (event: DragEvent<HTMLElement>, folder: DriveFolder) => {
-            if (!onMoveItems || folder.id == null) return;
+        (t_event: DragEvent<HTMLElement>, t_folder: DriveFolder) => {
+            if (!t_on_move_items || t_folder.id == null) return;
 
-            const isInternalMove = Array.from(event.dataTransfer.types).some((type) => INTERNAL_DRAG_TYPES.has(type));
-            if (!isInternalMove) return;
+            const is_internal_move = Array.from(t_event.dataTransfer.types).some((t_type) => INTERNAL_DRAG_TYPES.has(t_type));
+            if (!is_internal_move) return;
 
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "move";
-            setDragOverPath(folder.path);
+            t_event.preventDefault();
+            t_event.dataTransfer.dropEffect = "move";
+            setDragOverPath(t_folder.path);
         },
-        [onMoveItems],
+        [t_on_move_items],
     );
 
-    const handleFolderDragLeave = useCallback((event: DragEvent<HTMLElement>, folderPath: string) => {
-        const nextTarget = event.relatedTarget;
-        if (typeof Node !== "undefined" && nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
+    const handleFolderDragLeave = useCallback((t_event: DragEvent<HTMLElement>, t_folder_path: string) => {
+        const next_target = t_event.relatedTarget;
+        if (typeof Node !== "undefined" && next_target instanceof Node && t_event.currentTarget.contains(next_target)) return;
 
-        setDragOverPath((currentPath) => (currentPath === folderPath ? null : currentPath));
+        setDragOverPath((t_current_path) => (t_current_path === t_folder_path ? null : t_current_path));
     }, []);
 
     const handleFolderDrop = useCallback(
-        (event: DragEvent<HTMLElement>, targetFolder: DriveFolder) => {
+        (t_event: DragEvent<HTMLElement>, t_target_folder: DriveFolder) => {
             setDragOverPath(null);
-            if (!onMoveItems || targetFolder.id == null) return;
+            if (!t_on_move_items || t_target_folder.id == null) return;
 
-            const draggedItem = readDriveMoveItem(event.dataTransfer);
+            const dragged_item = readDriveMoveItem(t_event.dataTransfer);
             // Let the page-level upload drop target handle files dragged from the OS.
-            if (!draggedItem) return;
+            if (!dragged_item) return;
 
-            event.preventDefault();
-            event.stopPropagation();
+            t_event.preventDefault();
+            t_event.stopPropagation();
 
             // A folder cannot be moved into itself.
-            if (draggedItem.type === "folder" && draggedItem.id === targetFolder.id) return;
+            if (dragged_item.type === "folder" && dragged_item.id === t_target_folder.id) return;
 
-            onMoveItems([draggedItem], targetFolder.id);
+            t_on_move_items([dragged_item], t_target_folder.id);
         },
-        [onMoveItems],
+        [t_on_move_items],
     );
 
     return {
-        dragOverPath,
+        dragOverPath: drag_over_path,
         handleDragStart,
         handleDragEnd,
         handleFolderDragOver,

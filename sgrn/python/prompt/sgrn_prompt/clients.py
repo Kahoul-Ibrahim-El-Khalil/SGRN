@@ -12,19 +12,19 @@ from urllib.parse import quote
 import httpx
 
 
-def _auth(token: str, request_id: str | None = None) -> dict[str, str]:
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-    if request_id:
-        headers["X-Request-ID"] = request_id
+def _auth(t_token: str, t_request_id: str | None = None) -> dict[str, str]:
+    headers = {"Authorization": f"Bearer {t_token}", "Accept": "application/json"}
+    if t_request_id:
+        headers["X-Request-ID"] = t_request_id
     return headers
 
 
-async def _backoff(response: httpx.Response | None, attempt: int) -> None:
-    retry_after = response.headers.get("Retry-After") if response is not None else None
+async def _backoff(t_response: httpx.Response | None, t_attempt: int) -> None:
+    retry_after = t_response.headers.get("Retry-After") if t_response is not None else None
     try:
-        delay = min(5.0, max(0.0, float(retry_after))) if retry_after else 0.15 * (2 ** attempt)
+        delay = min(5.0, max(0.0, float(retry_after))) if retry_after else 0.15 * (2 ** t_attempt)
     except ValueError:
-        delay = 0.15 * (2 ** attempt)
+        delay = 0.15 * (2 ** t_attempt)
     await asyncio.sleep(delay)
 
 
@@ -33,15 +33,15 @@ class DatastoreClient:
         self._base = base_url.rstrip("/")
         self._http = http
 
-    async def _request(self, method: str, path: str, token: str, *, retry: bool = True, **kwargs: Any) -> httpx.Response:
+    async def _request(self, t_method: str, t_path: str, t_token: str, *, retry: bool = True, **kwargs: Any) -> httpx.Response:
         attempts = 3 if retry else 1
         request_id = uuid.uuid4().hex
         custom_headers = kwargs.pop("headers", {})
         for attempt in range(attempts):
             response: httpx.Response | None = None
             try:
-                headers = {**_auth(token, request_id), **custom_headers}
-                response = await self._http.request(method, f"{self._base}{path}", headers=headers, **kwargs)
+                headers = {**_auth(t_token, request_id), **custom_headers}
+                response = await self._http.request(t_method, f"{self._base}{t_path}", headers=headers, **kwargs)
                 if response.status_code not in {429, 502, 503, 504} or attempt == attempts - 1:
                     response.raise_for_status()
                     return response
@@ -133,33 +133,33 @@ class GatewayClient:
         self._cache: dict[tuple[str, str, str], tuple[float, Any]] = {}
         self._cache_ttl_s = 0.5
 
-    def _cache_key(self, token: str, path: str) -> tuple[str, str, str]:
+    def _cacheKey(self, t_token: str, t_path: str) -> tuple[str, str, str]:
         # Keep the bearer token out of the cache key while preventing cross-user
         # reads from sharing a cached live value.
         import hashlib
-        return hashlib.sha256(token.encode()).hexdigest(), path, self._base
+        return hashlib.sha256(t_token.encode()).hexdigest(), t_path, self._base
 
-    async def _cached_get(self, token: str, path: str) -> Any:
-        key = self._cache_key(token, path)
+    async def _cachedGet(self, t_token: str, t_path: str) -> Any:
+        key = self._cacheKey(t_token, t_path)
         now = time.monotonic()
         cached = self._cache.get(key)
         if cached and cached[0] > now:
             return deepcopy(cached[1])
-        value = await self._get(token, path)
+        value = await self._get(t_token, t_path)
         self._cache[key] = (now + self._cache_ttl_s, value)
         if len(self._cache) > 512:
             self._cache = {k: v for k, v in self._cache.items() if v[0] > now}
         return deepcopy(value)
 
-    async def _request(self, method: str, path: str, token: str, *, retry: bool = True, **kwargs: Any) -> httpx.Response:
+    async def _request(self, t_method: str, t_path: str, t_token: str, *, retry: bool = True, **kwargs: Any) -> httpx.Response:
         attempts = 3 if retry else 1
         request_id = uuid.uuid4().hex
         custom_headers = kwargs.pop("headers", {})
         for attempt in range(attempts):
             response: httpx.Response | None = None
             try:
-                response = await self._http.request(method, f"{self._base}{path}",
-                                                    headers={**_auth(token, request_id), **custom_headers}, **kwargs)
+                response = await self._http.request(t_method, f"{self._base}{t_path}",
+                                                    headers={**_auth(t_token, request_id), **custom_headers}, **kwargs)
                 if response.status_code not in {429, 502, 503, 504} or attempt == attempts - 1:
                     response.raise_for_status()
                     return response
@@ -169,23 +169,23 @@ class GatewayClient:
             await _backoff(response, attempt)
         raise RuntimeError("unreachable retry state")
 
-    async def _get(self, token: str, path: str) -> Any:
-        r = await self._request("GET", path, token)
+    async def _get(self, t_token: str, t_path: str) -> Any:
+        r = await self._request("GET", t_path, t_token)
         return r.json()
 
     async def data(self, token: str, path: str = "") -> Any:
-        return await self._cached_get(token, f"/data/{path.lstrip('/')}")
+        return await self._cachedGet(token, f"/data/{path.lstrip('/')}")
 
     async def tags(self, token: str) -> Any:
-        return await self._cached_get(token, "/tags")
+        return await self._cachedGet(token, "/tags")
 
     async def tag(self, token: str, name: str) -> Any:
-        return await self._cached_get(token, f"/tags/{quote(name, safe='')}")
+        return await self._cachedGet(token, f"/tags/{quote(name, safe='')}")
 
     async def alarms(self, token: str) -> Any:
         """Fetch active alarms if the gateway exposes /alarms; otherwise degrade cleanly."""
         try:
-            return await self._cached_get(token, "/alarms")
+            return await self._cachedGet(token, "/alarms")
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code in {404, 405, 501}:
                 return {"available": False, "alarms": [], "note": "Gateway does not expose /alarms."}
@@ -221,6 +221,6 @@ class GatewayClient:
     async def write_tag(self, token: str, name: str, value: Any) -> Any:
         r = await self._request("POST", f"/tags/{quote(name, safe='')}", token, retry=False,
                                 content=json.dumps(value), headers={"Content-Type": "application/json"})
-        prefix = self._cache_key(token, f"/tags/{quote(name, safe='')}")
+        prefix = self._cacheKey(token, f"/tags/{quote(name, safe='')}")
         self._cache.pop(prefix, None)
         return r.json()

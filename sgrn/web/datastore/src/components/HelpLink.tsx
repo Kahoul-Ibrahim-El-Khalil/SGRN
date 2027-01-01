@@ -9,20 +9,20 @@ interface HelpLinkProps {
     className?: string;
 }
 
-export function HelpLink({ topic, label, compact = true, className = "" }: HelpLinkProps) {
-    const { openHelpTopic } = useHelp();
-    const target = CONTEXTUAL_HELP_TARGETS[topic];
+export function HelpLink({ topic: t_topic, label: t_label, compact: t_compact = true, className: t_class_name = "" }: HelpLinkProps) {
+    const { openHelpTopic: open_help_topic } = useHelp();
+    const target = CONTEXTUAL_HELP_TARGETS[t_topic];
 
     return (
         <button
             type="button"
-            onClick={() => openHelpTopic(topic)}
+            onClick={() => open_help_topic(t_topic)}
             title={target.label}
             aria-label={target.label}
-            className={`docs-help-trigger ${compact ? "docs-help-trigger-compact" : ""} ${className}`.trim()}
+            className={`docs-help-trigger ${t_compact ? "docs-help-trigger-compact" : ""} ${t_class_name}`.trim()}
         >
             <HelpCircle size={14} className="shrink-0" />
-            {label ? <span>{label}</span> : null}
+            {t_label ? <span>{t_label}</span> : null}
         </button>
     );
 }

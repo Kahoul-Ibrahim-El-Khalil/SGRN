@@ -8,10 +8,10 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from .config import Settings
 
 
-def _token(authorization: str | None, cookie: str | None) -> str:
-    if authorization and authorization.lower().startswith("bearer "):
-        return authorization[7:].strip()
-    for part in (cookie or "").split(";"):
+def _token(t_authorization: str | None, t_cookie: str | None) -> str:
+    if t_authorization and t_authorization.lower().startswith("bearer "):
+        return t_authorization[7:].strip()
+    for part in (t_cookie or "").split(";"):
         if part.strip().startswith("SGRN_SESSION="):
             return part.strip().split("=", 1)[1]
     raise HTTPException(401, "missing bearer token")
@@ -28,11 +28,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="SGRN prompt control worker", version="0.1.0", lifespan=lifespan)
 
-    async def _introspect(request: Request, token: str) -> dict:
+    async def _introspect(t_request: Request, t_token: str) -> dict:
         try:
-            response = await request.app.state.http.get(
+            response = await t_request.app.state.http.get(
                 f"{settings.datastore_url.rstrip('/')}/api/v1/auth/introspect",
-                headers={"Authorization": f"Bearer {token}"},
+                headers={"Authorization": f"Bearer {t_token}"},
             )
         except httpx.HTTPError as exc:
             raise HTTPException(503, "datastore identity service unavailable") from exc

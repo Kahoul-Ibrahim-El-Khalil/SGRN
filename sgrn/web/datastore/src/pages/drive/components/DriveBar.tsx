@@ -76,27 +76,33 @@ interface ScopeTabsProps {
     onSwitchScope: (scope: StorageScope) => void;
 }
 
-function ScopeTabs({ currentScope, isAdmin, onSwitchScope }: ScopeTabsProps) {
-    const visibleTabs = SCOPE_TABS.filter((tab) => isAdmin || !tab.adminOnly);
+function ScopeTabs({ currentScope: t_current_scope, isAdmin: t_is_admin, onSwitchScope: t_on_switch_scope }: ScopeTabsProps) {
+    const visible_tabs = SCOPE_TABS.filter((t_tab) => t_is_admin || !t_tab.adminOnly);
 
     return (
         <div className="drive-scope-tabs">
-            {visibleTabs.map(({ scope, label }) => (
+            {visible_tabs.map(({ scope: t_scope, label: t_label }) => (
                 <button
-                    key={scope}
+                    key={t_scope}
                     type="button"
-                    onClick={() => onSwitchScope(scope)}
-                    className={`drive-scope-btn ${currentScope === scope ? "drive-scope-btn-active" : ""}`}
+                    onClick={() => t_on_switch_scope(t_scope)}
+                    className={`drive-scope-btn ${t_current_scope === t_scope ? "drive-scope-btn-active" : ""}`}
                 >
-                    {scope !== "personal" && <Shield size={14} />}
-                    <span>{label}</span>
+                    {t_scope !== "personal" && <Shield size={14} />}
+                    <span>{t_label}</span>
                 </button>
             ))}
         </div>
     );
 }
 
-function ViewToggle({ viewMode, onSetViewMode }: { viewMode: ViewMode; onSetViewMode: (mode: ViewMode) => void }) {
+function ViewToggle({
+    viewMode: t_view_mode,
+    onSetViewMode: t_on_set_view_mode,
+}: {
+    viewMode: ViewMode;
+    onSetViewMode: (mode: ViewMode) => void;
+}) {
     const options: { mode: ViewMode; title: string; icon: typeof LayoutGrid }[] = [
         { mode: "grid", title: "Grid view", icon: LayoutGrid },
         { mode: "list", title: "List view", icon: List },
@@ -104,14 +110,14 @@ function ViewToggle({ viewMode, onSetViewMode }: { viewMode: ViewMode; onSetView
 
     return (
         <div className="drive-view-toggle" role="group" aria-label="View mode">
-            {options.map(({ mode, title, icon: Icon }) => (
+            {options.map(({ mode: t_mode, title: t_title, icon: Icon }) => (
                 <button
-                    key={mode}
+                    key={t_mode}
                     type="button"
-                    onClick={() => onSetViewMode(mode)}
-                    className={`drive-view-btn${viewMode === mode ? " drive-view-btn-active" : ""}`}
-                    title={title}
-                    aria-pressed={viewMode === mode}
+                    onClick={() => t_on_set_view_mode(t_mode)}
+                    className={`drive-view-btn${t_view_mode === t_mode ? " drive-view-btn-active" : ""}`}
+                    title={t_title}
+                    aria-pressed={t_view_mode === t_mode}
                 >
                     <Icon size={16} />
                 </button>
@@ -120,7 +126,7 @@ function ViewToggle({ viewMode, onSetViewMode }: { viewMode: ViewMode; onSetView
     );
 }
 
-function SearchBox({ value, onChange }: { value: string; onChange: (query: string) => void }) {
+function SearchBox({ value: t_value, onChange: t_on_change }: { value: string; onChange: (query: string) => void }) {
     return (
         <div className="drive-search-wrapper">
             <Search size={16} className="drive-search-icon" />
@@ -128,8 +134,8 @@ function SearchBox({ value, onChange }: { value: string; onChange: (query: strin
                 type="search"
                 placeholder="Search files and folders"
                 className="drive-search-input"
-                value={value}
-                onChange={(e) => onChange(e.target.value)}
+                value={t_value}
+                onChange={(t_e) => t_on_change(t_e.target.value)}
                 aria-label="Search files and folders"
             />
         </div>
@@ -142,7 +148,7 @@ interface SortMenuProps {
     onSort: (key: DriveSortKey) => void;
 }
 
-function SortMenu({ sortBy, sortOrder, onSort }: SortMenuProps) {
+function SortMenu({ sortBy: t_sort_by, sortOrder: t_sort_order, onSort: t_on_sort }: SortMenuProps) {
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -150,22 +156,22 @@ function SortMenu({ sortBy, sortOrder, onSort }: SortMenuProps) {
                     type="button"
                     className="btn-industrial-secondary drive-toolbar-btn"
                     title="Sort listing"
-                    aria-label={`Sorted by ${SORT_LABELS[sortBy]}, ${sortOrder === "asc" ? "ascending" : "descending"}`}
+                    aria-label={`Sorted by ${SORT_LABELS[t_sort_by]}, ${t_sort_order === "asc" ? "ascending" : "descending"}`}
                 >
                     <ArrowUpDown size={16} />
-                    <span>{SORT_LABELS[sortBy]}</span>
-                    {sortOrder === "asc" ? <ArrowUp size={14} /> : <ArrowDown size={14} />}
+                    <span>{SORT_LABELS[t_sort_by]}</span>
+                    {t_sort_order === "asc" ? <ArrowUp size={14} /> : <ArrowDown size={14} />}
                 </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-44 bg-popover border-border text-popover-foreground shadow-xl">
-                {(Object.keys(SORT_LABELS) as DriveSortKey[]).map((key) => (
+                {(Object.keys(SORT_LABELS) as DriveSortKey[]).map((t_key) => (
                     <DropdownMenuItem
-                        key={key}
+                        key={t_key}
                         className="cursor-pointer hover:bg-foreground/5 focus:bg-foreground/5 py-2"
-                        onClick={() => onSort(key)}
+                        onClick={() => t_on_sort(t_key)}
                     >
-                        <span className="flex-1">{SORT_LABELS[key]}</span>
-                        {sortBy === key && <Check size={14} className="text-primary" />}
+                        <span className="flex-1">{SORT_LABELS[t_key]}</span>
+                        {t_sort_by === t_key && <Check size={14} className="text-primary" />}
                     </DropdownMenuItem>
                 ))}
             </DropdownMenuContent>
@@ -184,22 +190,22 @@ interface UploadButtonsProps {
 }
 
 function UploadButtons({
-    canWrite,
-    uploading,
-    fileInputRef,
-    folderInputRef,
-    onNewFolder,
-    onFileChange,
-    onFolderChange,
+    canWrite: t_can_write,
+    uploading: t_uploading,
+    fileInputRef: t_file_input_ref,
+    folderInputRef: t_folder_input_ref,
+    onNewFolder: t_on_new_folder,
+    onFileChange: t_on_file_change,
+    onFolderChange: t_on_folder_change,
 }: UploadButtonsProps) {
     return (
         <>
             <button
                 type="button"
-                onClick={onNewFolder}
-                disabled={!canWrite}
+                onClick={t_on_new_folder}
+                disabled={!t_can_write}
                 className="btn-industrial-secondary drive-toolbar-btn"
-                title={canWrite ? "Create folder" : WRITE_DENIED_TITLE}
+                title={t_can_write ? "Create folder" : WRITE_DENIED_TITLE}
             >
                 <FolderPlus size={16} />
                 <span>New folder</span>
@@ -207,49 +213,49 @@ function UploadButtons({
 
             <button
                 type="button"
-                onClick={() => folderInputRef.current?.click()}
-                disabled={uploading || !canWrite}
+                onClick={() => t_folder_input_ref.current?.click()}
+                disabled={t_uploading || !t_can_write}
                 className="btn-industrial-secondary drive-toolbar-btn"
-                title={canWrite ? "Upload folder" : WRITE_DENIED_TITLE}
+                title={t_can_write ? "Upload folder" : WRITE_DENIED_TITLE}
             >
                 <Folder size={16} />
                 <span>Upload folder</span>
             </button>
             <input
-                ref={folderInputRef}
+                ref={t_folder_input_ref}
                 type="file"
                 {...DIRECTORY_INPUT_ATTRIBUTES}
                 className="drive-hidden-input"
-                onChange={onFolderChange}
+                onChange={t_on_folder_change}
             />
 
             <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploading || !canWrite}
+                onClick={() => t_file_input_ref.current?.click()}
+                disabled={t_uploading || !t_can_write}
                 className="btn-industrial-primary drive-toolbar-btn"
-                title={canWrite ? "Upload files" : WRITE_DENIED_TITLE}
+                title={t_can_write ? "Upload files" : WRITE_DENIED_TITLE}
             >
                 <Upload size={16} />
                 <span>Upload files</span>
             </button>
-            <input ref={fileInputRef} type="file" multiple className="drive-hidden-input" onChange={onFileChange} />
+            <input ref={t_file_input_ref} type="file" multiple className="drive-hidden-input" onChange={t_on_file_change} />
         </>
     );
 }
 
-function EncryptToggle({ enabled, onToggle }: { enabled: boolean; onToggle: () => void }) {
+function EncryptToggle({ enabled: t_enabled, onToggle: t_on_toggle }: { enabled: boolean; onToggle: () => void }) {
     return (
         <button
             type="button"
-            onClick={onToggle}
-            className={`btn-industrial-secondary drive-toolbar-btn ${enabled ? "text-amber-500 border-amber-500/40 bg-amber-500/10" : ""}`}
-            title={enabled ? "Encryption-at-rest: ON (AES-256-GCM)" : "Encryption-at-rest: OFF (Plaintext)"}
+            onClick={t_on_toggle}
+            className={`btn-industrial-secondary drive-toolbar-btn ${t_enabled ? "text-amber-500 border-amber-500/40 bg-amber-500/10" : ""}`}
+            title={t_enabled ? "Encryption-at-rest: ON (AES-256-GCM)" : "Encryption-at-rest: OFF (Plaintext)"}
             aria-label="Toggle upload encryption"
-            aria-pressed={enabled}
+            aria-pressed={t_enabled}
         >
             <Lock size={15} />
-            <span>{enabled ? "Encrypted" : "Plaintext"}</span>
+            <span>{t_enabled ? "Encrypted" : "Plaintext"}</span>
         </button>
     );
 }
@@ -284,67 +290,67 @@ interface DriveBarProps {
 }
 
 export function DriveBar({
-    currentPath,
-    trail,
-    onNavigate,
-    currentScope,
-    isAdmin,
-    onSwitchScope,
-    viewMode,
-    uploading,
-    loading,
-    searchQuery,
-    fileInputRef,
-    folderInputRef,
-    onSetViewMode,
-    onNewFolder,
-    onFileChange,
-    onFolderChange,
-    onSearch,
-    onRefresh,
-    sortBy,
-    sortOrder,
-    onSort,
-    capabilities,
-    encryptUploads = false,
-    onToggleEncrypt,
+    currentPath: t_current_path,
+    trail: t_trail,
+    onNavigate: t_on_navigate,
+    currentScope: t_current_scope,
+    isAdmin: t_is_admin,
+    onSwitchScope: t_on_switch_scope,
+    viewMode: t_view_mode,
+    uploading: t_uploading,
+    loading: t_loading,
+    searchQuery: t_search_query,
+    fileInputRef: t_file_input_ref,
+    folderInputRef: t_folder_input_ref,
+    onSetViewMode: t_on_set_view_mode,
+    onNewFolder: t_on_new_folder,
+    onFileChange: t_on_file_change,
+    onFolderChange: t_on_folder_change,
+    onSearch: t_on_search,
+    onRefresh: t_on_refresh,
+    sortBy: t_sort_by,
+    sortOrder: t_sort_order,
+    onSort: t_on_sort,
+    capabilities: t_capabilities,
+    encryptUploads: t_encrypt_uploads = false,
+    onToggleEncrypt: t_on_toggle_encrypt,
 }: DriveBarProps) {
-    const canWrite = capabilities?.can_write !== false;
+    const canWrite = t_capabilities?.can_write !== false;
 
     return (
         <div className="drive-bar">
             <div className="drive-toolbar-row">
-                <ScopeTabs currentScope={currentScope} isAdmin={isAdmin} onSwitchScope={onSwitchScope} />
-                <ViewToggle viewMode={viewMode} onSetViewMode={onSetViewMode} />
-                <SearchBox value={searchQuery} onChange={onSearch} />
+                <ScopeTabs currentScope={t_current_scope} isAdmin={t_is_admin} onSwitchScope={t_on_switch_scope} />
+                <ViewToggle viewMode={t_view_mode} onSetViewMode={t_on_set_view_mode} />
+                <SearchBox value={t_search_query} onChange={t_on_search} />
 
                 <div className="drive-toolbar-actions">
-                    <SortMenu sortBy={sortBy} sortOrder={sortOrder} onSort={onSort} />
+                    <SortMenu sortBy={t_sort_by} sortOrder={t_sort_order} onSort={t_on_sort} />
                     <UploadButtons
                         canWrite={canWrite}
-                        uploading={uploading}
-                        fileInputRef={fileInputRef}
-                        folderInputRef={folderInputRef}
-                        onNewFolder={onNewFolder}
-                        onFileChange={onFileChange}
-                        onFolderChange={onFolderChange}
+                        uploading={t_uploading}
+                        fileInputRef={t_file_input_ref}
+                        folderInputRef={t_folder_input_ref}
+                        onNewFolder={t_on_new_folder}
+                        onFileChange={t_on_file_change}
+                        onFolderChange={t_on_folder_change}
                     />
-                    {onToggleEncrypt && <EncryptToggle enabled={encryptUploads} onToggle={onToggleEncrypt} />}
+                    {t_on_toggle_encrypt && <EncryptToggle enabled={t_encrypt_uploads} onToggle={t_on_toggle_encrypt} />}
                     <button
                         type="button"
-                        onClick={onRefresh}
+                        onClick={t_on_refresh}
                         className="btn-industrial-secondary drive-toolbar-btn drive-refresh-btn"
                         title="Refresh"
                         aria-label="Refresh listing"
                     >
-                        <RefreshCw size={16} className={loading ? "drive-spin" : ""} />
+                        <RefreshCw size={16} className={t_loading ? "drive-spin" : ""} />
                     </button>
                     <HelpLink topic="driveWorkspace" />
                 </div>
             </div>
 
             <div className="drive-breadcrumb-row">
-                <Breadcrumb path={currentPath} trail={trail} onNavigate={onNavigate} />
+                <Breadcrumb path={t_current_path} trail={t_trail} onNavigate={t_on_navigate} />
             </div>
         </div>
     );

@@ -39,7 +39,7 @@ export function createRemoteStore<T>(t_initial: T, t_load: () => Promise<T>): Re
 
     const publish = (t_next: RemoteSnapshot<T>) => {
         snapshot = t_next;
-        listeners.forEach((l) => l());
+        listeners.forEach((t_l) => t_l());
     };
 
     const refresh = async (): Promise<void> => {
@@ -92,16 +92,16 @@ export function useRemoteStore<T>(t_store: RemoteStore<T>, t_onError?: (t_messag
 
     // Surface each distinct failure once, not on every re-render.
     const reported = useRef<string | null>(null);
-    const onErrorRef = useRef(t_onError);
+    const on_error_ref = useRef(t_onError);
     useEffect(() => {
-        onErrorRef.current = t_onError;
+        on_error_ref.current = t_onError;
     });
     useEffect(() => {
         if (snapshot.error === null) {
             reported.current = null;
         } else if (snapshot.error !== reported.current) {
             reported.current = snapshot.error;
-            onErrorRef.current?.(snapshot.error);
+            on_error_ref.current?.(snapshot.error);
         }
     }, [snapshot.error]);
 

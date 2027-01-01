@@ -34,8 +34,8 @@ export function readAuthToken(): string {
   }
   const cookie = document.cookie
     .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("SGRN_SESSION="));
+    .map((t_part) => t_part.trim())
+    .find((t_part) => t_part.startsWith("SGRN_SESSION="));
   if (cookie) {
     return decodeURIComponent(cookie.slice("SGRN_SESSION=".length));
   }
@@ -51,22 +51,22 @@ export function isPlatformMounted(): boolean {
   );
 }
 
-function authHeaders(token: string): Record<string, string> {
+function authHeaders(t_token: string): Record<string, string> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (t_token) headers.Authorization = `Bearer ${t_token}`;
   return headers;
 }
 
 async function requestJson<T>(
-  path: string,
-  token: string,
-  init: RequestInit = {},
+  t_path: string,
+  t_token: string,
+  t_init: RequestInit = {},
 ): Promise<T> {
-  const res = await fetch(`/sgrn/api/v1/${path}`, {
-    ...init,
-    headers: { ...authHeaders(token), ...(init.headers ?? {}) },
+  const res = await fetch(`/sgrn/api/v1/${t_path}`, {
+    ...t_init,
+    headers: { ...authHeaders(t_token), ...(t_init.headers ?? {}) },
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -85,14 +85,14 @@ export type RuntimeFilesResponse = {
 };
 
 async function fetchGatewayRuntimeFiles(
-  resource: AdminResource,
-  token: string,
+  t_resource: AdminResource,
+  t_token: string,
 ): Promise<AdminFileResult> {
   const base =
     (window as unknown as { __SGRN_BASE__?: string }).__SGRN_BASE__ ?? "";
   const url = `${base}/api/runtime/files`;
   const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (t_token) headers.Authorization = `Bearer ${t_token}`;
   const res = await fetch(url, { headers });
   const body = (await res
     .json()
@@ -104,54 +104,54 @@ async function fetchGatewayRuntimeFiles(
     throw new Error(body.detail ?? body.error ?? `HTTP ${res.status}`);
   }
   const path =
-    resource === "config"
+    t_resource === "config"
       ? (body.config_path ?? "")
-      : resource === "schema"
+      : t_resource === "schema"
         ? (body.schema_path ?? "")
         : (body.policy_path ?? "");
   const content =
-    resource === "config"
+    t_resource === "config"
       ? (body.config ?? "")
-      : resource === "schema"
+      : t_resource === "schema"
         ? (body.schema ?? "")
         : (body.policy ?? "");
   if (!content) {
-    throw new Error(`Gateway did not expose a ${resource} file`);
+    throw new Error(`Gateway did not expose a ${t_resource} file`);
   }
   return { path, content };
 }
 
 export async function fetchAdminFile(
-  resource: AdminResource,
-  token: string,
+  t_resource: AdminResource,
+  t_token: string,
 ): Promise<AdminFileResult> {
   try {
-    if (resource === "config") {
+    if (t_resource === "config") {
       const data = await requestJson<{ path: string; config: unknown }>(
         "gateway/config",
-        token,
+        t_token,
       );
       return { path: data.path, content: JSON.stringify(data.config, null, 2) };
     }
-    return await requestJson<AdminFileResult>(`gateway/${resource}`, token);
+    return await requestJson<AdminFileResult>(`gateway/${t_resource}`, t_token);
   } catch {
     // Fall back to the running gateway's own launched files so the UI still
     // shows config/schema/policy when Platform has no ~/.sgrn/gateway/ dir.
-    return fetchGatewayRuntimeFiles(resource, token);
+    return fetchGatewayRuntimeFiles(t_resource, t_token);
   }
 }
 
 async function saveGatewayRuntimeFile(
-  resource: AdminResource,
-  content: string,
-  token: string,
+  t_resource: AdminResource,
+  t_content: string,
+  t_token: string,
 ): Promise<AdminSaveResult> {
   const base =
     (window as unknown as { __SGRN_BASE__?: string }).__SGRN_BASE__ ?? "";
   const res = await fetch(`${base}/api/runtime/files`, {
     method: "PUT",
-    headers: authHeaders(token),
-    body: JSON.stringify({ kind: resource, content }),
+    headers: authHeaders(t_token),
+    body: JSON.stringify({ kind: t_resource, content: t_content }),
   });
   const body = (await res.json().catch(() => ({}))) as AdminSaveResult & {
     error?: string;
@@ -164,15 +164,15 @@ async function saveGatewayRuntimeFile(
 }
 
 async function rollbackGatewayRuntimeFile(
-  resource: AdminResource,
-  token: string,
+  t_resource: AdminResource,
+  t_token: string,
 ): Promise<AdminSaveResult> {
   const base =
     (window as unknown as { __SGRN_BASE__?: string }).__SGRN_BASE__ ?? "";
   const res = await fetch(`${base}/api/runtime/files/rollback`, {
     method: "POST",
-    headers: authHeaders(token),
-    body: JSON.stringify({ kind: resource }),
+    headers: authHeaders(t_token),
+    body: JSON.stringify({ kind: t_resource }),
   });
   const body = (await res.json().catch(() => ({}))) as AdminSaveResult & {
     error?: string;
@@ -185,36 +185,42 @@ async function rollbackGatewayRuntimeFile(
 }
 
 export async function saveAdminFile(
-  resource: AdminResource,
-  content: string,
-  token: string,
+  t_resource: AdminResource,
+  t_content: string,
+  t_token: string,
 ): Promise<AdminSaveResult> {
   try {
     const body =
-      resource === "config" ? { config: JSON.parse(content) } : { content };
-    return await requestJson<AdminSaveResult>(`gateway/${resource}`, token, {
-      method: "PUT",
-      body: JSON.stringify(body),
-    });
+      t_resource === "config"
+        ? { config: JSON.parse(t_content) }
+        : { content: t_content };
+    return await requestJson<AdminSaveResult>(
+      `gateway/${t_resource}`,
+      t_token,
+      {
+        method: "PUT",
+        body: JSON.stringify(body),
+      },
+    );
   } catch {
-    return saveGatewayRuntimeFile(resource, content, token);
+    return saveGatewayRuntimeFile(t_resource, t_content, t_token);
   }
 }
 
 export async function rollbackAdminFile(
-  resource: AdminResource,
-  token: string,
+  t_resource: AdminResource,
+  t_token: string,
 ): Promise<AdminSaveResult> {
   try {
     return await requestJson<AdminSaveResult>(
-      `gateway/${resource}/rollback`,
-      token,
+      `gateway/${t_resource}/rollback`,
+      t_token,
       {
         method: "POST",
       },
     );
   } catch {
-    return rollbackGatewayRuntimeFile(resource, token);
+    return rollbackGatewayRuntimeFile(t_resource, t_token);
   }
 }
 
@@ -227,13 +233,13 @@ export type IdentityInfo = {
 };
 
 export async function fetchIdentityInfo(
-  token: string,
+  t_token: string,
 ): Promise<IdentityInfo | null> {
   const base =
     (window as unknown as { __SGRN_BASE__?: string }).__SGRN_BASE__ ?? "";
   try {
     const headers: Record<string, string> = {};
-    if (token) headers.Authorization = `Bearer ${token}`;
+    if (t_token) headers.Authorization = `Bearer ${t_token}`;
     const res = await fetch(`${base}/api/identity/me`, { headers });
     if (!res.ok) return null;
     return (await res.json()) as IdentityInfo;
@@ -242,11 +248,11 @@ export async function fetchIdentityInfo(
   }
 }
 
-export function isAdminIdentity(info: IdentityInfo | null): boolean {
+export function isAdminIdentity(t_info: IdentityInfo | null): boolean {
   // In standalone local mode (no external identity provider), allow local admin.
-  if (!info || info.provider === "local") return true;
-  if (!info.authenticated) return false;
-  return info.is_platform_admin === true || (info.admin_level ?? 0) >= 3;
+  if (!t_info || t_info.provider === "local") return true;
+  if (!t_info.authenticated) return false;
+  return t_info.is_platform_admin === true || (t_info.admin_level ?? 0) >= 3;
 }
 
 // ── Independent Gateway Accounts & Path Visibility (SQLite) ─────────────────
@@ -285,9 +291,9 @@ export function readGatewayLocalToken(): string {
   );
 }
 
-export function saveGatewayLocalToken(token: string): void {
-  if (token) {
-    sessionStorage.setItem(GW_LOCAL_TOKEN_KEY, token);
+export function saveGatewayLocalToken(t_token: string): void {
+  if (t_token) {
+    sessionStorage.setItem(GW_LOCAL_TOKEN_KEY, t_token);
   } else {
     sessionStorage.removeItem(GW_LOCAL_TOKEN_KEY);
     localStorage.removeItem(GW_LOCAL_TOKEN_KEY);
@@ -295,19 +301,19 @@ export function saveGatewayLocalToken(token: string): void {
 }
 
 async function gwApi<T>(
-  path: string,
-  token: string,
-  init: RequestInit = {},
+  t_path: string,
+  t_token: string,
+  t_init: RequestInit = {},
 ): Promise<T> {
   const base =
     (window as unknown as { __SGRN_BASE__?: string }).__SGRN_BASE__ ?? "";
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${base}/api/gateway/${path}`, {
-    ...init,
-    headers: { ...headers, ...(init.headers ?? {}) },
+  if (t_token) headers.Authorization = `Bearer ${t_token}`;
+  const res = await fetch(`${base}/api/gateway/${t_path}`, {
+    ...t_init,
+    headers: { ...headers, ...(t_init.headers ?? {}) },
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -320,90 +326,97 @@ async function gwApi<T>(
   return body as T;
 }
 
-export function fetchGatewayAuthMe(token: string): Promise<GatewayAuthStatus> {
-  return gwApi<GatewayAuthStatus>("auth/me", token);
+export function fetchGatewayAuthMe(
+  t_token: string,
+): Promise<GatewayAuthStatus> {
+  return gwApi<GatewayAuthStatus>("auth/me", t_token);
 }
 
 export function bootstrapGatewayAdmin(
-  username: string,
-  password: string,
+  t_username: string,
+  t_password: string,
 ): Promise<{ token: string; user: GatewayUser }> {
   return gwApi("auth/bootstrap", "", {
     method: "POST",
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username: t_username, password: t_password }),
   });
 }
 
 export function loginGatewayLocal(
-  username: string,
-  password: string,
+  t_username: string,
+  t_password: string,
 ): Promise<{ token: string; user: GatewayUser }> {
   return gwApi("auth/login", "", {
     method: "POST",
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username: t_username, password: t_password }),
   });
 }
 
-export function logoutGatewayLocal(token: string): Promise<unknown> {
-  return gwApi("auth/logout", token, { method: "POST" });
+export function logoutGatewayLocal(t_token: string): Promise<unknown> {
+  return gwApi("auth/logout", t_token, { method: "POST" });
 }
 
-export async function listGatewayUsers(token: string): Promise<GatewayUser[]> {
-  const data = await gwApi<{ users: GatewayUser[] }>("users", token);
+export async function listGatewayUsers(
+  t_token: string,
+): Promise<GatewayUser[]> {
+  const data = await gwApi<{ users: GatewayUser[] }>("users", t_token);
   return data.users ?? [];
 }
 
 export function createGatewayUser(
-  payload: {
+  t_payload: {
     username: string;
     password: string;
     role: "admin" | "operator" | "viewer";
     source?: "local" | "datastore";
   },
-  token: string,
+  t_token: string,
 ): Promise<GatewayUser> {
-  return gwApi<GatewayUser>("users", token, {
+  return gwApi<GatewayUser>("users", t_token, {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify(t_payload),
   });
 }
 
-export function deleteGatewayUser(id: number, token: string): Promise<unknown> {
-  return gwApi(`users/${id}`, token, { method: "DELETE" });
+export function deleteGatewayUser(
+  t_id: number,
+  t_token: string,
+): Promise<unknown> {
+  return gwApi(`users/${t_id}`, t_token, { method: "DELETE" });
 }
 
 export async function listGatewayPathRules(
-  token: string,
+  t_token: string,
 ): Promise<GatewayPathRule[]> {
-  const data = await gwApi<{ rules: GatewayPathRule[] }>("path-rules", token);
+  const data = await gwApi<{ rules: GatewayPathRule[] }>("path-rules", t_token);
   return data.rules ?? [];
 }
 
 export function createGatewayPathRule(
-  payload: {
+  t_payload: {
     path_prefix: string;
     visibility: "public" | "private";
     user_id: number;
     access: "read" | "write";
   },
-  token: string,
+  t_token: string,
 ): Promise<GatewayPathRule> {
-  return gwApi<GatewayPathRule>("path-rules", token, {
+  return gwApi<GatewayPathRule>("path-rules", t_token, {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify(t_payload),
   });
 }
 
 export function deleteGatewayPathRule(
-  id: number,
-  token: string,
+  t_id: number,
+  t_token: string,
 ): Promise<unknown> {
-  return gwApi(`path-rules/${id}`, token, { method: "DELETE" });
+  return gwApi(`path-rules/${t_id}`, t_token, { method: "DELETE" });
 }
 
 export async function triggerGatewayAction(
-  action: "reload" | "restart",
-  token: string,
+  t_action: "reload" | "restart",
+  t_token: string,
 ): Promise<unknown> {
-  return requestJson(`gateway/${action}`, token, { method: "POST" });
+  return requestJson(`gateway/${t_action}`, t_token, { method: "POST" });
 }

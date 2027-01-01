@@ -19,11 +19,9 @@ Result<void> DatastoreShell::cmdRput(const std::vector<std::string>& t_args) {
         if (a == "--encrypt" || a == "-e") {
             encrypt = true;
         } else if ((a == "--chunk-size" || a == "-c") && i + 1 < t_args.size()) {
-            try {
-                chunk_size = std::stoll(t_args[++i]);
-            } catch (...) {
-                RETURN_ERROR("invalid chunk-size");
-            }
+            const std::optional<int64_t> parsed = parseInt<int64_t>(t_args[++i]);
+            RETURN_ERROR_IF(!parsed || *parsed <= 0, "invalid chunk-size");
+            chunk_size = *parsed;
         } else if (local.empty()) {
             local = expandLocalPath(a);
         } else if (remote.empty()) {

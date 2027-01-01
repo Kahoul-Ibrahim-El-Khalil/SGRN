@@ -11,39 +11,39 @@ interface BreadcrumbProps {
     onDropToPath?: (target: DrivePathNode | null, e: DragEvent) => void;
 }
 
-function getBreadcrumbLabel(segment: DrivePathNode): string {
+function getBreadcrumbLabel(t_segment: DrivePathNode): string {
     // If it's a service, display_name is the human name
-    if (segment.display_name && segment.display_name !== segment.name) {
-        return segment.display_name;
+    if (t_segment.display_name && t_segment.display_name !== t_segment.name) {
+        return t_segment.display_name;
     }
-    return segment.display_name || segment.name;
+    return t_segment.display_name || t_segment.name;
 }
 
-export function Breadcrumb({ path, onNavigate, trail, onDropToPath }: BreadcrumbProps) {
+export function Breadcrumb({ path: t_path, onNavigate: t_on_navigate, trail: t_trail, onDropToPath: t_on_drop_to_path }: BreadcrumbProps) {
     // Domain namespaces are rendered as real handles: canonical
     // /domains/<name>/<rest> displays as @<name>/<rest>. The synthetic
     // domain segment navigates back to the namespace root; segments deeper
     // in the trail belong to the in-domain directory tree (their storage
     // rows do not carry the /domains/<name> prefix, so no duplication).
-    const domainSegment = domainDisplaySegment(path);
+    const domain_segment = domainDisplaySegment(t_path);
 
     // Fallback when no trail: labels come from the *display* form, segment
     // paths are reconstructed from the canonical path for navigation.
-    const isDomainPath = path.startsWith(DOMAIN_PATH_PREFIX);
-    const rawPieces = path.split("/").filter(Boolean);
-    const displayPieces = (isDomainPath ? toDisplayDrivePath(path) : path).split("/").filter(Boolean);
-    const pieceOffset = isDomainPath ? 1 : 0; // raw carries the extra "domains" node
+    const is_domain_path = t_path.startsWith(DOMAIN_PATH_PREFIX);
+    const raw_pieces = t_path.split("/").filter(Boolean);
+    const display_pieces = (is_domain_path ? toDisplayDrivePath(t_path) : t_path).split("/").filter(Boolean);
+    const piece_offset = is_domain_path ? 1 : 0; // raw carries the extra "domains" node
     const segments =
-        trail && trail.length > 0
-            ? trail
-            : path === "/"
+        t_trail && t_trail.length > 0
+            ? t_trail
+            : t_path === "/"
               ? []
-              : displayPieces.map((label, k) => ({
-                    name: label,
-                    path: "/" + rawPieces.slice(0, k + 1 + pieceOffset).join("/"),
+              : display_pieces.map((t_label, t_k) => ({
+                    name: t_label,
+                    path: "/" + raw_pieces.slice(0, t_k + 1 + piece_offset).join("/"),
                 }));
 
-    const rendered = domainSegment && trail && trail.length > 0 ? [domainSegment, ...segments] : segments;
+    const rendered = domain_segment && t_trail && t_trail.length > 0 ? [domain_segment, ...segments] : segments;
 
     return (
         <nav className="drive-breadcrumb" aria-label="Breadcrumb">
@@ -51,53 +51,53 @@ export function Breadcrumb({ path, onNavigate, trail, onDropToPath }: Breadcrumb
                 type="button"
                 className="drive-breadcrumb-item drive-breadcrumb-root"
                 aria-label="Navigate to Drive root"
-                onClick={() => onNavigate("/")}
-                onDragOver={(e) => {
-                    if (!onDropToPath) return;
-                    e.preventDefault();
-                    e.currentTarget.classList.add("bg-white/10");
+                onClick={() => t_on_navigate("/")}
+                onDragOver={(t_e) => {
+                    if (!t_on_drop_to_path) return;
+                    t_e.preventDefault();
+                    t_e.currentTarget.classList.add("bg-white/10");
                 }}
-                onDragLeave={(e) => {
-                    e.currentTarget.classList.remove("bg-white/10");
+                onDragLeave={(t_e) => {
+                    t_e.currentTarget.classList.remove("bg-white/10");
                 }}
-                onDrop={(e) => {
-                    if (!onDropToPath) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    e.currentTarget.classList.remove("bg-white/10");
-                    onDropToPath(null, e);
+                onDrop={(t_e) => {
+                    if (!t_on_drop_to_path) return;
+                    t_e.preventDefault();
+                    t_e.stopPropagation();
+                    t_e.currentTarget.classList.remove("bg-white/10");
+                    t_on_drop_to_path(null, t_e);
                 }}
                 title="Go to root"
             />
 
-            {rendered.map((segment, index) => {
-                const segmentPath = segment.path;
-                const isLast = index === rendered.length - 1;
-                const label = "display_name" in segment ? getBreadcrumbLabel(segment as DrivePathNode) : segment.name;
+            {rendered.map((t_segment, t_index) => {
+                const segment_path = t_segment.path;
+                const is_last = t_index === rendered.length - 1;
+                const label = "display_name" in t_segment ? getBreadcrumbLabel(t_segment as DrivePathNode) : t_segment.name;
 
                 return (
-                    <span key={segmentPath} className="drive-breadcrumb-segment">
+                    <span key={segment_path} className="drive-breadcrumb-segment">
                         <ChevronRight size={14} className="drive-breadcrumb-separator" />
                         <button
                             type="button"
-                            className={`drive-breadcrumb-item ${isLast ? "drive-breadcrumb-current" : ""}`}
-                            aria-current={isLast ? "page" : undefined}
-                            onClick={() => onNavigate(segmentPath)}
-                            disabled={isLast}
-                            onDragOver={(e) => {
-                                if (!onDropToPath || isLast) return;
-                                e.preventDefault();
-                                e.currentTarget.classList.add("bg-white/10");
+                            className={`drive-breadcrumb-item ${is_last ? "drive-breadcrumb-current" : ""}`}
+                            aria-current={is_last ? "page" : undefined}
+                            onClick={() => t_on_navigate(segment_path)}
+                            disabled={is_last}
+                            onDragOver={(t_e) => {
+                                if (!t_on_drop_to_path || is_last) return;
+                                t_e.preventDefault();
+                                t_e.currentTarget.classList.add("bg-white/10");
                             }}
-                            onDragLeave={(e) => {
-                                e.currentTarget.classList.remove("bg-white/10");
+                            onDragLeave={(t_e) => {
+                                t_e.currentTarget.classList.remove("bg-white/10");
                             }}
-                            onDrop={(e) => {
-                                if (!onDropToPath || isLast) return;
-                                e.preventDefault();
-                                e.stopPropagation();
-                                e.currentTarget.classList.remove("bg-white/10");
-                                onDropToPath(segment as DrivePathNode, e);
+                            onDrop={(t_e) => {
+                                if (!t_on_drop_to_path || is_last) return;
+                                t_e.preventDefault();
+                                t_e.stopPropagation();
+                                t_e.currentTarget.classList.remove("bg-white/10");
+                                t_on_drop_to_path(t_segment as DrivePathNode, t_e);
                             }}
                         >
                             {label}

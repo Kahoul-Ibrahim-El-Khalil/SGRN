@@ -22,11 +22,11 @@ export function usePending(): Pending {
     // A counter, not a boolean: overlapping runs keep the flag up until the last one ends.
     const [count, setCount] = useState(0);
     const run = useCallback(async <R>(t_task: () => Promise<R>): Promise<R> => {
-        setCount((c) => c + 1);
+        setCount((t_c) => t_c + 1);
         try {
             return await t_task();
         } finally {
-            setCount((c) => c - 1);
+            setCount((t_c) => t_c - 1);
         }
     }, []);
     return { pending: count > 0, run };
@@ -43,8 +43,8 @@ export function usePendingKeys<K extends string | number>(): PendingKeys<K> {
     const [counts, setCounts] = useState<ReadonlyMap<K, number>>(new Map());
 
     const bump = (t_key: K, t_delta: 1 | -1) =>
-        setCounts((prev) => {
-            const next = new Map(prev);
+        setCounts((t_prev) => {
+            const next = new Map(t_prev);
             const value = (next.get(t_key) ?? 0) + t_delta;
             if (value <= 0) next.delete(t_key);
             else next.set(t_key, value);

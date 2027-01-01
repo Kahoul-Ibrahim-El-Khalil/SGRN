@@ -7,12 +7,12 @@ import { setGlobalEventHandler } from "@/backend/errorHandler";
  * Must be rendered inside EventProvider
  */
 export function EventHandlerInit() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
 
     useEffect(() => {
-        setGlobalEventHandler(showEvent);
+        setGlobalEventHandler(show_event);
         return () => setGlobalEventHandler(null);
-    }, [showEvent]);
+    }, [show_event]);
 
     return null;
 }

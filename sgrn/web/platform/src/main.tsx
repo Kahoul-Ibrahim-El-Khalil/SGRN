@@ -19,7 +19,7 @@ import {
 } from "./state";
 import "./style.css";
 
-const themeKey = "theme";
+const theme_key = "theme";
 const THEMES = [
   { id: "light", name: "Light" },
   { id: "dark", name: "Dark" },
@@ -34,20 +34,20 @@ const THEMES = [
 ] as const;
 
 type ThemeId = (typeof THEMES)[number]["id"];
-const THEME_IDS: string[] = THEMES.map((t) => t.id);
+const THEME_IDS: string[] = THEMES.map((t_t) => t_t.id);
 
 function readTheme(): ThemeId {
-  const saved = localStorage.getItem(themeKey);
+  const saved = localStorage.getItem(theme_key);
   return saved && THEME_IDS.includes(saved) ? (saved as ThemeId) : "light";
 }
 
-function applyTheme(theme: ThemeId) {
+function applyTheme(t_theme: ThemeId) {
   const root = document.documentElement;
   for (const id of THEME_IDS) root.classList.remove(id);
-  root.classList.add(theme);
-  root.dataset.theme = theme;
-  root.style.colorScheme = theme === "light" ? "light" : "dark";
-  localStorage.setItem(themeKey, theme);
+  root.classList.add(t_theme);
+  root.dataset.theme = t_theme;
+  root.style.colorScheme = t_theme === "light" ? "light" : "dark";
+  localStorage.setItem(theme_key, t_theme);
 }
 
 applyTheme(readTheme());
@@ -58,13 +58,13 @@ function useClock() {
     const id = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(id);
   }, []);
-  const timeStr = now.toLocaleTimeString([], {
+  const time_str = now.toLocaleTimeString([], {
     hour12: false,
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
   });
-  const dateStr = now
+  const date_str = now
     .toLocaleDateString([], {
       weekday: "long",
       day: "2-digit",
@@ -72,12 +72,12 @@ function useClock() {
       year: "numeric",
     })
     .toUpperCase();
-  return { timeStr, dateStr };
+  return { timeStr: time_str, dateStr: date_str };
 }
 
 function ThemeSelect({
-  theme,
-  onChange,
+  theme: t_theme,
+  onChange: t_on_change,
 }: {
   theme: ThemeId;
   onChange: (next: ThemeId) => void;
@@ -86,12 +86,12 @@ function ThemeSelect({
     <select
       aria-label="Theme"
       className="sgrn-theme-select"
-      value={theme}
-      onChange={(e) => onChange(e.target.value as ThemeId)}
+      value={t_theme}
+      onChange={(t_e) => t_on_change(t_e.target.value as ThemeId)}
     >
-      {THEMES.map((item) => (
-        <option key={item.id} value={item.id}>
-          {item.name}
+      {THEMES.map((t_item) => (
+        <option key={t_item.id} value={t_item.id}>
+          {t_item.name}
         </option>
       ))}
     </select>
@@ -99,13 +99,13 @@ function ThemeSelect({
 }
 
 async function signIn(
-  email: string,
-  password: string,
+  t_email: string,
+  t_password: string,
 ): Promise<{ token: string; user?: Record<string, unknown> }> {
   const r = await fetch("/api/v1/auth/user/signin", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email: t_email, password: t_password }),
   });
   const body = await r.json().catch(() => ({}));
   if (!r.ok)
@@ -115,15 +115,15 @@ async function signIn(
 }
 
 function LoginScreen({
-  theme,
-  onThemeChange,
-  email,
-  password,
-  busy,
-  error,
-  onEmail,
-  onPassword,
-  onSubmit,
+  theme: t_theme,
+  onThemeChange: t_on_theme_change,
+  email: t_email,
+  password: t_password,
+  busy: t_busy,
+  error: t_error,
+  onEmail: t_on_email,
+  onPassword: t_on_password,
+  onSubmit: t_on_submit,
 }: {
   theme: ThemeId;
   onThemeChange: (next: ThemeId) => void;
@@ -135,7 +135,7 @@ function LoginScreen({
   onPassword: (value: string) => void;
   onSubmit: (event: React.FormEvent) => void;
 }) {
-  const { timeStr, dateStr } = useClock();
+  const { timeStr: time_str, dateStr: date_str } = useClock();
 
   return (
     <div className="sgrn-signin-root">
@@ -145,14 +145,14 @@ function LoginScreen({
             <span className="sgrn-topbar-brand-mark">S</span>
             SGRN — Operator Sign In
           </span>
-          <ThemeSelect theme={theme} onChange={onThemeChange} />
+          <ThemeSelect theme={t_theme} onChange={t_on_theme_change} />
         </div>
         <div className="sgrn-signin-body">
           <h1 className="sgrn-signin-brand-title">Sign in</h1>
           <p className="sgrn-signin-brand-desc">
             Access Platform, Datastore, and Prompt with one account.
           </p>
-          <form className="sgrn-signin-form" onSubmit={onSubmit}>
+          <form className="sgrn-signin-form" onSubmit={t_on_submit}>
             <div className="sgrn-signin-field">
               <label className="sgrn-signin-label" htmlFor="platform-email">
                 Email address
@@ -163,9 +163,9 @@ function LoginScreen({
                 type="email"
                 autoComplete="username"
                 placeholder="operator@domain.com"
-                value={email}
-                onChange={(e) => onEmail(e.target.value)}
-                disabled={busy}
+                value={t_email}
+                onChange={(t_e) => t_on_email(t_e.target.value)}
+                disabled={t_busy}
                 required
               />
             </div>
@@ -179,23 +179,23 @@ function LoginScreen({
                 type="password"
                 autoComplete="current-password"
                 placeholder="••••••••••••"
-                value={password}
-                onChange={(e) => onPassword(e.target.value)}
-                disabled={busy}
+                value={t_password}
+                onChange={(t_e) => t_on_password(t_e.target.value)}
+                disabled={t_busy}
                 required
               />
             </div>
-            {error && (
+            {t_error && (
               <p className="sgrn-signin-error" role="alert">
-                {error}
+                {t_error}
               </p>
             )}
             <button
               type="submit"
               className="sgrn-btn sgrn-btn-primary sgrn-signin-submit"
-              disabled={busy}
+              disabled={t_busy}
             >
-              {busy ? "Signing in…" : "Sign in"}
+              {t_busy ? "Signing in…" : "Sign in"}
             </button>
           </form>
           <small className="sgrn-signin-note">
@@ -209,7 +209,7 @@ function LoginScreen({
             SYSTEM ONLINE
           </span>
           <span>
-            {timeStr} · {dateStr}
+            {time_str} · {date_str}
           </span>
         </div>
       </div>
@@ -227,21 +227,21 @@ function App() {
     theme,
     auth,
     status,
-    gateway: gatewayEditor,
-    logs: logViewer,
+    gateway: gateway_editor,
+    logs: log_viewer,
   } = state;
-  const { token, email, password, busy: loginBusy, error } = auth;
+  const { token, email, password, busy: login_busy, error } = auth;
   const { health, capabilities, action, llmModel } = status;
   const {
     admin: gateway,
-    config: gatewayConfig,
-    schema: gatewaySchema,
-  } = gatewayEditor;
-  const { service: activeLogService, content: logs } = logViewer;
+    config: gateway_config,
+    schema: gateway_schema,
+  } = gateway_editor;
+  const { service: active_log_service, content: logs } = log_viewer;
 
-  function handleThemeChange(next: ThemeId) {
-    dispatch({ type: "theme/set", theme: next });
-    applyTheme(next);
+  function handleThemeChange(t_next: ThemeId) {
+    dispatch({ type: "theme/set", theme: t_next });
+    applyTheme(t_next);
   }
 
   async function refresh() {
@@ -251,7 +251,7 @@ function App() {
       });
       if (!r.ok) throw new Error(`Status check failed: HTTP ${r.status}`);
       const next = await r.json();
-      const [gatewayResponse, capabilitiesResponse] = await Promise.all([
+      const [gateway_response, capabilities_response] = await Promise.all([
         fetch("/sgrn/api/v1/gateway", {
           headers: { Authorization: `Bearer ${token}` },
         }),
@@ -259,17 +259,17 @@ function App() {
           headers: { Authorization: `Bearer ${token}` },
         }),
       ]);
-      const nextGateway = gatewayResponse.ok
-        ? await gatewayResponse.json()
+      const next_gateway = gateway_response.ok
+        ? await gateway_response.json()
         : undefined;
-      const nextCapabilities = capabilitiesResponse.ok
-        ? await capabilitiesResponse.json()
+      const next_capabilities = capabilities_response.ok
+        ? await capabilities_response.json()
         : undefined;
       dispatch({
         type: "status/loaded",
         health: next,
-        gateway: nextGateway,
-        capabilities: nextCapabilities,
+        gateway: next_gateway,
+        capabilities: next_capabilities,
       });
     } catch (e) {
       dispatch({
@@ -278,15 +278,15 @@ function App() {
       });
     }
   }
-  async function control(path: string, options: RequestInit = {}) {
+  async function control(t_path: string, t_options: RequestInit = {}) {
     dispatch({ type: "status/action", message: "Working…" });
     try {
-      const r = await fetch(`/sgrn/api/v1/${path}`, {
-        ...options,
+      const r = await fetch(`/sgrn/api/v1/${t_path}`, {
+        ...t_options,
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
-          ...(options.headers ?? {}),
+          ...(t_options.headers ?? {}),
         },
       });
       const body = await r.json().catch(() => ({}));
@@ -306,21 +306,21 @@ function App() {
   async function loadGatewayFiles() {
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      const [configResponse, schemaResponse] = await Promise.all([
+      const [config_response, schema_response] = await Promise.all([
         fetch("/sgrn/api/v1/gateway/config", { headers }),
         fetch("/sgrn/api/v1/gateway/schema", { headers }),
       ]);
-      if (!configResponse.ok)
+      if (!config_response.ok)
         throw new Error(
-          `Gateway config unavailable: HTTP ${configResponse.status}`,
+          `Gateway config unavailable: HTTP ${config_response.status}`,
         );
       const config = JSON.stringify(
-        (await configResponse.json()).config,
+        (await config_response.json()).config,
         null,
         2,
       );
-      const schema = schemaResponse.ok
-        ? (await schemaResponse.json()).content
+      const schema = schema_response.ok
+        ? (await schema_response.json()).content
         : undefined;
       dispatch({ type: "gateway/files", config, schema });
     } catch (e) {
@@ -331,14 +331,14 @@ function App() {
       });
     }
   }
-  async function gatewayAction(actionName: string) {
-    await control(`gateway/${actionName}`, { method: "POST" });
+  async function gatewayAction(t_action_name: string) {
+    await control(`gateway/${t_action_name}`, { method: "POST" });
   }
   async function serviceAction(
-    service: "prompt" | "semantic" | "ollama",
-    actionName: string,
+    t_service: "prompt" | "semantic" | "ollama",
+    t_action_name: string,
   ) {
-    await control(`services/${service}/${actionName}`, { method: "POST" });
+    await control(`services/${t_service}/${t_action_name}`, { method: "POST" });
   }
   async function restartApis() {
     if (!window.confirm("Restart datastore, gateway, and prompting services?"))
@@ -356,13 +356,13 @@ function App() {
       if (!started.ok) throw new Error(body.detail ?? `HTTP ${started.status}`);
       const id = body.operation.id as string;
       for (let attempt = 0; attempt < 45; attempt += 1) {
-        await new Promise((resolve) => window.setTimeout(resolve, 2000));
-        const statusResponse = await fetch(`/sgrn/api/v1/operations/${id}`, {
+        await new Promise((t_resolve) => window.setTimeout(t_resolve, 2000));
+        const status_response = await fetch(`/sgrn/api/v1/operations/${id}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
-        if (!statusResponse.ok) continue;
-        const opStatus = await statusResponse.json();
-        if (opStatus.state === "completed") {
+        if (!status_response.ok) continue;
+        const op_status = await status_response.json();
+        if (op_status.state === "completed") {
           dispatch({
             type: "status/action",
             message:
@@ -371,14 +371,14 @@ function App() {
           await refresh();
           return;
         }
-        if (opStatus.state === "failed") {
+        if (op_status.state === "failed") {
           throw new Error(
-            `API restart failed on ${opStatus.failed_service}: ${opStatus.error}`,
+            `API restart failed on ${op_status.failed_service}: ${op_status.error}`,
           );
         }
         dispatch({
           type: "status/action",
-          message: `Restarting APIs… ${opStatus.completed}/${opStatus.total || 3} (${opStatus.current ?? "starting"})`,
+          message: `Restarting APIs… ${op_status.completed}/${op_status.total || 3} (${op_status.current ?? "starting"})`,
         });
       }
       throw new Error(
@@ -392,13 +392,13 @@ function App() {
       await refresh();
     }
   }
-  async function saveGatewayFile(kind: "config" | "schema") {
+  async function saveGatewayFile(t_kind: "config" | "schema") {
     try {
       const body =
-        kind === "config"
-          ? { config: JSON.parse(gatewayConfig) }
-          : { content: gatewaySchema };
-      const r = await fetch(`/sgrn/api/v1/gateway/${kind}`, {
+        t_kind === "config"
+          ? { config: JSON.parse(gateway_config) }
+          : { content: gateway_schema };
+      const r = await fetch(`/sgrn/api/v1/gateway/${t_kind}`, {
         method: "PUT",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -410,29 +410,32 @@ function App() {
       if (!r.ok) throw new Error(result.detail ?? `HTTP ${r.status}`);
       dispatch({
         type: "status/action",
-        message: `${kind} saved. Restart the gateway to apply it.`,
+        message: `${t_kind} saved. Restart the gateway to apply it.`,
       });
       await refresh();
     } catch (e) {
       dispatch({
         type: "status/action",
-        message: e instanceof Error ? e.message : `Unable to save ${kind}`,
+        message: e instanceof Error ? e.message : `Unable to save ${t_kind}`,
       });
     }
   }
-  async function applyProfile(profile: "core" | "assistant" | "full") {
-    await control(`profiles/${profile}`, { method: "POST" });
+  async function applyProfile(t_profile: "core" | "assistant" | "full") {
+    await control(`profiles/${t_profile}`, { method: "POST" });
   }
-  async function loadLogs(service: string) {
+  async function loadLogs(t_service: string) {
     try {
-      const r = await fetch(`/sgrn/api/v1/services/${service}/logs?lines=120`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const r = await fetch(
+        `/sgrn/api/v1/services/${t_service}/logs?lines=120`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.detail ?? `HTTP ${r.status}`);
       dispatch({
         type: "logs/loaded",
-        service,
+        service: t_service,
         content: body.log ?? "No logs available",
       });
     } catch (e) {
@@ -445,13 +448,16 @@ function App() {
   useEffect(() => {
     if (token) {
       void refresh();
-      const id = window.setInterval(() => void refresh(), 10000);
+      const id = window.setInterval(() => {
+        // Skip polling while the tab is in the background.
+        if (!document.hidden) void refresh();
+      }, 10000);
       return () => window.clearInterval(id);
     }
     return undefined;
   }, [token]);
-  async function login(e: React.FormEvent) {
-    e.preventDefault();
+  async function login(t_e: React.FormEvent) {
+    t_e.preventDefault();
     dispatch({ type: "auth/start" });
     try {
       const result = await signIn(email.trim(), password);
@@ -472,13 +478,13 @@ function App() {
         onThemeChange={handleThemeChange}
         email={email}
         password={password}
-        busy={loginBusy}
+        busy={login_busy}
         error={error}
-        onEmail={(value) =>
-          dispatch({ type: "auth/field", field: "email", value })
+        onEmail={(t_value) =>
+          dispatch({ type: "auth/field", field: "email", value: t_value })
         }
-        onPassword={(value) =>
-          dispatch({ type: "auth/field", field: "password", value })
+        onPassword={(t_value) =>
+          dispatch({ type: "auth/field", field: "password", value: t_value })
         }
         onSubmit={login}
       />
@@ -618,32 +624,34 @@ function App() {
 
         <h2 className="section-heading">Service Health</h2>
         <section className="service-grid">
-          {(Array.isArray(health?.services) ? health.services : []).map((s) => (
-            <article className={`platform-card ${s.state}`} key={s.name}>
-              <div className="platform-card-body">
-                <div className="service-card-top">
-                  <h2>{s.name}</h2>
-                  <span
-                    className={`sgrn-badge ${
-                      s.state === "healthy"
-                        ? "sgrn-badge-ok"
-                        : s.state === "down" || s.state === "degraded"
-                          ? "sgrn-badge-err"
-                          : ""
-                    }`}
-                  >
-                    {s.state}
-                  </span>
+          {(Array.isArray(health?.services) ? health.services : []).map(
+            (t_s) => (
+              <article className={`platform-card ${t_s.state}`} key={t_s.name}>
+                <div className="platform-card-body">
+                  <div className="service-card-top">
+                    <h2>{t_s.name}</h2>
+                    <span
+                      className={`sgrn-badge ${
+                        t_s.state === "healthy"
+                          ? "sgrn-badge-ok"
+                          : t_s.state === "down" || t_s.state === "degraded"
+                            ? "sgrn-badge-err"
+                            : ""
+                      }`}
+                    >
+                      {t_s.state}
+                    </span>
+                  </div>
+                  <p>
+                    {t_s.error ??
+                      (t_s.status
+                        ? `HTTP ${t_s.status} · ${t_s.latency_ms} ms`
+                        : "Control-plane liveness")}
+                  </p>
                 </div>
-                <p>
-                  {s.error ??
-                    (s.status
-                      ? `HTTP ${s.status} · ${s.latency_ms} ms`
-                      : "Control-plane liveness")}
-                </p>
-              </div>
-            </article>
-          ))}
+              </article>
+            ),
+          )}
         </section>
 
         <h2 className="section-heading">Administration &amp; Runtimes</h2>
@@ -759,7 +767,7 @@ function App() {
                 {gateway?.config_path ??
                   "Gateway configuration path unavailable"}
               </code>
-              {gatewayConfig && (
+              {gateway_config && (
                 <>
                   <label htmlFor="gateway-config">
                     <span className="sgrn-kicker">CONFIGURATION JSON</span>
@@ -767,11 +775,11 @@ function App() {
                   <textarea
                     id="gateway-config"
                     className="code-editor"
-                    value={gatewayConfig}
-                    onChange={(e) =>
+                    value={gateway_config}
+                    onChange={(t_e) =>
                       dispatch({
                         type: "gateway/config",
-                        value: e.target.value,
+                        value: t_e.target.value,
                       })
                     }
                   />
@@ -786,7 +794,7 @@ function App() {
                   </div>
                 </>
               )}
-              {gatewaySchema && (
+              {gateway_schema && (
                 <>
                   <label htmlFor="gateway-schema">
                     <span className="sgrn-kicker">SCHEMA SCL</span>
@@ -794,11 +802,11 @@ function App() {
                   <textarea
                     id="gateway-schema"
                     className="code-editor"
-                    value={gatewaySchema}
-                    onChange={(e) =>
+                    value={gateway_schema}
+                    onChange={(t_e) =>
                       dispatch({
                         type: "gateway/schema",
-                        value: e.target.value,
+                        value: t_e.target.value,
                       })
                     }
                   />
@@ -945,18 +953,18 @@ function App() {
                     aria-label="LLM model"
                     className="sgrn-input"
                     value={llmModel}
-                    onChange={(e) =>
+                    onChange={(t_e) =>
                       dispatch({
                         type: "status/llmModel",
-                        model: e.target.value,
+                        model: t_e.target.value,
                       })
                     }
                   >
                     {!health.llm.available_models.includes(llmModel) &&
                       llmModel && <option value={llmModel}>{llmModel}</option>}
-                    {health.llm.available_models.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
+                    {health.llm.available_models.map((t_m) => (
+                      <option key={t_m} value={t_m}>
+                        {t_m}
                       </option>
                     ))}
                   </select>
@@ -965,10 +973,10 @@ function App() {
                     aria-label="LLM model"
                     className="sgrn-input"
                     value={llmModel}
-                    onChange={(e) =>
+                    onChange={(t_e) =>
                       dispatch({
                         type: "status/llmModel",
-                        model: e.target.value,
+                        model: t_e.target.value,
                       })
                     }
                   />
@@ -1046,14 +1054,15 @@ function App() {
           <section className="sgrn-panel log-panel">
             <div className="sgrn-panel-header">
               <h2 className="sgrn-panel-title">
-                Service Log{activeLogService ? ` — ${activeLogService}` : ""}
+                Service Log
+                {active_log_service ? ` — ${active_log_service}` : ""}
               </h2>
               <div className="actions">
-                {activeLogService && (
+                {active_log_service && (
                   <button
                     type="button"
                     className="sgrn-btn"
-                    onClick={() => void loadLogs(activeLogService)}
+                    onClick={() => void loadLogs(active_log_service)}
                   >
                     Refresh
                   </button>
@@ -1099,8 +1108,8 @@ class ErrorBoundary extends Component<
 > {
   state: { error: Error | null } = { error: null };
 
-  static getDerivedStateFromError(error: Error) {
-    return { error };
+  static getDerivedStateFromError(t_error: Error) {
+    return { error: t_error };
   }
 
   render() {

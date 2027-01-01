@@ -16,35 +16,43 @@ interface FileListFileActionsProps {
 }
 
 export function FileListFileActions({
-    file,
-    onFileClick,
-    onDownloadDecompressed,
-    onPreview,
-    onDelete,
-    onRename,
-    onInfo,
-    onIndexFile,
+    file: t_file,
+    onFileClick: t_on_file_click,
+    onDownloadDecompressed: t_on_download_decompressed,
+    onPreview: t_on_preview,
+    onDelete: t_on_delete,
+    onRename: t_on_rename,
+    onInfo: t_on_info,
+    onIndexFile: t_on_index_file,
 }: FileListFileActionsProps) {
-    const hasDecompressedDownload = file.name.endsWith(".zst") && onDownloadDecompressed !== undefined;
+    const has_decompressed_download = t_file.name.endsWith(".zst") && t_on_download_decompressed !== undefined;
 
     return (
         <div className="drive-row-actions opacity-0 group-hover:opacity-100 transition-opacity">
-            {onPreview && <FileListRowActionButton icon={Eye} label="Preview" onClick={() => onPreview(file)} />}
-            {onInfo && (
-                <FileListRowActionButton icon={Info} label={`File information for ${file.name}`} onClick={() => onInfo(file, "file")} />
+            {t_on_preview && <FileListRowActionButton icon={Eye} label="Preview" onClick={() => t_on_preview(t_file)} />}
+            {t_on_info && (
+                <FileListRowActionButton
+                    icon={Info}
+                    label={`File information for ${t_file.name}`}
+                    onClick={() => t_on_info(t_file, "file")}
+                />
             )}
-            {onRename && <FileListRowActionButton icon={Edit3} label={`Rename ${file.name}`} onClick={() => onRename(file, "file")} />}
-            {onIndexFile && <FileListRowActionButton icon={DatabaseZap} label={`Index ${file.name}`} onClick={() => onIndexFile(file)} />}
+            {t_on_rename && (
+                <FileListRowActionButton icon={Edit3} label={`Rename ${t_file.name}`} onClick={() => t_on_rename(t_file, "file")} />
+            )}
+            {t_on_index_file && (
+                <FileListRowActionButton icon={DatabaseZap} label={`Index ${t_file.name}`} onClick={() => t_on_index_file(t_file)} />
+            )}
 
-            {hasDecompressedDownload ? (
-                <div onClick={(event) => event.stopPropagation()}>
+            {has_decompressed_download ? (
+                <div onClick={(t_event) => t_event.stopPropagation()}>
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <button
                                 type="button"
                                 className="drive-row-btn"
                                 title="Download options"
-                                aria-label={`Download options for ${file.name}`}
+                                aria-label={`Download options for ${t_file.name}`}
                             >
                                 <Download size={12} />
                             </button>
@@ -52,13 +60,13 @@ export function FileListFileActions({
                         <DropdownMenuContent align="end" className="w-48 bg-popover border-border text-popover-foreground shadow-xl">
                             <DropdownMenuItem
                                 className="cursor-pointer hover:bg-white/10 focus:bg-white/10 py-2"
-                                onClick={() => onDownloadDecompressed?.(file)}
+                                onClick={() => t_on_download_decompressed?.(t_file)}
                             >
                                 Download Decompressed
                             </DropdownMenuItem>
                             <DropdownMenuItem
                                 className="cursor-pointer hover:bg-white/10 focus:bg-white/10 py-2"
-                                onClick={() => onFileClick(file)}
+                                onClick={() => t_on_file_click(t_file)}
                             >
                                 Download Original (.zst)
                             </DropdownMenuItem>
@@ -66,10 +74,10 @@ export function FileListFileActions({
                     </DropdownMenu>
                 </div>
             ) : (
-                <FileListRowActionButton icon={Download} label={`Download ${file.name}`} onClick={() => onFileClick(file)} />
+                <FileListRowActionButton icon={Download} label={`Download ${t_file.name}`} onClick={() => t_on_file_click(t_file)} />
             )}
-            {onDelete && (
-                <FileListRowActionButton icon={Trash2} label={`Delete ${file.name}`} danger onClick={() => onDelete(file, "file")} />
+            {t_on_delete && (
+                <FileListRowActionButton icon={Trash2} label={`Delete ${t_file.name}`} danger onClick={() => t_on_delete(t_file, "file")} />
             )}
         </div>
     );

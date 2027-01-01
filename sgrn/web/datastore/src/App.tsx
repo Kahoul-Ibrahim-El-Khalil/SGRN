@@ -42,11 +42,11 @@ interface ProtectedRouteProps {
 }
 
 const ProtectedRoute = ({ children: t_children, adminOnly: t_admin_only = false }: ProtectedRouteProps) => {
-    const { isAuthenticated, isLoading, user } = useAuth();
+    const { isAuthenticated: is_authenticated, isLoading: is_loading, user } = useAuth();
 
-    if (isLoading) return <PageLoader />;
+    if (is_loading) return <PageLoader />;
 
-    if (!isAuthenticated) {
+    if (!is_authenticated) {
         return <Navigate to="/signin" replace />;
     }
 
@@ -149,8 +149,8 @@ function App() {
                                     </ProtectedRoute>
                                 }
                             />
-                            {/* Catch all - redirect to signin */}
-                            <Route path="*" element={<Navigate to="/signin" replace />} />
+                            {/* Catch all - redirect to drive (ProtectedRoute handles sign-in) */}
+                            <Route path="*" element={<Navigate to="/drive" replace />} />
                         </Routes>
                     </Suspense>
 

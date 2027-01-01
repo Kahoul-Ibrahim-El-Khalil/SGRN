@@ -53,11 +53,11 @@ def ensure_port_free(port: int, *, kill: bool = True, timeout: float = 5.0) -> N
 
     try:
         import psutil  # type: ignore[import]
-    except ImportError:
+    except ImportError as err:
         raise OSError(
             f"Port {port} is in use and 'psutil' is not installed — "
             "cannot auto-kill. Stop the process manually and retry."
-        )
+        ) from err
 
     killed_pids: list[int] = []
     for conn in psutil.net_connections(kind="inet"):

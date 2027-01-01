@@ -66,12 +66,12 @@ const DEFAULT_FILE_ICON: FileIconConfig = {
     listClass: "drive-icon-generic",
 };
 
-export function DriveFileIcon({ extension, variant = "grid" }: { extension: string; variant?: FileIconStyle }) {
-    const normalized = extension.toLowerCase().replace(/^\./, "");
+export function DriveFileIcon({ extension: t_extension, variant: t_variant = "grid" }: { extension: string; variant?: FileIconStyle }) {
+    const normalized = t_extension.toLowerCase().replace(/^\./, "");
     const config = FILE_ICON_BY_EXTENSION[normalized] ?? DEFAULT_FILE_ICON;
     const Icon = config.icon;
-    const className = variant === "grid" ? config.gridClass : config.listClass;
-    const size = variant === "grid" ? 20 : 18;
+    const class_name = t_variant === "grid" ? config.gridClass : config.listClass;
+    const size = t_variant === "grid" ? 20 : 18;
 
-    return <Icon size={size} className={variant === "grid" ? `file-grid-icon ${className}` : `drive-file-icon ${className}`} />;
+    return <Icon size={size} className={t_variant === "grid" ? `file-grid-icon ${class_name}` : `drive-file-icon ${class_name}`} />;
 }

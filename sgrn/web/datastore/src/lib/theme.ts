@@ -82,11 +82,11 @@ export const ALL_THEME_IDS: Theme[] = [
 
 const DEFAULT_THEME: Theme = "light";
 
-const SELECTABLE_THEMES: Theme[] = THEME_OPTIONS.map((option) => option.id);
+const SELECTABLE_THEMES: Theme[] = THEME_OPTIONS.map((t_option) => t_option.id);
 
-export function isTheme(value: string | null): value is Theme {
-    if (!value) return false;
-    return ALL_THEME_IDS.includes(value as Theme);
+export function isTheme(t_value: string | null): t_value is Theme {
+    if (!t_value) return false;
+    return ALL_THEME_IDS.includes(t_value as Theme);
 }
 
 export function getStoredTheme(): Theme {
@@ -97,15 +97,15 @@ export function getStoredTheme(): Theme {
     return DEFAULT_THEME;
 }
 
-export function applyTheme(theme: Theme) {
+export function applyTheme(t_theme: Theme) {
     const root = document.documentElement;
 
-    ALL_THEME_IDS.forEach((id) => {
-        root.classList.remove(id);
+    ALL_THEME_IDS.forEach((t_id) => {
+        root.classList.remove(t_id);
     });
 
-    root.classList.add(theme);
-    root.dataset.theme = theme;
-    root.style.colorScheme = theme === "light" ? "light" : "dark";
-    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    root.classList.add(t_theme);
+    root.dataset.theme = t_theme;
+    root.style.colorScheme = t_theme === "light" ? "light" : "dark";
+    localStorage.setItem(THEME_STORAGE_KEY, t_theme);
 }

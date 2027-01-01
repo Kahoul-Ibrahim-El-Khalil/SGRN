@@ -111,8 +111,8 @@ function slug(t_text: string): string {
 function safeSegments(t_path: string): string[] {
     return t_path
         .split(/[\\/]+/)
-        .map((s) => s.replace(/[\u0000-\u001f<>:"|?*]/g, "_").trim())
-        .filter((s) => s !== "" && s !== "." && s !== "..");
+        .map((t_s) => t_s.replace(/[\u0000-\u001f<>:"|?*]/g, "_").trim())
+        .filter((t_s) => t_s !== "" && t_s !== "." && t_s !== "..");
 }
 
 function uniqueZipPath(
@@ -134,7 +134,7 @@ async function sha256Hex(t_bytes: Bytes): Promise<string | null> {
     // crypto.subtle only exists in secure contexts (https / localhost).
     if (typeof crypto === "undefined" || !crypto.subtle) return null;
     const digest = await crypto.subtle.digest("SHA-256", t_bytes);
-    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    return Array.from(new Uint8Array(digest), (t_b) => t_b.toString(16).padStart(2, "0")).join("");
 }
 
 /**
@@ -145,18 +145,18 @@ async function sha256Hex(t_bytes: Bytes): Promise<string | null> {
 function newExportId(): string {
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return Array.from(bytes, (t_b) => t_b.toString(16).padStart(2, "0")).join("");
 }
 
 function sleep(t_ms: number, t_signal?: AbortSignal): Promise<void> {
-    return new Promise((resolve, reject) => {
+    return new Promise((t_resolve, t_reject) => {
         const onAbort = (): void => {
             window.clearTimeout(timer);
-            reject(new DOMException("Aborted", "AbortError"));
+            t_reject(new DOMException("Aborted", "AbortError"));
         };
         const timer = window.setTimeout(() => {
             t_signal?.removeEventListener("abort", onAbort);
-            resolve();
+            t_resolve();
         }, t_ms);
         if (t_signal?.aborted) {
             onAbort();
@@ -182,9 +182,9 @@ async function fetchWithRetry(t_url: string, t_signal?: AbortSignal, t_exportId?
         if (!RETRYABLE_STATUSES.has(res.status) || attempt >= MAX_ATTEMPTS) return res;
 
         void res.body?.cancel();
-        const retryAfter = Number(res.headers.get("Retry-After"));
-        const delayMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt;
-        await sleep(Math.min(delayMs, 10_000), t_signal);
+        const retry_after = Number(res.headers.get("Retry-After"));
+        const delay_ms = Number.isFinite(retry_after) && retry_after > 0 ? retry_after * 1000 : 500 * 2 ** attempt;
+        await sleep(Math.min(delay_ms, 10_000), t_signal);
     }
 }
 
@@ -334,7 +334,7 @@ export async function downloadResultsBundle(
     const used = new Set<string>();
     const entries: ManifestEntry[] = new Array<ManifestEntry>(t_hits.length);
     const requested = (t_options.includeOriginals ? 1 : 0) + (t_options.includeText ? 1 : 0);
-    let totalBytes = 0;
+    let total_bytes = 0;
     let truncated = false;
     let done = 0;
     let next = 0;
@@ -349,14 +349,14 @@ export async function downloadResultsBundle(
             t_options.includeOriginals ? fetchOriginalBytes(hit.file_id, t_signal, exportId) : Promise.resolve(null),
             t_options.includeText ? fetchFullText(hit.file_id, t_signal, exportId) : Promise.resolve(null),
         ]);
-        const receivedText = text && text.ok ? encoder.encode(text.value.content_text) : null;
+        const received_text = text && text.ok ? encoder.encode(text.value.content_text) : null;
         if (original && original.ok) {
             eventsReceived++;
             bytesReceived += original.value.byteLength;
         }
-        if (receivedText) {
+        if (received_text) {
             eventsReceived++;
-            bytesReceived += receivedText.byteLength;
+            bytesReceived += received_text.byteLength;
         }
         if (t_signal?.aborted) return;
 
@@ -385,11 +385,11 @@ export async function downloadResultsBundle(
         if (original) {
             if (!original.ok) {
                 entry.errors.push(`original: ${original.error}`);
-            } else if (totalBytes + original.value.byteLength > BUNDLE_MAX_BYTES) {
+            } else if (total_bytes + original.value.byteLength > BUNDLE_MAX_BYTES) {
                 truncated = true;
                 entry.errors.push("original: skipped, bundle size limit reached");
             } else {
-                totalBytes += original.value.byteLength; // reserve before awaiting
+                total_bytes += original.value.byteLength; // reserve before awaiting
                 const sha = await sha256Hex(original.value);
                 const path = uniqueZipPath(`${root}/files`, hit.domain, hit.full_path, hit.file_id, "", used);
                 zip.file(path, original.value, { compression: "STORE" });
@@ -403,15 +403,15 @@ export async function downloadResultsBundle(
             if (!text.ok) {
                 entry.errors.push(`text: ${text.error}`);
             } else {
-                const textBytes = receivedText ?? encoder.encode(text.value.content_text);
-                if (totalBytes + textBytes.byteLength > BUNDLE_MAX_BYTES) {
+                const text_bytes = received_text ?? encoder.encode(text.value.content_text);
+                if (total_bytes + text_bytes.byteLength > BUNDLE_MAX_BYTES) {
                     truncated = true;
                     entry.errors.push("text: skipped, bundle size limit reached");
                 } else {
-                    totalBytes += textBytes.byteLength;
-                    const sha = await sha256Hex(textBytes);
+                    total_bytes += text_bytes.byteLength;
+                    const sha = await sha256Hex(text_bytes);
                     const path = uniqueZipPath(`${root}/text`, hit.domain, hit.full_path, hit.file_id, ".txt", used);
-                    zip.file(path, textBytes, { compression: "DEFLATE", compressionOptions: { level: 6 } });
+                    zip.file(path, text_bytes, { compression: "DEFLATE", compressionOptions: { level: 6 } });
                     entry.text_path_in_zip = path;
                     entry.text_sha256 = sha;
                     entry.text_chars = text.value.content_text.length;
@@ -438,8 +438,8 @@ export async function downloadResultsBundle(
     // Never throws: the per-file rows are the authoritative record, this only adds context.
     const reportExport = async (t_cancelled: boolean): Promise<{ audited: boolean; reconciled: boolean | null }> => {
         try {
-            const failedCount = entries.filter((e) => e.status === "failed").length;
-            const includedCount = entries.filter((e) => e.status !== "failed").length;
+            const failed_count = entries.filter((t_e) => t_e.status === "failed").length;
+            const included_count = entries.filter((t_e) => t_e.status !== "failed").length;
             const res = await recordSearchExport({
                 export_id: exportId,
                 query: t_query.query,
@@ -454,8 +454,8 @@ export async function downloadResultsBundle(
                 include_text: t_options.includeText,
                 events_received: eventsReceived,
                 bytes_received: bytesReceived,
-                files_included: includedCount,
-                files_failed: failedCount,
+                files_included: included_count,
+                files_failed: failed_count,
                 truncated,
                 cancelled: t_cancelled,
             });
@@ -501,7 +501,7 @@ export async function downloadResultsBundle(
         }
         saveBlob(blob, filename);
 
-        const failed = entries.filter((e) => e.status === "failed").length;
+        const failed = entries.filter((t_e) => t_e.status === "failed").length;
         const audit = await reportExport(false);
         return {
             ok: true,
@@ -509,7 +509,7 @@ export async function downloadResultsBundle(
                 filename,
                 included: entries.length - failed,
                 failed,
-                bytes: totalBytes,
+                bytes: total_bytes,
                 truncated,
                 exportId,
                 audited: audit.audited,

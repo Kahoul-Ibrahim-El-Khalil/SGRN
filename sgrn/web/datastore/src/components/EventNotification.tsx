@@ -2,7 +2,7 @@
 import { X, CheckCircle, XCircle, Info, AlertTriangle } from "lucide-react";
 import { useEvent } from "@/contexts/EventContext";
 import type { EventType } from "@/contexts/EventContext";
-const eventConfig: Record<EventType, { icon: React.ElementType; colors: string }> = {
+const event_config: Record<EventType, { icon: React.ElementType; colors: string }> = {
     success: {
         icon: CheckCircle,
         colors: "bg-green-50 dark:bg-green-900/30 border-green-500 text-green-800 dark:text-green-200",
@@ -22,31 +22,31 @@ const eventConfig: Record<EventType, { icon: React.ElementType; colors: string }
 };
 
 export function EventNotification() {
-    const { events, clearEvent } = useEvent();
+    const { events, clearEvent: clear_event } = useEvent();
 
     if (events.length === 0) return null;
 
     return (
         <div className="notification-container">
-            {events.map((event) => {
-                const config = eventConfig[event.type];
+            {events.map((t_event) => {
+                const config = event_config[t_event.type];
                 const Icon = config.icon;
 
                 return (
-                    <div key={event.id} className={`notification-item ${config.colors}`}>
+                    <div key={t_event.id} className={`notification-item ${config.colors}`}>
                         <div className="flex items-start gap-3">
                             <div className="flex-shrink-0">
                                 <Icon size={18} />
                             </div>
                             <div className="flex-1 min-w-0">
                                 <div className="flex items-center gap-2">
-                                    <h3 className="text-[10px] font-black uppercase tracking-widest">{event.type}</h3>
-                                    {event.scope && <span className="notification-scope">{event.scope}</span>}
+                                    <h3 className="text-[10px] font-black uppercase tracking-widest">{t_event.type}</h3>
+                                    {t_event.scope && <span className="notification-scope">{t_event.scope}</span>}
                                 </div>
-                                <p className="mt-1 text-xs font-medium leading-relaxed opacity-90">{event.message}</p>
+                                <p className="mt-1 text-xs font-medium leading-relaxed opacity-90">{t_event.message}</p>
                             </div>
                             <button
-                                onClick={() => clearEvent(event.id)}
+                                onClick={() => clear_event(t_event.id)}
                                 className="flex-shrink-0 opacity-50 hover:opacity-100 transition-opacity"
                                 aria-label="Close"
                             >

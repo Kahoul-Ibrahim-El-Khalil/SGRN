@@ -42,6 +42,7 @@
 
 /* ---- Preview modal (unlayered on purpose; keep as the last @import) ---- */
 @import "./layers/preview-modal.css";
+@import "./layers/polish.css";
 
 /* =====================================================================
    HARD CORNERS — override all border-radius to 0 for industrial aesthetic

@@ -58,15 +58,15 @@ export type PromptAction<TTheme extends string = string> =
   | { type: "proposals/remove"; id: string };
 
 export function createInitialPromptState<TTheme extends string>(
-  theme: TTheme,
-  token: string,
-  userLabel: string,
+  t_theme: TTheme,
+  t_token: string,
+  t_user_label: string,
 ): PromptState<TTheme> {
   return {
-    theme,
+    theme: t_theme,
     auth: {
-      token,
-      userLabel,
+      token: t_token,
+      userLabel: t_user_label,
       email: "",
       password: "",
       busy: false,
@@ -93,30 +93,30 @@ export function createInitialPromptState<TTheme extends string>(
 }
 
 export function promptReducer<TTheme extends string>(
-  state: PromptState<TTheme>,
-  action: PromptAction<TTheme>,
+  t_state: PromptState<TTheme>,
+  t_action: PromptAction<TTheme>,
 ): PromptState<TTheme> {
-  switch (action.type) {
+  switch (t_action.type) {
     case "theme/set":
-      return { ...state, theme: action.theme };
+      return { ...t_state, theme: t_action.theme };
 
     case "auth/field":
       return {
-        ...state,
-        auth: { ...state.auth, [action.field]: action.value },
+        ...t_state,
+        auth: { ...t_state.auth, [t_action.field]: t_action.value },
       };
     case "auth/start":
       return {
-        ...state,
-        auth: { ...state.auth, busy: true, error: null },
+        ...t_state,
+        auth: { ...t_state.auth, busy: true, error: null },
       };
     case "auth/success":
       return {
-        ...state,
+        ...t_state,
         auth: {
-          ...state.auth,
-          token: action.token,
-          userLabel: action.userLabel ?? state.auth.userLabel,
+          ...t_state.auth,
+          token: t_action.token,
+          userLabel: t_action.userLabel ?? t_state.auth.userLabel,
           password: "",
           busy: false,
           error: null,
@@ -124,51 +124,55 @@ export function promptReducer<TTheme extends string>(
       };
     case "auth/failure":
       return {
-        ...state,
-        auth: { ...state.auth, busy: false, error: action.error },
+        ...t_state,
+        auth: { ...t_state.auth, busy: false, error: t_action.error },
       };
     case "auth/signOut":
       return {
-        ...state,
-        auth: { ...state.auth, token: "", error: null },
+        ...t_state,
+        auth: { ...t_state.auth, token: "", error: null },
       };
 
     case "runtime/health":
       return {
-        ...state,
-        runtime: { ...state.runtime, health: action.health, healthError: null },
-        proposals: action.proposals
-          ? { ...state.proposals, items: action.proposals }
-          : state.proposals,
+        ...t_state,
+        runtime: {
+          ...t_state.runtime,
+          health: t_action.health,
+          healthError: null,
+        },
+        proposals: t_action.proposals
+          ? { ...t_state.proposals, items: t_action.proposals }
+          : t_state.proposals,
       };
     case "runtime/healthError":
       return {
-        ...state,
-        runtime: { ...state.runtime, healthError: action.error },
+        ...t_state,
+        runtime: { ...t_state.runtime, healthError: t_action.error },
       };
     case "runtime/llmStart":
       return {
-        ...state,
-        runtime: { ...state.runtime, llmBusy: true, llmMessage: null },
+        ...t_state,
+        runtime: { ...t_state.runtime, llmBusy: true, llmMessage: null },
       };
     case "runtime/llmDone":
       return {
-        ...state,
+        ...t_state,
         runtime: {
-          ...state.runtime,
+          ...t_state.runtime,
           llmBusy: false,
-          llmMessage: action.message,
+          llmMessage: t_action.message,
         },
       };
 
     case "chat/input":
-      return { ...state, chat: { ...state.chat, input: action.value } };
+      return { ...t_state, chat: { ...t_state.chat, input: t_action.value } };
     case "chat/start":
       return {
-        ...state,
+        ...t_state,
         chat: {
-          ...state.chat,
-          messages: action.history,
+          ...t_state.chat,
+          messages: t_action.history,
           input: "",
           events: [],
           error: null,
@@ -177,40 +181,45 @@ export function promptReducer<TTheme extends string>(
       };
     case "chat/event":
       return {
-        ...state,
+        ...t_state,
         chat: {
-          ...state.chat,
-          events: [...state.chat.events, action.event],
+          ...t_state.chat,
+          events: [...t_state.chat.events, t_action.event],
           error:
-            action.event.type === "error"
-              ? action.event.message
-              : state.chat.error,
+            t_action.event.type === "error"
+              ? t_action.event.message
+              : t_state.chat.error,
         },
       };
     case "chat/assistantMessage":
       return {
-        ...state,
+        ...t_state,
         chat: {
-          ...state.chat,
+          ...t_state.chat,
           messages: [
-            ...state.chat.messages,
-            { role: "assistant", content: action.content },
+            ...t_state.chat.messages,
+            { role: "assistant", content: t_action.content },
           ],
         },
       };
     case "chat/error":
-      return { ...state, chat: { ...state.chat, error: action.error } };
+      return { ...t_state, chat: { ...t_state.chat, error: t_action.error } };
     case "chat/finish":
-      return { ...state, chat: { ...state.chat, busy: false } };
+      return { ...t_state, chat: { ...t_state.chat, busy: false } };
 
     case "proposals/busy":
-      return { ...state, proposals: { ...state.proposals, busyId: action.id } };
+      return {
+        ...t_state,
+        proposals: { ...t_state.proposals, busyId: t_action.id },
+      };
     case "proposals/remove":
       return {
-        ...state,
+        ...t_state,
         proposals: {
-          ...state.proposals,
-          items: state.proposals.items.filter((p) => p.id !== action.id),
+          ...t_state.proposals,
+          items: t_state.proposals.items.filter(
+            (t_p) => t_p.id !== t_action.id,
+          ),
         },
       };
   }

@@ -78,9 +78,9 @@ export const CONTEXTUAL_HELP_TARGETS = {
 
 export type ContextualHelpKey = keyof typeof CONTEXTUAL_HELP_TARGETS;
 
-const articleById = new Map<string, DocArticle>(DOC_BUNDLE.articles.map((a) => [a.id, a]));
-const articleBySourcePath = new Map<string, DocArticle>(DOC_BUNDLE.articles.map((a) => [a.sourcePath, a]));
-const sectionById = new Map<string, DocSectionMeta>(DOC_BUNDLE.sections.map((s) => [s.id, s]));
+const article_by_id = new Map<string, DocArticle>(DOC_BUNDLE.articles.map((t_a) => [t_a.id, t_a]));
+const article_by_source_path = new Map<string, DocArticle>(DOC_BUNDLE.articles.map((t_a) => [t_a.sourcePath, t_a]));
+const section_by_id = new Map<string, DocSectionMeta>(DOC_BUNDLE.sections.map((t_s) => [t_s.id, t_s]));
 
 export function getSections(): readonly DocSectionMeta[] {
     return DOC_BUNDLE.sections;
@@ -90,23 +90,23 @@ export function getAllArticles(): readonly DocArticle[] {
     return DOC_BUNDLE.articles;
 }
 
-export function getArticleById(id: string | undefined): DocArticle | undefined {
-    if (!id) return DOC_BUNDLE.articles[0];
-    const clean = id.replace(/^\/+|\/+$/g, "");
+export function getArticleById(t_id: string | undefined): DocArticle | undefined {
+    if (!t_id) return DOC_BUNDLE.articles[0];
+    const clean = t_id.replace(/^\/+|\/+$/g, "");
     if (!clean) return DOC_BUNDLE.articles[0];
-    return articleById.get(clean);
+    return article_by_id.get(clean);
 }
 
-export function getSectionMeta(sectionId: string): DocSectionMeta | undefined {
-    return sectionById.get(sectionId);
+export function getSectionMeta(t_section_id: string): DocSectionMeta | undefined {
+    return section_by_id.get(t_section_id);
 }
 
-export function getDocAssetUrl(assetKey: string): string | undefined {
-    return DOC_BUNDLE.assets[assetKey];
+export function getDocAssetUrl(t_asset_key: string): string | undefined {
+    return DOC_BUNDLE.assets[t_asset_key];
 }
 
-export function getAdjacentArticles(articleId: string): { prev?: DocArticle; next?: DocArticle } {
-    const idx = DOC_BUNDLE.articles.findIndex((a) => a.id === articleId);
+export function getAdjacentArticles(t_article_id: string): { prev?: DocArticle; next?: DocArticle } {
+    const idx = DOC_BUNDLE.articles.findIndex((t_a) => t_a.id === t_article_id);
     if (idx === -1) return {};
     return {
         prev: idx > 0 ? DOC_BUNDLE.articles[idx - 1] : undefined,
@@ -114,9 +114,9 @@ export function getAdjacentArticles(articleId: string): { prev?: DocArticle; nex
     };
 }
 
-function normalizePosixPath(parts: string[]): string {
+function normalizePosixPath(t_parts: string[]): string {
     const stack: string[] = [];
-    for (const part of parts) {
+    for (const part of t_parts) {
         if (!part || part === ".") continue;
         if (part === "..") {
             stack.pop();
@@ -127,30 +127,30 @@ function normalizePosixPath(parts: string[]): string {
     return stack.join("/");
 }
 
-export function resolveInternalDocLink(fromSourcePath: string, href: string): { articleId: string; hash?: string } | null {
-    if (/^(https?:|mailto:|tel:|data:)/i.test(href)) return null;
+export function resolveInternalDocLink(t_from_source_path: string, t_href: string): { articleId: string; hash?: string } | null {
+    if (/^(https?:|mailto:|tel:|data:)/i.test(t_href)) return null;
 
-    if (href.startsWith("#")) {
-        const current = articleBySourcePath.get(fromSourcePath);
+    if (t_href.startsWith("#")) {
+        const current = article_by_source_path.get(t_from_source_path);
         if (!current) return null;
-        return { articleId: current.id, hash: href.slice(1) };
+        return { articleId: current.id, hash: t_href.slice(1) };
     }
 
-    const [pathPart, hashPart] = href.split("#");
-    if (!pathPart.endsWith(".md")) return null;
+    const [path_part, hash_part] = t_href.split("#");
+    if (!path_part.endsWith(".md")) return null;
 
-    const dirParts = fromSourcePath.includes("/") ? fromSourcePath.split("/").slice(0, -1) : [];
-    const resolved = normalizePosixPath([...dirParts, ...pathPart.split("/")]);
-    const target = articleBySourcePath.get(resolved);
+    const dir_parts = t_from_source_path.includes("/") ? t_from_source_path.split("/").slice(0, -1) : [];
+    const resolved = normalizePosixPath([...dir_parts, ...path_part.split("/")]);
+    const target = article_by_source_path.get(resolved);
     if (!target) return null;
-    return { articleId: target.id, hash: hashPart };
+    return { articleId: target.id, hash: hash_part };
 }
 
-export function resolveDocImageSrc(fromSourcePath: string, src: string): string {
-    if (/^(https?:|data:)/i.test(src)) return src;
-    const dirParts = fromSourcePath.includes("/") ? fromSourcePath.split("/").slice(0, -1) : [];
-    const resolved = normalizePosixPath([...dirParts, ...src.split("/")]);
-    return DOC_BUNDLE.assets[`asset://${resolved}`] ?? src;
+export function resolveDocImageSrc(t_from_source_path: string, t_src: string): string {
+    if (/^(https?:|data:)/i.test(t_src)) return t_src;
+    const dir_parts = t_from_source_path.includes("/") ? t_from_source_path.split("/").slice(0, -1) : [];
+    const resolved = normalizePosixPath([...dir_parts, ...t_src.split("/")]);
+    return DOC_BUNDLE.assets[`asset://${resolved}`] ?? t_src;
 }
 
 export interface DocSearchResult {
@@ -159,63 +159,63 @@ export interface DocSearchResult {
     snippet: string;
 }
 
-export function searchArticles(query: string): DocSearchResult[] {
-    const trimmed = query.trim().toLowerCase();
+export function searchArticles(t_query: string): DocSearchResult[] {
+    const trimmed = t_query.trim().toLowerCase();
     if (!trimmed) return [];
     const terms = trimmed.split(/\s+/).filter(Boolean);
     const results: DocSearchResult[] = [];
 
     for (const article of DOC_BUNDLE.articles) {
-        const titleLower = article.meta.title.toLowerCase();
-        const descLower = article.meta.description.toLowerCase();
-        const tagsLower = article.meta.tags.map((t) => t.toLowerCase());
-        const headingsLower = article.headings.map((h) => h.text.toLowerCase());
-        const bodyLower = article.plainText.toLowerCase();
+        const title_lower = article.meta.title.toLowerCase();
+        const desc_lower = article.meta.description.toLowerCase();
+        const tags_lower = article.meta.tags.map((t_t) => t_t.toLowerCase());
+        const headings_lower = article.headings.map((t_h) => t_h.text.toLowerCase());
+        const body_lower = article.plainText.toLowerCase();
 
         let score = 0;
-        let matchedAll = true;
+        let matched_all = true;
 
         for (const term of terms) {
-            let termMatched = false;
-            if (titleLower.includes(term)) {
-                score += titleLower === term ? 40 : 20;
-                termMatched = true;
+            let term_matched = false;
+            if (title_lower.includes(term)) {
+                score += title_lower === term ? 40 : 20;
+                term_matched = true;
             }
-            if (descLower.includes(term)) {
+            if (desc_lower.includes(term)) {
                 score += 10;
-                termMatched = true;
+                term_matched = true;
             }
-            if (tagsLower.some((t) => t.includes(term))) {
+            if (tags_lower.some((t_t) => t_t.includes(term))) {
                 score += 12;
-                termMatched = true;
+                term_matched = true;
             }
-            if (headingsLower.some((h) => h.includes(term))) {
+            if (headings_lower.some((t_h) => t_h.includes(term))) {
                 score += 8;
-                termMatched = true;
+                term_matched = true;
             }
-            if (bodyLower.includes(term)) {
+            if (body_lower.includes(term)) {
                 score += 3;
-                termMatched = true;
+                term_matched = true;
             }
-            if (!termMatched) {
-                matchedAll = false;
+            if (!term_matched) {
+                matched_all = false;
                 break;
             }
         }
 
-        if (!matchedAll || score === 0) continue;
+        if (!matched_all || score === 0) continue;
 
         let snippet = article.meta.description;
-        const firstTerm = terms[0];
-        const bodyIdx = bodyLower.indexOf(firstTerm);
-        if (bodyIdx !== -1) {
-            const start = Math.max(0, bodyIdx - 45);
-            const end = Math.min(article.plainText.length, bodyIdx + 110);
+        const first_term = terms[0];
+        const body_idx = body_lower.indexOf(first_term);
+        if (body_idx !== -1) {
+            const start = Math.max(0, body_idx - 45);
+            const end = Math.min(article.plainText.length, body_idx + 110);
             snippet = (start > 0 ? "…" : "") + article.plainText.slice(start, end) + (end < article.plainText.length ? "…" : "");
         }
 
         results.push({ article, score, snippet });
     }
 
-    return results.sort((a, b) => b.score - a.score || a.article.meta.title.localeCompare(b.article.meta.title));
+    return results.sort((t_a, t_b) => t_b.score - t_a.score || t_a.article.meta.title.localeCompare(t_b.article.meta.title));
 }

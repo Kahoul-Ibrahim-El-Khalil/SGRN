@@ -35,17 +35,17 @@ export class ResumableUploader {
     private serverEncrypted: boolean | null = null;
 
     constructor(
-        file: File,
-        targetPath: string = "/",
-        scope: string = "personal",
-        chunkSize: number = 5 * 1024 * 1024,
-        encrypt: boolean = false,
+        t_file: File,
+        t_target_path: string = "/",
+        t_scope: string = "personal",
+        t_chunk_size: number = 5 * 1024 * 1024,
+        t_encrypt: boolean = false,
     ) {
-        this.file = file;
-        this.targetPath = targetPath;
-        this.scope = scope;
-        this.chunkSize = chunkSize;
-        this.encrypt = encrypt;
+        this.file = t_file;
+        this.targetPath = t_target_path;
+        this.scope = t_scope;
+        this.chunkSize = t_chunk_size;
+        this.encrypt = t_encrypt;
     }
 
     /** Server-reported encryption state for the completed upload, or null if unset. */
@@ -53,34 +53,34 @@ export class ResumableUploader {
         return this.serverEncrypted;
     }
 
-    public onProgress(callback: (progress: ChunkUploadProgress) => void) {
-        this.onProgressCallback = callback;
+    public onProgress(t_callback: (progress: ChunkUploadProgress) => void) {
+        this.onProgressCallback = t_callback;
     }
 
-    private emitProgress(uploadedChunks: number, totalChunks: number, error?: string) {
-        const percent = Math.min(100, Math.round((uploadedChunks / Math.max(totalChunks, 1)) * 100));
+    private emitProgress(t_uploaded_chunks: number, t_total_chunks: number, t_error?: string) {
+        const percent = Math.min(100, Math.round((t_uploaded_chunks / Math.max(t_total_chunks, 1)) * 100));
         if (this.onProgressCallback) {
             this.onProgressCallback({
                 uploadId: this.uploadId || "",
                 filename: this.file.name,
                 totalSize: this.file.size,
                 chunkSize: this.chunkSize,
-                totalChunks,
-                uploadedChunks,
+                totalChunks: t_total_chunks,
+                uploadedChunks: t_uploaded_chunks,
                 percent,
                 status: this.status,
-                error,
+                error: t_error,
             });
         }
     }
 
     /** Upload a single chunk with retry-backoff on 429 / 5xx. */
     private async uploadChunkWithRetry(
-        authenticatedFetch: (url: string, init?: RequestInit) => Promise<Response>,
-        chunkUrl: string,
-        chunkBlob: Blob,
-        chunkIdx: number,
-        totalChunks: number,
+        t_authenticated_fetch: (url: string, init?: RequestInit) => Promise<Response>,
+        t_chunk_url: string,
+        t_chunk_blob: Blob,
+        t_chunk_idx: number,
+        t_total_chunks: number,
     ): Promise<void> {
         const MAX_RETRIES = 5;
         const BASE_DELAY_MS = 1000;
@@ -88,10 +88,10 @@ export class ResumableUploader {
         for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
             if (this.isAborted) throw new Error("Upload aborted");
 
-            const resp = await authenticatedFetch(chunkUrl, {
+            const resp = await t_authenticated_fetch(t_chunk_url, {
                 method: "PUT",
                 headers: { "Content-Type": "application/octet-stream" },
-                body: chunkBlob,
+                body: t_chunk_blob,
             });
 
             if (resp.ok) return;
@@ -104,34 +104,34 @@ export class ResumableUploader {
 
             // 429 = rate-limited — respect Retry-After header or use exponential backoff.
             if (resp.status === 429 && attempt < MAX_RETRIES) {
-                const retryAfter = parseInt(resp.headers.get("Retry-After") ?? "0", 10);
-                const delay = retryAfter > 0 ? retryAfter * 1000 : Math.min(BASE_DELAY_MS * Math.pow(2, attempt), 30_000);
-                await new Promise((r) => setTimeout(r, delay));
+                const retry_after = parseInt(resp.headers.get("Retry-After") ?? "0", 10);
+                const delay = retry_after > 0 ? retry_after * 1000 : Math.min(BASE_DELAY_MS * Math.pow(2, attempt), 30_000);
+                await new Promise((t_r) => setTimeout(t_r, delay));
                 continue;
             }
 
             // 5xx — retry with exponential backoff.
             if (resp.status >= 500 && attempt < MAX_RETRIES) {
-                await new Promise((r) => setTimeout(r, Math.min(BASE_DELAY_MS * Math.pow(2, attempt), 30_000)));
+                await new Promise((t_r) => setTimeout(t_r, Math.min(BASE_DELAY_MS * Math.pow(2, attempt), 30_000)));
                 continue;
             }
 
             const body = await readBody<ApiErrorBody>(resp, {});
-            throw new Error(errorMessage(body, `Chunk ${chunkIdx + 1}/${totalChunks} failed (HTTP ${resp.status})`));
+            throw new Error(errorMessage(body, `Chunk ${t_chunk_idx + 1}/${t_total_chunks} failed (HTTP ${resp.status})`));
         }
-        throw new Error(`Chunk ${chunkIdx + 1}/${totalChunks} failed after retries`);
+        throw new Error(`Chunk ${t_chunk_idx + 1}/${t_total_chunks} failed after retries`);
     }
 
-    public async start(authenticatedFetch: (url: string, init?: RequestInit) => Promise<Response>): Promise<boolean> {
+    public async start(t_authenticated_fetch: (url: string, init?: RequestInit) => Promise<Response>): Promise<boolean> {
         this.status = "uploading";
         this.isAborted = false;
 
-        const totalChunks = Math.ceil(this.file.size / this.chunkSize);
-        let completedChunks = 0;
+        const total_chunks = Math.ceil(this.file.size / this.chunkSize);
+        let completed_chunks = 0;
 
         try {
             // 1. Initialize upload session
-            const initResp = await authenticatedFetch(StorageBackendApiEndpoints.UPLOAD_INIT, {
+            const init_resp = await t_authenticated_fetch(StorageBackendApiEndpoints.UPLOAD_INIT, {
                 method: "POST",
                 ...jsonBody<UploadInitRequest>({
                     filename: this.file.name,
@@ -147,67 +147,67 @@ export class ResumableUploader {
             // Backend error bodies are {"error": "...", "scope": "..."} — read
             // the `error` key so the real reason reaches the UI (not just the
             // generic HTTP-status line).
-            if (!initResp.ok) {
-                const errData = await readBody<ApiErrorBody>(initResp, {});
-                throw new Error(errData.error || errData.message || `Failed to initialize upload session (HTTP ${initResp.status})`);
+            if (!init_resp.ok) {
+                const err_data = await readBody<ApiErrorBody>(init_resp, {});
+                throw new Error(err_data.error || err_data.message || `Failed to initialize upload session (HTTP ${init_resp.status})`);
             }
 
-            const initData = await readBody<UploadInitResponse>(initResp);
-            this.uploadId = initData.upload_id;
+            const init_data = await readBody<UploadInitResponse>(init_resp);
+            this.uploadId = init_data.upload_id;
             // init answers the effective early: `required` upgrades, `none` downgrades.
-            if (typeof initData.is_encrypted === "boolean") {
-                this.serverEncrypted = initData.is_encrypted;
+            if (typeof init_data.is_encrypted === "boolean") {
+                this.serverEncrypted = init_data.is_encrypted;
             }
 
-            this.emitProgress(0, totalChunks);
+            this.emitProgress(0, total_chunks);
 
             // 2. Upload chunks sequentially with per-chunk retry on transient errors
-            for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
+            for (let chunk_idx = 0; chunk_idx < total_chunks; chunk_idx++) {
                 if (this.isAborted) return false;
                 if ((this.status as string) === "paused") {
-                    this.emitProgress(chunkIdx, totalChunks);
+                    this.emitProgress(chunk_idx, total_chunks);
                     return false;
                 }
 
-                const startByte = chunkIdx * this.chunkSize;
-                const endByte = Math.min(this.file.size, startByte + this.chunkSize);
-                const chunkBlob = this.file.slice(startByte, endByte);
+                const start_byte = chunk_idx * this.chunkSize;
+                const end_byte = Math.min(this.file.size, start_byte + this.chunkSize);
+                const chunk_blob = this.file.slice(start_byte, end_byte);
 
-                const chunkUrl = `${StorageBackendApiEndpoints.UPLOAD_CHUNK}?upload_id=${encodeURIComponent(this.uploadId!)}&chunk_index=${chunkIdx}`;
+                const chunk_url = `${StorageBackendApiEndpoints.UPLOAD_CHUNK}?upload_id=${encodeURIComponent(this.uploadId!)}&chunk_index=${chunk_idx}`;
 
-                await this.uploadChunkWithRetry(authenticatedFetch, chunkUrl, chunkBlob, chunkIdx, totalChunks);
+                await this.uploadChunkWithRetry(t_authenticated_fetch, chunk_url, chunk_blob, chunk_idx, total_chunks);
 
-                completedChunks = chunkIdx + 1;
-                this.emitProgress(completedChunks, totalChunks);
+                completed_chunks = chunk_idx + 1;
+                this.emitProgress(completed_chunks, total_chunks);
             }
 
             // 3. Complete upload — server assembles chunks, hashes, and pushes to S3
-            const completeResp = await authenticatedFetch(StorageBackendApiEndpoints.UPLOAD_COMPLETE, {
+            const complete_resp = await t_authenticated_fetch(StorageBackendApiEndpoints.UPLOAD_COMPLETE, {
                 method: "POST",
                 ...jsonBody<UploadCompleteRequest>({ upload_id: this.uploadId ?? "" }),
             });
 
-            if (!completeResp.ok) {
-                const errData = await readBody<ApiErrorBody>(completeResp, {});
-                throw new Error(errData.error || errData.message || `Failed to finalize upload (HTTP ${completeResp.status})`);
+            if (!complete_resp.ok) {
+                const err_data = await readBody<ApiErrorBody>(complete_resp, {});
+                throw new Error(err_data.error || err_data.message || `Failed to finalize upload (HTTP ${complete_resp.status})`);
             }
 
             // The completion receipt is authoritative for the encryption state.
             try {
-                const completeData = await readBody<UploadCompleteResponse>(completeResp);
-                if (typeof completeData.is_encrypted === "boolean") {
-                    this.serverEncrypted = completeData.is_encrypted;
+                const complete_data = await readBody<UploadCompleteResponse>(complete_resp);
+                if (typeof complete_data.is_encrypted === "boolean") {
+                    this.serverEncrypted = complete_data.is_encrypted;
                 }
             } catch {
                 // receipt body is not strict JSON — keep the init-time value
             }
 
             this.status = "completed";
-            this.emitProgress(totalChunks, totalChunks);
+            this.emitProgress(total_chunks, total_chunks);
             return true;
         } catch (err: unknown) {
             this.status = "error";
-            this.emitProgress(completedChunks, totalChunks, errorMessage(err, "Upload error"));
+            this.emitProgress(completed_chunks, total_chunks, errorMessage(err, "Upload error"));
             return false;
         }
     }

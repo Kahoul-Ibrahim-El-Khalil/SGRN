@@ -65,13 +65,8 @@ size_t DatastoreShell::editDistance(const std::string& t_a, const std::string& t
 }
 
 Result<int64_t> DatastoreShell::resolveServiceId(const std::string& t_ref) {
-    try {
-        size_t pos = 0;
-        const long long id = std::stoll(t_ref, &pos);
-        if (pos == t_ref.size() && id > 0)
-            return static_cast<int64_t>(id);
-    } catch (...) {
-    }
+    if (const std::optional<int64_t> id = parseInt<int64_t>(t_ref); id && *id > 0)
+        return *id;
     RETURN_ERROR_IF(!client_, "not connected");
     Result<std::vector<sgrn::datastore::client::ServiceEntry>, std::string> res = client_->tryListServices();
     RETURN_IF(res.hasError(), res.error());

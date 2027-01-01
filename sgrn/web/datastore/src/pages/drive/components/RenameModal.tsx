@@ -8,41 +8,46 @@ interface RenameModalProps {
     onConfirm: (newName: string) => Promise<boolean>;
 }
 
-export const RenameModal: React.FC<RenameModalProps> = ({ isOpen, initialName, onClose, onConfirm }) => {
-    const [newName, setNewName] = useState(initialName);
+export const RenameModal: React.FC<RenameModalProps> = ({
+    isOpen: t_is_open,
+    initialName: t_initial_name,
+    onClose: t_on_close,
+    onConfirm: t_on_confirm,
+}) => {
+    const [new_name, setNewName] = useState(t_initial_name);
     const [loading, setLoading] = useState(false);
-    const inputRef = useRef<HTMLInputElement>(null);
+    const input_ref = useRef<HTMLInputElement>(null);
 
     useEffect(() => {
-        if (isOpen) {
-            setNewName(initialName);
+        if (t_is_open) {
+            setNewName(t_initial_name);
             setTimeout(() => {
-                inputRef.current?.focus();
-                inputRef.current?.select();
+                input_ref.current?.focus();
+                input_ref.current?.select();
             }, 100);
         }
-    }, [isOpen, initialName]);
+    }, [t_is_open, t_initial_name]);
 
-    if (!isOpen) return null;
+    if (!t_is_open) return null;
 
     const handleConfirm = async () => {
         if (loading) return;
-        if (!newName.trim() || newName === initialName) {
-            onClose();
+        if (!new_name.trim() || new_name === t_initial_name) {
+            t_on_close();
             return;
         }
         setLoading(true);
         try {
-            const success = await onConfirm(newName.trim());
-            if (success) onClose();
+            const success = await t_on_confirm(new_name.trim());
+            if (success) t_on_close();
         } finally {
             setLoading(false);
         }
     };
 
     return (
-        <div className="rename-modal-overlay" onClick={onClose}>
-            <div className="rename-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="rename-modal-overlay" onClick={t_on_close}>
+            <div className="rename-modal" onClick={(t_e) => t_e.stopPropagation()}>
                 <div className="rename-modal-header">
                     <div className="rename-modal-icon">
                         <Edit3 size={20} />
@@ -51,26 +56,26 @@ export const RenameModal: React.FC<RenameModalProps> = ({ isOpen, initialName, o
                 </div>
 
                 <input
-                    ref={inputRef}
+                    ref={input_ref}
                     type="text"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    onKeyDown={(e) => {
-                        if (e.key === "Enter") handleConfirm();
-                        if (e.key === "Escape") onClose();
+                    value={new_name}
+                    onChange={(t_e) => setNewName(t_e.target.value)}
+                    onKeyDown={(t_e) => {
+                        if (t_e.key === "Enter") handleConfirm();
+                        if (t_e.key === "Escape") t_on_close();
                     }}
                     className="rename-modal-input"
                     placeholder="Enter new name..."
                 />
 
                 <div className="rename-modal-actions">
-                    <button type="button" onClick={onClose} disabled={loading} className="rename-modal-btn">
+                    <button type="button" onClick={t_on_close} disabled={loading} className="rename-modal-btn">
                         Cancel
                     </button>
                     <button
                         type="button"
                         onClick={handleConfirm}
-                        disabled={loading || !newName.trim() || newName === initialName}
+                        disabled={loading || !new_name.trim() || new_name === t_initial_name}
                         className="rename-modal-btn rename-modal-btn--primary"
                     >
                         {loading ? <Loader2 size={18} className="drive-spin" /> : <Check size={18} />}

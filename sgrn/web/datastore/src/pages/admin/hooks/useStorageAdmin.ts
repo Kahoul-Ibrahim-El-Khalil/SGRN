@@ -45,23 +45,23 @@ async function listBuckets(t_signal: AbortSignal): Promise<BucketStats[]> {
 }
 
 export function useStorageAdmin() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
 
     // ── Census ──────────────────────────────────────────────────────────────
     const census = useAsyncResource<BucketStats[]>(listBuckets, [], {
         auto: false,
-        onError: () => showEvent("error", "Unable to load storage census"),
+        onError: () => show_event("error", "Unable to load storage census"),
     });
 
     // ── Search by content key ───────────────────────────────────────────────
-    const searchForm = useFormState({ hash: "" });
-    const [storageSearchResult, setStorageSearchResult] = useState<KeySearchResult | null>(null);
+    const search_form = useFormState({ hash: "" });
+    const [storage_search_result, setStorageSearchResult] = useState<KeySearchResult | null>(null);
     const searching = usePending();
 
     const searchStorageByHash = () => {
-        const hash = searchForm.values.hash.trim();
+        const hash = search_form.values.hash.trim();
         if (!hash) {
-            showEvent("error", "Enter an object hash (content key) first");
+            show_event("error", "Enter an object hash (content key) first");
             return;
         }
         return searching.run(async () => {
@@ -70,15 +70,15 @@ export function useStorageAdmin() {
                 setStorageSearchResult(await expectOk<KeySearchResult>(response, "Storage search failed"));
             } catch (error) {
                 console.error("Storage search failed:", error);
-                showEvent("error", "Storage search failed");
+                show_event("error", "Storage search failed");
             }
         });
     };
 
     // ── Orphan scan / purge ─────────────────────────────────────────────────
-    const orphanForm = useFormState({ bucket: "", prefix: "" });
-    const [orphanReport, setOrphanReport] = useState<OrphansResponse | null>(null);
-    const [purgeResult, setPurgeResult] = useState<PurgeResult | null>(null);
+    const orphan_form = useFormState({ bucket: "", prefix: "" });
+    const [orphan_report, setOrphanReport] = useState<OrphansResponse | null>(null);
+    const [purge_result, setPurgeResult] = useState<PurgeResult | null>(null);
     const scanning = usePending();
     const purging = usePending();
 
@@ -87,23 +87,23 @@ export function useStorageAdmin() {
             setPurgeResult(null);
             try {
                 const params = new URLSearchParams();
-                if (orphanForm.values.bucket.trim()) params.set("bucket", orphanForm.values.bucket.trim());
-                if (orphanForm.values.prefix.trim()) params.set("prefix", orphanForm.values.prefix.trim());
+                if (orphan_form.values.bucket.trim()) params.set("bucket", orphan_form.values.bucket.trim());
+                if (orphan_form.values.prefix.trim()) params.set("prefix", orphan_form.values.prefix.trim());
                 const query = params.toString() ? `?${params.toString()}` : "";
                 const response = await authenticatedFetch(`${AdminBackendApiEndpoints.STORAGE_ORPHANS}${query}`, {});
                 setOrphanReport(await expectOk<OrphansResponse>(response, "Orphan scan failed"));
             } catch (error) {
                 console.error("Orphan scan failed:", error);
-                showEvent("error", "Orphan scan failed");
+                show_event("error", "Orphan scan failed");
             }
         });
 
     const purgeStorageOrphans = (t_dryRun: boolean) => {
-        if (!orphanReport) return;
+        if (!orphan_report) return;
         // Send exactly the keys shown in the report; an empty prefix is refused server-side.
-        const keys = orphanReport.garage_only.map((k) => k.key);
+        const keys = orphan_report.garage_only.map((t_k) => t_k.key);
         if (keys.length === 0) {
-            showEvent("info", "No garage-only keys to purge.");
+            show_event("info", "No garage-only keys to purge.");
             return;
         }
         return purging.run(async () => {
@@ -111,7 +111,7 @@ export function useStorageAdmin() {
                 const response = await authenticatedFetch(AdminBackendApiEndpoints.STORAGE_PURGE_ORPHANS, {
                     method: "POST",
                     ...jsonBody<PurgeOrphansRequest>({
-                        bucket: orphanReport.bucket,
+                        bucket: orphan_report.bucket,
                         keys,
                         limit: keys.length,
                         dry_run: t_dryRun,
@@ -123,12 +123,12 @@ export function useStorageAdmin() {
                     const deleted = payload.deleted?.length ?? 0;
                     const failed = payload.errors?.length ?? 0;
                     const skipped = payload.skipped?.length ?? 0;
-                    showEvent(failed > 0 ? "error" : "success", `Purged ${deleted} key(s), ${skipped} skipped, ${failed} failed`);
+                    show_event(failed > 0 ? "error" : "success", `Purged ${deleted} key(s), ${skipped} skipped, ${failed} failed`);
                     void scanStorageOrphans();
                 }
             } catch (error) {
                 console.error("Purge failed:", error);
-                showEvent("error", errorMessage(error, "Orphan purge failed"));
+                show_event("error", errorMessage(error, "Orphan purge failed"));
             }
         });
     };
@@ -138,18 +138,18 @@ export function useStorageAdmin() {
         loadingStorageOverview: census.loading,
         fetchStorageOverview: census.reload,
 
-        storageSearchInput: searchForm.values.hash,
-        setStorageSearchInput: (t_hash: string) => searchForm.setField("hash", t_hash),
-        storageSearchResult,
+        storageSearchInput: search_form.values.hash,
+        setStorageSearchInput: (t_hash: string) => search_form.setField("hash", t_hash),
+        storageSearchResult: storage_search_result,
         searchingStorage: searching.pending,
         searchStorageByHash,
 
-        orphanBucket: orphanForm.values.bucket,
-        setOrphanBucket: (t_bucket: string) => orphanForm.setField("bucket", t_bucket),
-        orphanPrefix: orphanForm.values.prefix,
-        setOrphanPrefix: (t_prefix: string) => orphanForm.setField("prefix", t_prefix),
-        orphanReport,
-        purgeResult,
+        orphanBucket: orphan_form.values.bucket,
+        setOrphanBucket: (t_bucket: string) => orphan_form.setField("bucket", t_bucket),
+        orphanPrefix: orphan_form.values.prefix,
+        setOrphanPrefix: (t_prefix: string) => orphan_form.setField("prefix", t_prefix),
+        orphanReport: orphan_report,
+        purgeResult: purge_result,
         scanningOrphans: scanning.pending,
         purgingOrphans: purging.pending,
         scanStorageOrphans,

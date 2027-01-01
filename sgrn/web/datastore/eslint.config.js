@@ -34,4 +34,23 @@ export default tseslint.config(
             "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
         },
     },
+    // Naming conventions
+    {
+        files: ["**/*.{ts,tsx}"],
+        languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+        rules: {
+            "@typescript-eslint/naming-convention": [
+                "warn",
+                { selector: "variable", format: ["snake_case", "UPPER_CASE"] },
+                { selector: "variable", types: ["function"], format: ["camelCase", "PascalCase"] },
+                { selector: "parameter", format: ["snake_case"], prefix: ["t_"], leadingUnderscore: "allow" },
+                { selector: "parameter", modifiers: ["destructured"], format: null },
+                { selector: "function", format: ["camelCase", "PascalCase"] },
+                { selector: "typeLike", format: ["PascalCase"] },
+                { selector: "memberLike", format: ["snake_case", "UPPER_CASE"], leadingUnderscore: "allow" },
+                { selector: "memberLike", types: ["function"], format: ["camelCase", "PascalCase"] },
+                { selector: "memberLike", modifiers: ["requiresQuotes"], format: null },
+            ],
+        },
+    },
 );

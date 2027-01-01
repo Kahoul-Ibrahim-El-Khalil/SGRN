@@ -42,8 +42,8 @@ import evaluate as flare_evaluate
 import train_detector as flare_train
 
 
-def _dt(h):
-    return datetime(2024, 1, 1, tzinfo=timezone.utc) + pd.Timedelta(hours=h) \
+def _dt(t_h):
+    return datetime(2024, 1, 1, tzinfo=timezone.utc) + pd.Timedelta(hours=t_h) \
         if HAS_PANDAS else None
 
 
@@ -75,20 +75,20 @@ class TestFlareInterfaces(unittest.TestCase):
 class TestEvaluationRobustness(unittest.TestCase):
     """§3 — zero/empty/invalid evaluation inputs."""
 
-    def _sweep(self, states, onset_h=10.0, esd_h=None):
+    def _sweep(self, t_states, onset_h=10.0, esd_h=None):
         if not HAS_PANDAS:
             self.skipTest("pandas not installed")
         base = datetime(2024, 1, 1)
-        times = [base + pd.Timedelta(hours=onset_h - 2 + i) for i in range(len(states))]
+        times = [base + pd.Timedelta(hours=onset_h - 2 + i) for i in range(len(t_states))]
         results = [{"state": s, "score": 1.0 if s == "abnormal" else 0.1,
                     "top_signals": [{"signal": "SafetySystems.flare_header_press"}]}
                    if s == "abnormal" else {"state": s, "score": 0.1,
                                             "top_signals": []}
-                   for s in states]
+                   for s in t_states]
         fault_dt = base + pd.Timedelta(hours=onset_h)
         to_ms = flare_evaluate.epochMsUtc
         return flare_evaluate.computeEvaluationMetrics(
-            [1.0 if s == "abnormal" else 0.1 for s in states], states, times, results,
+            [1.0 if s == "abnormal" else 0.1 for s in t_states], t_states, times, results,
             fault_dt, to_ms(fault_dt),
             to_ms(base + pd.Timedelta(hours=esd_h)) if esd_h is not None else None,
             esd_iso=None, fault_onset_iso=fault_dt.isoformat(),

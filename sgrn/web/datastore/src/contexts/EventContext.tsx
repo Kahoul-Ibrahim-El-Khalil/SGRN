@@ -22,7 +22,7 @@ const EventContext = createContext<EventContextType | undefined>(undefined);
 
 const AUTO_DISMISS_MS = 5000;
 
-export function EventProvider({ children }: { children: React.ReactNode }) {
+export function EventProvider({ children: t_children }: { children: React.ReactNode }) {
     const [events, setEvents] = useState<Event[]>([]);
     // Track pending auto-dismiss timers so they can be cleared on unmount.
     const timers = useRef<Set<number>>(new Set());
@@ -30,14 +30,14 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
     useEffect(() => {
         const pending = timers.current;
         return () => {
-            pending.forEach((timer) => window.clearTimeout(timer));
+            pending.forEach((t_timer) => window.clearTimeout(t_timer));
             pending.clear();
         };
     }, []);
 
     const showEvent = useCallback((t_type: EventType, t_message: string, t_scope?: string) => {
         const id = `${Date.now()}-${Math.random()}`;
-        const newEvent: Event = {
+        const new_event: Event = {
             id,
             type: t_type,
             message: t_message,
@@ -45,17 +45,17 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
             timestamp: Date.now(),
         };
 
-        setEvents((prev) => [...prev, newEvent]);
+        setEvents((t_prev) => [...t_prev, new_event]);
 
         const timer = window.setTimeout(() => {
-            setEvents((prev) => prev.filter((e) => e.id !== id));
+            setEvents((t_prev) => t_prev.filter((t_e) => t_e.id !== id));
             timers.current.delete(timer);
         }, AUTO_DISMISS_MS);
         timers.current.add(timer);
     }, []);
 
     const clearEvent = useCallback((t_id: string) => {
-        setEvents((prev) => prev.filter((e) => e.id !== t_id));
+        setEvents((t_prev) => t_prev.filter((t_e) => t_e.id !== t_id));
     }, []);
 
     const clearAllEvents = useCallback(() => {
@@ -68,7 +68,7 @@ export function EventProvider({ children }: { children: React.ReactNode }) {
         [events, showEvent, clearEvent, clearAllEvents],
     );
 
-    return <EventContext.Provider value={value}>{children}</EventContext.Provider>;
+    return <EventContext.Provider value={value}>{t_children}</EventContext.Provider>;
 }
 
 export function useEvent() {

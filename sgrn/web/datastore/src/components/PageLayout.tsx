@@ -8,16 +8,16 @@ interface PageLayoutProps {
     title?: string;
 }
 
-export const PageLayout = ({ children: t_children, className: t_class_name = "", title }: PageLayoutProps) => {
+export const PageLayout = ({ children: t_children, className: t_class_name = "", title: t_title }: PageLayoutProps) => {
     return (
         <div className="desktop-shell">
             <TopBar />
 
             <main className="desktop-main">
                 <div className={`desktop-content ${t_class_name}`}>
-                    {title && (
+                    {t_title && (
                         <div className="page-header">
-                            <h1 className="page-title">{title}</h1>
+                            <h1 className="page-title">{t_title}</h1>
                             <div className="page-header-line" />
                         </div>
                     )}

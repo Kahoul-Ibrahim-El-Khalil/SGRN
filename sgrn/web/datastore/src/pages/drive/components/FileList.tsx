@@ -30,31 +30,37 @@ interface FileListProps {
 }
 
 export const FileList = memo(function FileList({
-    folders,
-    files,
-    onFolderClick,
-    onFolderDownload,
-    onFileClick,
-    onDownloadDecompressed,
-    onPreview,
-    onDelete,
-    onRename,
-    onInfo,
-    onIndexFile,
-    isSelected,
-    onToggleSelection,
-    onMoveItems,
-    searchQuery = "",
-    sortBy = "name",
-    sortOrder = "asc",
-    onSort,
+    folders: t_folders,
+    files: t_files,
+    onFolderClick: t_on_folder_click,
+    onFolderDownload: t_on_folder_download,
+    onFileClick: t_on_file_click,
+    onDownloadDecompressed: t_on_download_decompressed,
+    onPreview: t_on_preview,
+    onDelete: t_on_delete,
+    onRename: t_on_rename,
+    onInfo: t_on_info,
+    onIndexFile: t_on_index_file,
+    isSelected: t_is_selected,
+    onToggleSelection: t_on_toggle_selection,
+    onMoveItems: t_on_move_items,
+    searchQuery: t_search_query = "",
+    sortBy: t_sort_by = "name",
+    sortOrder: t_sort_order = "asc",
+    onSort: t_on_sort,
 }: FileListProps) {
-    const canMove = Boolean(onMoveItems);
-    const { dragOverPath, handleDragStart, handleDragEnd, handleFolderDragOver, handleFolderDragLeave, handleFolderDrop } =
-        useFileListDragAndDrop(onMoveItems);
+    const can_move = Boolean(t_on_move_items);
+    const {
+        dragOverPath: drag_over_path,
+        handleDragStart: handle_drag_start,
+        handleDragEnd: handle_drag_end,
+        handleFolderDragOver: handle_folder_drag_over,
+        handleFolderDragLeave: handle_folder_drag_leave,
+        handleFolderDrop: handle_folder_drop,
+    } = useFileListDragAndDrop(t_on_move_items);
 
-    const isEmpty = folders.length === 0 && files.length === 0;
-    if (isEmpty) {
+    const is_empty = t_folders.length === 0 && t_files.length === 0;
+    if (is_empty) {
         return (
             <div className="drive-empty">
                 <div className="p-8 border-2 border-dashed border-border/20 flex flex-col items-center gap-4">
@@ -66,51 +72,51 @@ export const FileList = memo(function FileList({
     }
 
     // Separators only earn their place when there are enough rows to need them.
-    const showSeparators = folders.length + files.length > 10;
+    const show_separators = t_folders.length + t_files.length > 10;
 
     return (
         <div className="overflow-x-auto">
-            <table className={`drive-list w-full${showSeparators ? " drive-list--lined" : ""}`}>
-                <FileListTableHeader sortBy={sortBy} sortOrder={sortOrder} onSort={onSort} />
+            <table className={`drive-list w-full${show_separators ? " drive-list--lined" : ""}`}>
+                <FileListTableHeader sortBy={t_sort_by} sortOrder={t_sort_order} onSort={t_on_sort} />
                 <tbody>
-                    {folders.map((folder) => (
+                    {t_folders.map((t_folder) => (
                         <FileListFolderRow
-                            key={`folder-${folder.path}`}
-                            folder={folder}
-                            searchQuery={searchQuery}
-                            isSelected={isSelected}
-                            onToggleSelection={onToggleSelection}
-                            onFolderClick={onFolderClick}
-                            onFolderDownload={onFolderDownload}
-                            onDelete={onDelete}
-                            onRename={onRename}
-                            onInfo={onInfo}
-                            canMove={canMove}
-                            isDragOver={dragOverPath === folder.path}
-                            onDragStart={handleDragStart}
-                            onDragEnd={handleDragEnd}
-                            onDragOver={handleFolderDragOver}
-                            onDragLeave={handleFolderDragLeave}
-                            onDrop={handleFolderDrop}
+                            key={`folder-${t_folder.path}`}
+                            folder={t_folder}
+                            searchQuery={t_search_query}
+                            isSelected={t_is_selected}
+                            onToggleSelection={t_on_toggle_selection}
+                            onFolderClick={t_on_folder_click}
+                            onFolderDownload={t_on_folder_download}
+                            onDelete={t_on_delete}
+                            onRename={t_on_rename}
+                            onInfo={t_on_info}
+                            canMove={can_move}
+                            isDragOver={drag_over_path === t_folder.path}
+                            onDragStart={handle_drag_start}
+                            onDragEnd={handle_drag_end}
+                            onDragOver={handle_folder_drag_over}
+                            onDragLeave={handle_folder_drag_leave}
+                            onDrop={handle_folder_drop}
                         />
                     ))}
-                    {files.map((file) => (
+                    {t_files.map((t_file) => (
                         <FileListFileRow
-                            key={`file-${file.id}`}
-                            file={file}
-                            searchQuery={searchQuery}
-                            isSelected={isSelected}
-                            onToggleSelection={onToggleSelection}
-                            onFileClick={onFileClick}
-                            onDownloadDecompressed={onDownloadDecompressed}
-                            onPreview={onPreview}
-                            onDelete={onDelete}
-                            onRename={onRename}
-                            onInfo={onInfo}
-                            onIndexFile={onIndexFile}
-                            canMove={canMove}
-                            onDragStart={handleDragStart}
-                            onDragEnd={handleDragEnd}
+                            key={`file-${t_file.id}`}
+                            file={t_file}
+                            searchQuery={t_search_query}
+                            isSelected={t_is_selected}
+                            onToggleSelection={t_on_toggle_selection}
+                            onFileClick={t_on_file_click}
+                            onDownloadDecompressed={t_on_download_decompressed}
+                            onPreview={t_on_preview}
+                            onDelete={t_on_delete}
+                            onRename={t_on_rename}
+                            onInfo={t_on_info}
+                            onIndexFile={t_on_index_file}
+                            canMove={can_move}
+                            onDragStart={handle_drag_start}
+                            onDragEnd={handle_drag_end}
                         />
                     ))}
                 </tbody>

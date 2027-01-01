@@ -118,20 +118,20 @@ function psqlEnv(): Record<string, string> {
     return e;
 }
 
-async function runPsql(sqlFile: string, database = "postgres", cwd?: string): Promise<boolean> {
-    const proc = Bun.spawn(["psql", ...pgConnArgs(), "-U", PG_SUPERUSER, "-d", database, "-v", "ON_ERROR_STOP=1", "-f", sqlFile], {
+async function runPsql(t_sql_file: string, t_database = "postgres", t_cwd?: string): Promise<boolean> {
+    const proc = Bun.spawn(["psql", ...pgConnArgs(), "-U", PG_SUPERUSER, "-d", t_database, "-v", "ON_ERROR_STOP=1", "-f", t_sql_file], {
         stdout: "inherit",
         stderr: "inherit",
         env: psqlEnv(),
-        ...(cwd ? { cwd } : {}),
+        ...(t_cwd ? { cwd: t_cwd } : {}),
     });
     const code = await proc.exited;
     return code === 0;
 }
 
-async function dbExists(name: string): Promise<boolean> {
+async function dbExists(t_name: string): Promise<boolean> {
     const proc = Bun.spawn(
-        ["psql", ...pgConnArgs(), "-U", PG_SUPERUSER, "-d", "postgres", "-tAc", `SELECT 1 FROM pg_database WHERE datname='${name}'`],
+        ["psql", ...pgConnArgs(), "-U", PG_SUPERUSER, "-d", "postgres", "-tAc", `SELECT 1 FROM pg_database WHERE datname='${t_name}'`],
         { stdout: "pipe", stderr: "pipe", env: psqlEnv() },
     );
     const text = await new Response(proc.stdout).text();
@@ -152,21 +152,21 @@ async function dbExists(name: string): Promise<boolean> {
  * files pulled in from multiple branches. psql then executes one flat script,
  * so include-dir resolution quirks between psql builds cannot bite.
  */
-async function buildSql(sqlPath: string, seen: Set<string>): Promise<string> {
-    if (seen.has(sqlPath)) {
-        return `-- (${sqlPath.replace(PG_SRC, "postgres")} already inlined\n)`;
+async function buildSql(t_sql_path: string, t_seen: Set<string>): Promise<string> {
+    if (t_seen.has(t_sql_path)) {
+        return `-- (${t_sql_path.replace(PG_SRC, "postgres")} already inlined\n)`;
     }
-    seen.add(sqlPath);
-    const rendered = renderConfig(await Bun.file(sqlPath).text());
-    const chunks: string[] = [`-- ================ ${sqlPath.replace(ROOT, ".")} ================`];
+    t_seen.add(t_sql_path);
+    const rendered = renderConfig(await Bun.file(t_sql_path).text());
+    const chunks: string[] = [`-- ================ ${t_sql_path.replace(ROOT, ".")} ================`];
     for (const line of rendered.split("\n")) {
         const m = line.match(/^\s*\\i(?:r)?\s+(\S+)\s*$/);
         if (!m) {
             chunks.push(line);
             continue;
         }
-        const target = path.resolve(path.dirname(sqlPath), m[1]);
-        chunks.push(await buildSql(target, seen));
+        const target = path.resolve(path.dirname(t_sql_path), m[1]);
+        chunks.push(await buildSql(target, t_seen));
     }
     return chunks.join("\n");
 }
@@ -178,7 +178,7 @@ async function buildSql(sqlPath: string, seen: Set<string>): Promise<string> {
  * rendering is reported so misconfigured sources fail loudly here instead of
  * at connection time ("role \"${POSTGRES_USER}\" does not exist").
  */
-function renderConfig(raw: string): string {
+function renderConfig(t_raw: string): string {
     const values: Record<string, string> = {
         POSTGRES_DB: DEV_DB,
         POSTGRES_USER: APP_USER,
@@ -187,9 +187,9 @@ function renderConfig(raw: string): string {
         GARAGE_ACCESS_KEY: process.env.GARAGE_ACCESS_KEY ?? "",
         GARAGE_SECRET_KEY: process.env.GARAGE_SECRET_KEY ?? "",
     };
-    const rendered = raw.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, name) => {
-        const value = values[name] ?? process.env[name];
-        return value !== undefined ? value : match;
+    const rendered = t_raw.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (t_match, t_name) => {
+        const value = values[t_name] ?? process.env[t_name];
+        return value !== undefined ? value : t_match;
     });
     const leftovers = new Set(rendered.match(/\$\{[A-Za-z_][A-Za-z0-9_]*\}/g) ?? []);
     if (leftovers.size > 0) {
@@ -231,11 +231,11 @@ async function initDevDatabase(): Promise<void> {
         "\n" +
         (await buildSql(DEV_SEED, new Set()));
 
-    const sqlPath = path.join(stage, "bootstrap.sql");
-    await writeFile(sqlPath, bootstrap, "utf8");
+    const sql_path = path.join(stage, "bootstrap.sql");
+    await writeFile(sql_path, bootstrap, "utf8");
 
-    const ok = await runPsql(sqlPath, "postgres", stage);
-    await unlink(sqlPath).catch(() => {});
+    const ok = await runPsql(sql_path, "postgres", stage);
+    await unlink(sql_path).catch(() => {});
 
     if (!ok) {
         console.error(`\nerror: Database initialisation failed.`);
@@ -303,10 +303,10 @@ async function cleanStaging(): Promise<void> {
     }
 }
 
-async function isPortFree(port: number): Promise<boolean> {
+async function isPortFree(t_port: number): Promise<boolean> {
     try {
         const probe = Bun.listen({
-            port,
+            port: t_port,
             hostname: "127.0.0.1",
             socket: { data() {}, close() {}, error() {}, open() {} },
         });
@@ -317,14 +317,14 @@ async function isPortFree(port: number): Promise<boolean> {
     }
 }
 
-function garageCli(cfgPath: string, args: string[]): Promise<{ ok: boolean; out: string }> {
-    return new Promise((resolve) => {
-        const proc = Bun.spawn(["garage", "-c", cfgPath, ...args], {
+function garageCli(t_cfg_path: string, t_args: string[]): Promise<{ ok: boolean; out: string }> {
+    return new Promise((t_resolve) => {
+        const proc = Bun.spawn(["garage", "-c", t_cfg_path, ...t_args], {
             stdout: "pipe",
             stderr: "pipe",
         });
-        Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]).then(([out, err]) =>
-            proc.exited.then((code) => resolve({ ok: code === 0, out: out + err })),
+        Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]).then(([t_out, t_err]) =>
+            proc.exited.then((t_code) => t_resolve({ ok: t_code === 0, out: t_out + t_err })),
         );
     });
 }
@@ -347,8 +347,8 @@ async function startDevGarage(): Promise<void> {
     let base = 0;
     for (let i = 0; i < 50; i++) {
         if (
-            await Promise.all([isPortFree(S3_PORT + i), isPortFree(S3_PORT + i + 1), isPortFree(S3_PORT + i + 3)]).then((r) =>
-                r.every(Boolean),
+            await Promise.all([isPortFree(S3_PORT + i), isPortFree(S3_PORT + i + 1), isPortFree(S3_PORT + i + 3)]).then((t_r) =>
+                t_r.every(Boolean),
             )
         ) {
             base = i;
@@ -376,9 +376,9 @@ async function startDevGarage(): Promise<void> {
     await mkdir(path.join(GARAGE_DEV_DIR, "data"), { recursive: true });
     garage_dir = GARAGE_DEV_DIR;
 
-    const credsPath = path.join(GARAGE_DEV_DIR, "credentials.json");
-    const existing = (await Bun.file(credsPath).exists())
-        ? ((await Bun.file(credsPath).json()) as {
+    const creds_path = path.join(GARAGE_DEV_DIR, "credentials.json");
+    const existing = (await Bun.file(creds_path).exists())
+        ? ((await Bun.file(creds_path).json()) as {
               accessKey: string;
               secretKey: string;
               rpcSecret: string;
@@ -412,15 +412,15 @@ api_bind_addr = "127.0.0.1:${S3P}"
 api_bind_addr = "127.0.0.1:${ADMP}"
 admin_token = "${TOKEN}"
 `;
-    const cfgPath = path.join(garage_dir, "garage.toml");
-    await writeFile(cfgPath, toml, "utf8");
+    const cfg_path = path.join(garage_dir, "garage.toml");
+    await writeFile(cfg_path, toml, "utf8");
 
     // ── Start server + wait for admin /health ─────────────────────────────────
     console.log(`garage (persistent, S3 :${S3P}, admin :${ADMP})`);
     console.log(`   binary : ${exe}`);
     console.log(`   data   : ${garage_dir}${existing ? " (existing install)" : ""}\n`);
 
-    garage_proc = Bun.spawn([exe, "-c", cfgPath, "server"], { stdout: "inherit", stderr: "inherit" });
+    garage_proc = Bun.spawn([exe, "-c", cfg_path, "server"], { stdout: "inherit", stderr: "inherit" });
 
     let healthy = false;
     for (let i = 0; i < 40; i++) {
@@ -458,7 +458,7 @@ admin_token = "${TOKEN}"
     if (existing) {
         console.log("   reusing existing layout/key/bucket (credentials.json)\n");
     } else {
-        const id = await garageCli(cfgPath, ["node", "id"]).then((r) => r.out.trim().split(/\s+/)[0].split("@")[0]);
+        const id = await garageCli(cfg_path, ["node", "id"]).then((t_r) => t_r.out.trim().split(/\s+/)[0].split("@")[0]);
         const steps: Array<[string, string[]]> = [
             ["layout assign", ["layout", "assign", "-z", "dc1", "-c", "10G", id]],
             ["layout apply", ["layout", "apply", "--version", "1"]],
@@ -467,7 +467,7 @@ admin_token = "${TOKEN}"
             ["bucket allow", ["bucket", "allow", "--read", "--write", "--owner", "sgrn-uploads", "--key", "sgrn-dev-datastore"]],
         ];
         for (const [label, args] of steps) {
-            const r = await garageCli(cfgPath, args);
+            const r = await garageCli(cfg_path, args);
             if (!r.ok) {
                 console.error(`\nerror: garage ${label} failed:\n    ${r.out.trim().split("\n").join("\n    ")}\n`);
                 garage_proc.kill();
@@ -475,7 +475,7 @@ admin_token = "${TOKEN}"
             }
         }
         await writeFile(
-            credsPath,
+            creds_path,
             JSON.stringify({ accessKey: ACCESS, secretKey: SECRET, rpcSecret: NODE, adminToken: TOKEN }, null, 2),
             "utf8",
         );
@@ -533,15 +533,15 @@ await startDevGarage();
         if (cfg.listeners.length > 0) cfg.listeners[0].port = port;
         rendered = JSON.stringify(cfg, null, 2);
     }
-    const cfgStage = await mkdtemp(path.join(tmpdir(), "sgrn-dev-"));
-    STAGE_DIRS.push(cfgStage);
-    var RENDERED_CONFIG = path.join(cfgStage, "sgrn.dev.rendered.json");
+    const cfg_stage = await mkdtemp(path.join(tmpdir(), "sgrn-dev-"));
+    STAGE_DIRS.push(cfg_stage);
+    var RENDERED_CONFIG = path.join(cfg_stage, "sgrn.dev.rendered.json");
     await writeFile(RENDERED_CONFIG, rendered, "utf8");
 }
 
 // ── Backend env (same values as the rendered config, for code paths that
 // -- read the environment directly) ───────────────────────────────────────────
-const backendEnv: Record<string, string> = {
+const backend_env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     POSTGRES_DB: DEV_DB,
     POSTGRES_USER: APP_USER,
@@ -558,7 +558,7 @@ console.log(`   staged : ${RENDERED_CONFIG}\n`);
 const backend = Bun.spawn([BINARY, RENDERED_CONFIG], {
     stdout: "inherit",
     stderr: "inherit",
-    env: backendEnv,
+    env: backend_env,
 });
 
 await Bun.sleep(1500);

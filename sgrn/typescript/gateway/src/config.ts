@@ -5,16 +5,16 @@ function normalizeBasePath(t_base_path: string): string {
   return t_base_path.endsWith("/") ? t_base_path.slice(0, -1) : t_base_path;
 }
 
-let basePathOverride: string | null = null;
+let base_path_override: string | null = null;
 
 export function setBasePath(t_base_path: string | null): void {
-  basePathOverride =
+  base_path_override =
     t_base_path === null ? null : normalizeBasePath(t_base_path);
 }
 
 export function getBasePath(): string {
-  if (basePathOverride !== null) {
-    return basePathOverride;
+  if (base_path_override !== null) {
+    return base_path_override;
   }
 
   if (typeof window !== "undefined") {
@@ -23,49 +23,49 @@ export function getBasePath(): string {
       return normalizeBasePath(win.__SGRN_BASE__);
     }
 
-    const baseHref = document.querySelector("base")?.getAttribute("href");
-    if (baseHref) {
-      return normalizeBasePath(baseHref);
+    const base_href = document.querySelector("base")?.getAttribute("href");
+    if (base_href) {
+      return normalizeBasePath(base_href);
     }
   }
 
   return "";
 }
 
-export function api(path: string): string {
-  return `${getBasePath()}${path}`;
+export function api(t_path: string): string {
+  return `${getBasePath()}${t_path}`;
 }
 
-export function ws(path: string): string {
-  const locationLike =
+export function ws(t_path: string): string {
+  const location_like =
     typeof window !== "undefined" ? window.location : globalThis.location;
-  const scheme = locationLike?.protocol === "https:" ? "wss" : "ws";
+  const scheme = location_like?.protocol === "https:" ? "wss" : "ws";
   if (typeof window !== "undefined") {
     const win = window as Window & {
       __SGRN_WS_PORT__?: number;
       __SGRN_BASE__?: string;
     };
     if (win.__SGRN_WS_PORT__) {
-      const hostname = locationLike?.hostname ?? "localhost";
+      const hostname = location_like?.hostname ?? "localhost";
       const token =
         sessionStorage.getItem("SGRN-TOKEN") ||
         localStorage.getItem("SGRN-TOKEN");
-      const separator = path.includes("?") ? "&" : "?";
-      const authQuery = token
+      const separator = t_path.includes("?") ? "&" : "?";
+      const auth_query = token
         ? `${separator}token=${encodeURIComponent(token)}`
         : "";
-      return `${scheme}://${hostname}:${win.__SGRN_WS_PORT__}${path}${authQuery}`;
+      return `${scheme}://${hostname}:${win.__SGRN_WS_PORT__}${t_path}${auth_query}`;
     }
   }
-  const host = locationLike?.host ?? "localhost";
+  const host = location_like?.host ?? "localhost";
   const token =
     typeof window !== "undefined"
       ? sessionStorage.getItem("SGRN-TOKEN") ||
         localStorage.getItem("SGRN-TOKEN")
       : null;
-  const separator = path.includes("?") ? "&" : "?";
-  const authQuery = token
+  const separator = t_path.includes("?") ? "&" : "?";
+  const auth_query = token
     ? `${separator}token=${encodeURIComponent(token)}`
     : "";
-  return `${scheme}://${host}${getBasePath()}${path}${authQuery}`;
+  return `${scheme}://${host}${getBasePath()}${t_path}${auth_query}`;
 }

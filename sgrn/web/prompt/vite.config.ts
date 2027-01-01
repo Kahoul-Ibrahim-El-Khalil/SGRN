@@ -2,9 +2,9 @@ import react from "@vitejs/plugin-react";
 import { viteSingleFile } from "vite-plugin-singlefile";
 import { defineConfig } from "vite";
 
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command: t_command }) => ({
   plugins: [react(), viteSingleFile()],
-  base: command === "serve" ? "/" : "/prompt/",
+  base: t_command === "serve" ? "/" : "/prompt/",
   build: {
     outDir: "build",
     emptyOutDir: true,

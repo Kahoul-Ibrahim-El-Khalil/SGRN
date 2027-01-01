@@ -74,6 +74,33 @@ std::string urlEncode(const std::string& t_val) {
     return out;
 }
 
+/// --name sets the value, --no-name clears it (and wins when both are given).
+void applyToggle(const std::vector<std::string>& t_args, const std::string& t_name, bool& t_value) {
+    if (shellHasFlag(t_args, "--" + t_name))
+        t_value = true;
+    if (shellHasFlag(t_args, "--no-" + t_name))
+        t_value = false;
+}
+
+Result<void> printResponse(const sgrn::json::Value& t_doc, const char* t_failure) {
+    RETURN_ERROR_IF(t_doc.is_null(), t_failure);
+    fmt::print("{}\n", sgrn::json::write(t_doc).value_or("{}"));
+    return {};
+}
+
+template <typename Client>
+Result<void> changeRole(Client& t_client, const std::vector<std::string>& t_args, const std::string& t_verb) {
+    RETURN_ERROR_IF(t_args.size() < 2, fmt::format("usage: role-{} <ROLE-ID> <USER-ID>", t_verb));
+    const std::optional<int32_t> role_id = parseInt<int32_t>(t_args[0]);
+    const std::optional<int32_t> user_id = parseInt<int32_t>(t_args[1]);
+    RETURN_ERROR_IF(!role_id || !user_id, "role_id and user_id must be integers");
+    RoleTargetBody body;
+    body.role_id = *role_id;
+    body.user_id = *user_id;
+    const sgrn::json::Value doc = t_client.makeRequest("POST", "/api/v1/admin/roles/" + t_verb, sgrn::json::write(body).value_or("{}"));
+    return printResponse(doc, t_verb == "assign" ? "role-assign failed" : "role-revoke failed");
+}
+
 } // namespace
 
 Result<void> DatastoreShell::cmdPerms(const std::vector<std::string>& t_args) {
@@ -132,17 +159,9 @@ Result<void> DatastoreShell::cmdPermGrant(const std::vector<std::string>& t_args
 
     GrantPermissionBody body;
     const std::string& target = pos[0];
-    bool parsed_id = false;
-    try {
-        size_t idx = 0;
-        int32_t id = std::stoi(target, &idx);
-        if (idx == target.size() && id > 0) {
-            body.user_id = id;
-            parsed_id = true;
-        }
-    } catch (...) {
-    }
-    if (!parsed_id) {
+    if (const std::optional<int32_t> id = parseInt<int32_t>(target); id && *id > 0) {
+        body.user_id = *id;
+    } else {
         body.email = target;
     }
 
@@ -152,30 +171,11 @@ Result<void> DatastoreShell::cmdPermGrant(const std::vector<std::string>& t_args
     if (std::string org = shellFlag(t_args, "--org"); !org.empty())
         body.organisation = org;
 
-    if (shellHasFlag(t_args, "--read"))
-        body.can_read = true;
-    if (shellHasFlag(t_args, "--no-read"))
-        body.can_read = false;
-
-    if (shellHasFlag(t_args, "--write"))
-        body.can_write = true;
-    if (shellHasFlag(t_args, "--no-write"))
-        body.can_write = false;
-
-    if (shellHasFlag(t_args, "--delete"))
-        body.can_delete = true;
-    if (shellHasFlag(t_args, "--no-delete"))
-        body.can_delete = false;
-
-    if (shellHasFlag(t_args, "--index"))
-        body.can_index = true;
-    if (shellHasFlag(t_args, "--no-index"))
-        body.can_index = false;
-
-    if (shellHasFlag(t_args, "--search"))
-        body.can_search = true;
-    if (shellHasFlag(t_args, "--no-search"))
-        body.can_search = false;
+    applyToggle(t_args, "read", body.can_read);
+    applyToggle(t_args, "write", body.can_write);
+    applyToggle(t_args, "delete", body.can_delete);
+    applyToggle(t_args, "index", body.can_index);
+    applyToggle(t_args, "search", body.can_search);
 
     Result<std::string, sgrn::json::JsonError> payload = sgrn::json::writeOmitNull(body);
     RETURN_IF(payload.hasError(), Error("Failed to serialize request"));
@@ -196,14 +196,9 @@ Result<void> DatastoreShell::cmdPermRevoke(const std::vector<std::string>& t_arg
     RETURN_ERROR_IF(!client_, "not connected");
     RETURN_ERROR_IF(t_args.empty(), "usage: perm-revoke <PERMISSION-ID>");
 
-    int64_t id = 0;
-    try {
-        size_t idx = 0;
-        id = std::stoll(t_args[0], &idx);
-        RETURN_ERROR_IF(idx != t_args[0].size() || id <= 0, "permission ID must be a positive integer");
-    } catch (...) {
-        RETURN_ERROR("permission ID must be a positive integer");
-    }
+    const std::optional<int64_t> parsed = parseInt<int64_t>(t_args[0]);
+    RETURN_ERROR_IF(!parsed || *parsed <= 0, "permission ID must be a positive integer");
+    const int64_t id = *parsed;
 
     Result<RevokePermissionResponse, std::string> res =
         client_->makeTypedRequest<RevokePermissionResponse>("DELETE", "/api/v1/admin/permissions?id=" + std::to_string(id));
@@ -217,76 +212,43 @@ Result<void> DatastoreShell::cmdPermRevoke(const std::vector<std::string>& t_arg
 
 Result<void> DatastoreShell::cmdRoles(const std::vector<std::string>&) {
     RETURN_ERROR_IF(!client_, "not connected");
-    sgrn::json::Value doc = client_->makeRequest("GET", "/api/v1/admin/roles");
-    RETURN_ERROR_IF(doc.is_null(), "failed to fetch roles");
-    fmt::print("{}\n", sgrn::json::write(doc).value_or("{}"));
-    return {};
+    return printResponse(client_->makeRequest("GET", "/api/v1/admin/roles"), "failed to fetch roles");
 }
 
 Result<void> DatastoreShell::cmdRoleAssign(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
-    RETURN_ERROR_IF(t_args.size() < 2, "usage: role-assign <ROLE-ID> <USER-ID>");
-    RoleTargetBody body;
-    try {
-        body.role_id = std::stoi(t_args[0]);
-        body.user_id = std::stoi(t_args[1]);
-    } catch (...) {
-        RETURN_ERROR("role_id and user_id must be integers");
-    }
-    sgrn::json::Value doc = client_->makeRequest("POST", "/api/v1/admin/roles/assign", sgrn::json::write(body).value_or("{}"));
-    RETURN_ERROR_IF(doc.is_null(), "role-assign failed");
-    fmt::print("{}\n", sgrn::json::write(doc).value_or("{}"));
-    return {};
+    return changeRole(*client_, t_args, "assign");
 }
 
 Result<void> DatastoreShell::cmdRoleRevoke(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
-    RETURN_ERROR_IF(t_args.size() < 2, "usage: role-revoke <ROLE-ID> <USER-ID>");
-    RoleTargetBody body;
-    try {
-        body.role_id = std::stoi(t_args[0]);
-        body.user_id = std::stoi(t_args[1]);
-    } catch (...) {
-        RETURN_ERROR("role_id and user_id must be integers");
-    }
-    sgrn::json::Value doc = client_->makeRequest("POST", "/api/v1/admin/roles/revoke", sgrn::json::write(body).value_or("{}"));
-    RETURN_ERROR_IF(doc.is_null(), "role-revoke failed");
-    fmt::print("{}\n", sgrn::json::write(doc).value_or("{}"));
-    return {};
+    return changeRole(*client_, t_args, "revoke");
 }
 
 Result<void> DatastoreShell::cmdIndexAcl(const std::vector<std::string>&) {
     RETURN_ERROR_IF(!client_, "not connected");
-    sgrn::json::Value doc = client_->makeRequest("GET", "/api/v1/admin/index-acl");
-    RETURN_ERROR_IF(doc.is_null(), "failed to fetch index ACLs");
-    fmt::print("{}\n", sgrn::json::write(doc).value_or("{}"));
-    return {};
+    return printResponse(client_->makeRequest("GET", "/api/v1/admin/index-acl"), "failed to fetch index ACLs");
 }
 
 Result<void> DatastoreShell::cmdAdminAssign(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(!client_, "not connected");
     RETURN_ERROR_IF(t_args.size() < 2, "usage: admin-assign <USER-ID> <organisation|domain> [DOMAIN-ID]");
+    const std::optional<int32_t> user_id = parseInt<int32_t>(t_args[0]);
+    RETURN_ERROR_IF(!user_id, "user_id and domain_id must be integers");
     AdminAssignmentBody body;
-    try {
-        body.user_id = std::stoi(t_args[0]);
-        body.scope = t_args[1];
-        if (t_args.size() >= 3)
-            body.domain_id = std::stoi(t_args[2]);
-    } catch (...) {
-        RETURN_ERROR("user_id and domain_id must be integers");
+    body.user_id = *user_id;
+    body.scope = t_args[1];
+    if (t_args.size() >= 3) {
+        body.domain_id = parseInt<int32_t>(t_args[2]);
+        RETURN_ERROR_IF(!body.domain_id, "user_id and domain_id must be integers");
     }
     sgrn::json::Value doc = client_->makeRequest("POST", "/api/v1/admin/admin-assignments", sgrn::json::writeOmitNull(body).value_or("{}"));
-    RETURN_ERROR_IF(doc.is_null(), "admin-assign failed");
-    fmt::print("{}\n", sgrn::json::write(doc).value_or("{}"));
-    return {};
+    return printResponse(doc, "admin-assign failed");
 }
 
 Result<void> DatastoreShell::cmdAuditVerify(const std::vector<std::string>&) {
     RETURN_ERROR_IF(!client_, "not connected");
-    sgrn::json::Value doc = client_->makeRequest("GET", "/api/v1/admin/audit-logs/verify");
-    RETURN_ERROR_IF(doc.is_null(), "audit-verify failed");
-    fmt::print("{}\n", sgrn::json::write(doc).value_or("{}"));
-    return {};
+    return printResponse(client_->makeRequest("GET", "/api/v1/admin/audit-logs/verify"), "audit-verify failed");
 }
 
 } // namespace sgrn::datastore::shell

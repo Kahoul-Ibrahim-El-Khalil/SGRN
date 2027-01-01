@@ -42,76 +42,76 @@ const PERMISSION_FIELDS: ReadonlyArray<{ key: keyof GrantPermissions; label: str
 const ACCESS_VIEWS = ["grants", "roles", "acl", "admins"] as const;
 
 export default function PermissionsPanel() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const [rows, setRows] = useState<DomainPermission[]>([]);
-    const [searchEmail, setSearchEmail] = useState("");
-    const [searchDomain, setSearchDomain] = useState("");
-    const [accessView, setAccessView] = useQueryTab<"grants" | "roles" | "acl" | "admins">("access", "grants", ACCESS_VIEWS);
+    const [search_email, setSearchEmail] = useState("");
+    const [search_domain, setSearchDomain] = useState("");
+    const [access_view, setAccessView] = useQueryTab<"grants" | "roles" | "acl" | "admins">("access", "grants", ACCESS_VIEWS);
     const [loading, setLoading] = useState(false);
-    const [armingDelete, setArmingDelete] = useState<number | null>(null);
+    const [arming_delete, setArmingDelete] = useState<number | null>(null);
 
-    const [grantForm, setGrantForm] = useState<GrantFormState>(INITIAL_GRANT_FORM);
-    const patchGrantForm = useCallback((t_patch: Partial<GrantFormState>) => setGrantForm((prev) => ({ ...prev, ...t_patch })), []);
+    const [grant_form, setGrantForm] = useState<GrantFormState>(INITIAL_GRANT_FORM);
+    const patchGrantForm = useCallback((t_patch: Partial<GrantFormState>) => setGrantForm((t_prev) => ({ ...t_prev, ...t_patch })), []);
 
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const result = await fetchPermissions({ email: searchEmail, domain: searchDomain });
+            const result = await fetchPermissions({ email: search_email, domain: search_domain });
             if (result.error || !result.data) {
                 throw new Error(result.error || "Failed to load permissions");
             }
             setRows(result.data.permissions);
         } catch (error) {
             console.error("Failed to fetch permissions:", error);
-            showEvent("error", "Unable to load domain permissions");
+            show_event("error", "Unable to load domain permissions");
         } finally {
             setLoading(false);
         }
-    }, [searchEmail, searchDomain, showEvent]);
+    }, [search_email, search_domain, show_event]);
 
     const handleGrant = useCallback(async () => {
-        if (!grantForm.id.trim() || !grantForm.domain.trim()) {
-            showEvent("error", "User (id or email) and domain are required");
+        if (!grant_form.id.trim() || !grant_form.domain.trim()) {
+            show_event("error", "User (id or email) and domain are required");
             return;
         }
         patchGrantForm({ saving: true });
         try {
-            const idNum = Number(grantForm.id.trim());
+            const id_num = Number(grant_form.id.trim());
             const body: {
                 user_id?: number;
                 email?: string;
                 domain: string;
                 allowed_subpath: string;
             } & GrantPermissions = {
-                domain: grantForm.domain.trim(),
-                allowed_subpath: grantForm.subpath.trim() || "/",
-                ...grantForm.perms,
+                domain: grant_form.domain.trim(),
+                allowed_subpath: grant_form.subpath.trim() || "/",
+                ...grant_form.perms,
             };
-            if (Number.isInteger(idNum) && idNum > 0 && String(idNum) === grantForm.id.trim()) {
-                body.user_id = idNum;
+            if (Number.isInteger(id_num) && id_num > 0 && String(id_num) === grant_form.id.trim()) {
+                body.user_id = id_num;
             } else {
-                body.email = grantForm.id.trim();
+                body.email = grant_form.id.trim();
             }
             const result = await grantPermission(body);
             if (result.error || !result.data) {
                 throw new Error(result.error || "Grant failed");
             }
-            showEvent("success", `Access granted: ${result.data.email} → ${result.data.domain}`);
+            show_event("success", `Access granted: ${result.data.email} → ${result.data.domain}`);
             if (result.data.note) {
-                showEvent("warning", result.data.note);
+                show_event("warning", result.data.note);
             }
             setGrantForm(INITIAL_GRANT_FORM);
             await load();
         } catch (error) {
-            showEvent("error", error instanceof Error ? error.message : "Grant failed");
+            show_event("error", error instanceof Error ? error.message : "Grant failed");
         } finally {
             patchGrantForm({ saving: false });
         }
-    }, [grantForm, patchGrantForm, load, showEvent]);
+    }, [grant_form, patchGrantForm, load, show_event]);
 
     const handleRevoke = useCallback(
         async (t_row: DomainPermission) => {
-            if (armingDelete !== t_row.id) {
+            if (arming_delete !== t_row.id) {
                 setArmingDelete(t_row.id);
                 return;
             }
@@ -121,16 +121,16 @@ export default function PermissionsPanel() {
                 if (result.error || !result.data) {
                     throw new Error(result.error || "Revoke failed");
                 }
-                showEvent("success", `Revoked: ${t_row.email} → ${t_row.domain}`);
+                show_event("success", `Revoked: ${t_row.email} → ${t_row.domain}`);
                 if (result.data.warning) {
-                    showEvent("warning", result.data.warning);
+                    show_event("warning", result.data.warning);
                 }
                 await load();
             } catch (error) {
-                showEvent("error", error instanceof Error ? error.message : "Revoke failed");
+                show_event("error", error instanceof Error ? error.message : "Revoke failed");
             }
         },
-        [armingDelete, load, showEvent],
+        [arming_delete, load, show_event],
     );
 
     useEffect(() => {
@@ -142,25 +142,25 @@ export default function PermissionsPanel() {
             <div className="query-controls">
                 <div className="query-controls-row">
                     <button
-                        className={`admin-mode-btn ${accessView === "grants" ? "admin-mode-btn-active" : ""}`}
+                        className={`admin-mode-btn ${access_view === "grants" ? "admin-mode-btn-active" : ""}`}
                         onClick={() => setAccessView("grants")}
                     >
                         <KeyRound size={15} /> <span>Domain Grants</span>
                     </button>
                     <button
-                        className={`admin-mode-btn ${accessView === "roles" ? "admin-mode-btn-active" : ""}`}
+                        className={`admin-mode-btn ${access_view === "roles" ? "admin-mode-btn-active" : ""}`}
                         onClick={() => setAccessView("roles")}
                     >
                         <Shield size={15} /> <span>RBAC Roles</span>
                     </button>
                     <button
-                        className={`admin-mode-btn ${accessView === "acl" ? "admin-mode-btn-active" : ""}`}
+                        className={`admin-mode-btn ${access_view === "acl" ? "admin-mode-btn-active" : ""}`}
                         onClick={() => setAccessView("acl")}
                     >
                         <span>Index &amp; Search ACLs</span>
                     </button>
                     <button
-                        className={`admin-mode-btn ${accessView === "admins" ? "admin-mode-btn-active" : ""}`}
+                        className={`admin-mode-btn ${access_view === "admins" ? "admin-mode-btn-active" : ""}`}
                         onClick={() => setAccessView("admins")}
                     >
                         <span>Delegated Admins</span>
@@ -168,26 +168,26 @@ export default function PermissionsPanel() {
                 </div>
             </div>
 
-            {accessView === "grants" && (
+            {access_view === "grants" && (
                 <>
                     <div className="query-controls">
                         <div className="query-controls-row">
                             <input
                                 className="input-desktop flex-1"
                                 placeholder="Search email"
-                                value={searchEmail}
-                                onChange={(e) => setSearchEmail(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter") load();
+                                value={search_email}
+                                onChange={(t_e) => setSearchEmail(t_e.target.value)}
+                                onKeyDown={(t_e) => {
+                                    if (t_e.key === "Enter") load();
                                 }}
                             />
                             <input
                                 className="input-desktop w-64"
                                 placeholder="Domain"
-                                value={searchDomain}
-                                onChange={(e) => setSearchDomain(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter") load();
+                                value={search_domain}
+                                onChange={(t_e) => setSearchDomain(t_e.target.value)}
+                                onKeyDown={(t_e) => {
+                                    if (t_e.key === "Enter") load();
                                 }}
                             />
                             <button className="btn-desktop-primary w-12" onClick={load} disabled={loading}>
@@ -222,37 +222,39 @@ export default function PermissionsPanel() {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {rows.map((r) => (
-                                            <tr key={r.id}>
+                                        {rows.map((t_r) => (
+                                            <tr key={t_r.id}>
                                                 <td>
-                                                    <div className="admin-cell-bold">{r.email}</div>
+                                                    <div className="admin-cell-bold">{t_r.email}</div>
                                                     <div className="admin-cell-muted">
-                                                        #{r.user_id} · {r.organisation}
+                                                        #{t_r.user_id} · {t_r.organisation}
                                                     </div>
                                                 </td>
-                                                <td className="admin-cell-primary">{r.domain}</td>
+                                                <td className="admin-cell-primary">{t_r.domain}</td>
                                                 <td>
-                                                    <code>{r.allowed_subpath}</code>
+                                                    <code>{t_r.allowed_subpath}</code>
                                                 </td>
                                                 <td>
                                                     <div className="admin-inline-row">
-                                                        {PERMISSION_FIELDS.map(({ key, label, badgeClass }) => (
-                                                            <span
-                                                                key={key}
-                                                                className={`perm-badge ${badgeClass} ${r[key] ? "" : "perm-badge--off"}`}
-                                                            >
-                                                                {label}
-                                                            </span>
-                                                        ))}
+                                                        {PERMISSION_FIELDS.map(
+                                                            ({ key: t_key, label: t_label, badgeClass: t_badge_class }) => (
+                                                                <span
+                                                                    key={t_key}
+                                                                    className={`perm-badge ${t_badge_class} ${t_r[t_key] ? "" : "perm-badge--off"}`}
+                                                                >
+                                                                    {t_label}
+                                                                </span>
+                                                            ),
+                                                        )}
                                                     </div>
                                                 </td>
                                                 <td>
                                                     <div className="admin-actions-right">
                                                         <button
-                                                            className={`btn-desktop h-7 px-3 ${armingDelete === r.id ? "btn-desktop-primary btn-desktop--danger" : ""}`}
-                                                            onClick={() => handleRevoke(r)}
+                                                            className={`btn-desktop h-7 px-3 ${arming_delete === t_r.id ? "btn-desktop-primary btn-desktop--danger" : ""}`}
+                                                            onClick={() => handleRevoke(t_r)}
                                                         >
-                                                            {armingDelete === r.id ? "Confirm Revoke" : <Trash2 size={14} />}
+                                                            {arming_delete === t_r.id ? "Confirm Revoke" : <Trash2 size={14} />}
                                                         </button>
                                                     </div>
                                                 </td>
@@ -272,35 +274,38 @@ export default function PermissionsPanel() {
                             <input
                                 className="input-desktop w-64"
                                 placeholder="User ID or email"
-                                value={grantForm.id}
-                                onChange={(e) => patchGrantForm({ id: e.target.value })}
+                                value={grant_form.id}
+                                onChange={(t_e) => patchGrantForm({ id: t_e.target.value })}
                             />
                             <input
                                 className="input-desktop w-64"
                                 placeholder="Domain"
-                                value={grantForm.domain}
-                                onChange={(e) => patchGrantForm({ domain: e.target.value })}
+                                value={grant_form.domain}
+                                onChange={(t_e) => patchGrantForm({ domain: t_e.target.value })}
                             />
                             <input
                                 className="input-desktop w-64"
                                 placeholder="Subpath (default /)"
-                                value={grantForm.subpath}
-                                onChange={(e) => patchGrantForm({ subpath: e.target.value })}
+                                value={grant_form.subpath}
+                                onChange={(t_e) => patchGrantForm({ subpath: t_e.target.value })}
                             />
-                            {PERMISSION_FIELDS.map(({ key, label }) => (
-                                <label key={key} className="admin-config-check">
+                            {PERMISSION_FIELDS.map(({ key: t_key, label: t_label }) => (
+                                <label key={t_key} className="admin-config-check">
                                     <input
                                         type="checkbox"
-                                        checked={grantForm.perms[key]}
-                                        onChange={(e) =>
-                                            setGrantForm((prev) => ({ ...prev, perms: { ...prev.perms, [key]: e.target.checked } }))
+                                        checked={grant_form.perms[t_key]}
+                                        onChange={(t_e) =>
+                                            setGrantForm((t_prev) => ({
+                                                ...t_prev,
+                                                perms: { ...t_prev.perms, [t_key]: t_e.target.checked },
+                                            }))
                                         }
                                     />
-                                    <span>{label}</span>
+                                    <span>{t_label}</span>
                                 </label>
                             ))}
-                            <button className="btn-desktop-primary" onClick={handleGrant} disabled={grantForm.saving}>
-                                {grantForm.saving ? <Loader2 className="animate-spin" size={18} /> : <Plus size={18} />}
+                            <button className="btn-desktop-primary" onClick={handleGrant} disabled={grant_form.saving}>
+                                {grant_form.saving ? <Loader2 className="animate-spin" size={18} /> : <Plus size={18} />}
                                 <span>&nbsp;Grant</span>
                             </button>
                         </div>
@@ -314,9 +319,9 @@ export default function PermissionsPanel() {
                 </>
             )}
 
-            {accessView === "roles" && <RolesPanel />}
-            {accessView === "acl" && <GovernancePanels section="acl" />}
-            {accessView === "admins" && <GovernancePanels section="admins" />}
+            {access_view === "roles" && <RolesPanel />}
+            {access_view === "acl" && <GovernancePanels section="acl" />}
+            {access_view === "admins" && <GovernancePanels section="admins" />}
         </div>
     );
 }

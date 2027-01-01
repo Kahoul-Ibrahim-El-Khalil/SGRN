@@ -262,20 +262,20 @@ else:
 # ======================================================================================
 
 def _modeKeyFromEncoded(
-    enc_last_row: np.ndarray,
-    layout: List[Dict[str, Any]],
-    specs: Optional[Dict[str, Any]] = None,
+    t_enc_last_row: np.ndarray,
+    t_layout: List[Dict[str, Any]],
+    t_specs: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
     """Nominal-mode key: winning category per context field at the window's last step.
 
     Uses human-readable category names (``true``/``RUNNING``) when specs are
     given, else ``1``/``cat<i>`` fallbacks. Unknown categories -> ``unknown``.
     """
-    specs = specs or {}
+    t_specs = t_specs or {}
     key: List[str] = []
-    for entry in layout:
-        seg = enc_last_row[entry["offset"] : entry["offset"] + entry["width"]]
-        cats = [str(c) for c in specs.get(entry["feature"], {}).get("categories", [])]
+    for entry in t_layout:
+        seg = t_enc_last_row[entry["offset"] : entry["offset"] + entry["width"]]
+        cats = [str(c) for c in t_specs.get(entry["feature"], {}).get("categories", [])]
         if entry["kind"] == "bool":
             key.append("true" if float(seg[0]) >= 0.5 else "false")
         else:
@@ -444,7 +444,7 @@ class ProcessManifoldDetector:
     compute_window_error = computeWindowError
 
     @staticmethod
-    def _signalState(mse: float, q_lo: float, q_hi: float) -> str:
+    def _signalState(t_mse: float, t_q_lo: float, t_q_hi: float) -> str:
         """3-state classification of one signal against its own bounds.
 
         Infinite bounds (too few calibration samples) never flag — the
@@ -452,31 +452,31 @@ class ProcessManifoldDetector:
         (e.g. unknown-actual mode category) likewise stays ``normal``; the
         unknown/escalation path owns it.
         """
-        if not np.isfinite(mse):
-            return "normal" if np.isnan(mse) else "abnormal"
-        if not np.isfinite(q_lo):
+        if not np.isfinite(t_mse):
+            return "normal" if np.isnan(t_mse) else "abnormal"
+        if not np.isfinite(t_q_lo):
             return "normal"
-        if not np.isfinite(q_lo):
+        if not np.isfinite(t_q_lo):
             return "normal"
-        if mse <= q_lo:
+        if t_mse <= t_q_lo:
             return "normal"
-        hi = q_hi if np.isfinite(q_hi) else float("inf")
-        return "uncertain" if mse <= hi else "abnormal"
+        hi = t_q_hi if np.isfinite(t_q_hi) else float("inf")
+        return "uncertain" if t_mse <= hi else "abnormal"
 
     @staticmethod
-    def _normalisedExceedance(mse: float, q: float) -> float:
+    def _normalisedExceedance(t_mse: float, t_q: float) -> float:
         """MSE relative to its bound; ``inf`` bounds contribute 0 (no flag)."""
-        if not np.isfinite(q):
+        if not np.isfinite(t_q):
             return 0.0
-        if q <= 0.0:
-            return 0.0 if mse <= 0.0 else float("inf")
-        return float(mse / q)
+        if t_q <= 0.0:
+            return 0.0 if t_mse <= 0.0 else float("inf")
+        return float(t_mse / t_q)
 
     def _encodeRawContext(
-        self, rawContext: Any
+        self, t_raw_context: Any
     ) -> Tuple[np.ndarray, bool, List[str], np.ndarray]:
         """Encode a raw context window (W, n_ctx) -> (encoded (W, C), unknown, mode_key, raw)."""
-        raw = extractRawContextColumns(rawContext, self.context_features)
+        raw = extractRawContextColumns(t_raw_context, self.context_features)
         if raw.shape[0] != self.window_size:
             raise ValueError(
                 f"Expected context window rows {self.window_size}, got {raw.shape[0]}"
@@ -487,24 +487,24 @@ class ProcessManifoldDetector:
         return encoded, window_unknown, mode_key, raw
 
     def _stratifiedNorm(
-        self, raw_window: np.ndarray, raw_ctx_rows: Any = None
+        self, t_raw_window: np.ndarray, t_raw_ctx_rows: Any = None
     ) -> Tuple[np.ndarray, bool]:
         """Standardise one window by its rows' strata; returns (normed, fell_back).
 
         Rows whose stratum is unknown or under-sampled use global stats and
         set ``fell_back``. With no strata configured this is the global scaler.
         """
-        if not self.strata_stats or not self.stratify_fields or raw_ctx_rows is None:
-            return self.scaler.transform(raw_window), False
+        if not self.strata_stats or not self.stratify_fields or t_raw_ctx_rows is None:
+            return self.scaler.transform(t_raw_window), False
         raw = (
-            raw_ctx_rows
-            if isinstance(raw_ctx_rows, np.ndarray)
-            else extractRawContextColumns(raw_ctx_rows, self.context_features)
+            t_raw_ctx_rows
+            if isinstance(t_raw_ctx_rows, np.ndarray)
+            else extractRawContextColumns(t_raw_ctx_rows, self.context_features)
         )
         keys = contextRowKeys(raw, self.context_features, self.context_specs,
                               fields=self.stratify_fields)
         scaled, fallback = applyStratifiedStats(
-            raw_window, keys, self.strata_stats,
+            t_raw_window, keys, self.strata_stats,
             {"mean": self.scaler.mean.tolist(), "std": self.scaler.std.tolist()},
         )
         return scaled, bool(np.any(fallback))
@@ -1160,7 +1160,7 @@ class ProcessManifoldDetector:
 # GPU-Accelerated Model Training & Split-Conformal Calibration Loop
 # ======================================================================================
 
-def _conformalQuantile(scores: List[float], alpha: float) -> float:
+def _conformalQuantile(t_scores: List[float], t_alpha: float) -> float:
     """Finite-sample split-conformal quantile with ``inf`` fallback.
 
     ``k = ceil((n+1)(1-alpha))``; ``q = sorted[k-1]``, or ``+inf`` when
@@ -1176,112 +1176,112 @@ def _conformalQuantile(scores: List[float], alpha: float) -> float:
     """
     import math as _math
 
-    if not isinstance(alpha, (int, float)) or isinstance(alpha, bool) \
-            or not (0.0 < alpha < 1.0):
-        raise ValueError(f"alpha must lie strictly in (0, 1); got {alpha!r}")
-    vals = [float(s) for s in scores]
+    if not isinstance(t_alpha, (int, float)) or isinstance(t_alpha, bool) \
+            or not (0.0 < t_alpha < 1.0):
+        raise ValueError(f"alpha must lie strictly in (0, 1); got {t_alpha!r}")
+    vals = [float(s) for s in t_scores]
     if any(not _math.isfinite(v) for v in vals):
         raise ValueError("non-finite calibration scores (NaN/inf usually mean "
                          "a diverged model or corrupt input); refusing to calibrate")
     n = len(vals)
     if n == 0:
         return float("inf")
-    k = int(_math.ceil((n + 1) * (1.0 - alpha)))
+    k = int(_math.ceil((n + 1) * (1.0 - t_alpha)))
     if k > n:
         return float("inf")
     return float(sorted(vals)[k - 1])
 
 
-def _validateContextArgs(X_ctx_train: Optional[np.ndarray], X_ctx_cal: Optional[np.ndarray],
-                         ctx_features: List[str], num_windows: int, window_size: int, ctx_dim: int) -> None:
+def _validateContextArgs(t_x_ctx_train: Optional[np.ndarray], t_x_ctx_cal: Optional[np.ndarray],
+                         t_ctx_features: List[str], t_num_windows: int, t_window_size: int, t_ctx_dim: int) -> None:
     """Shape contract between continuous windows and encoded context windows."""
-    if ctx_features and (X_ctx_train is None or X_ctx_cal is None):
+    if t_ctx_features and (t_x_ctx_train is None or t_x_ctx_cal is None):
         raise ValueError(
             "context_features given but X_ctx_train/X_ctx_cal missing; "
             "pass encoded context windows or leave context empty."
         )
-    if X_ctx_train is not None and len(X_ctx_train) != num_windows:
+    if t_x_ctx_train is not None and len(t_x_ctx_train) != t_num_windows:
         raise ValueError(
-            f"X_ctx_train rows {len(X_ctx_train)} != X_train windows {num_windows}"
+            f"X_ctx_train rows {len(t_x_ctx_train)} != X_train windows {t_num_windows}"
         )
-    if X_ctx_train is not None and X_ctx_train.shape[1:] != (window_size, ctx_dim):
+    if t_x_ctx_train is not None and t_x_ctx_train.shape[1:] != (t_window_size, t_ctx_dim):
         raise ValueError(
-            f"Expected X_ctx_train shape (*, {window_size}, {ctx_dim}), "
-            f"got {X_ctx_train.shape}"
+            f"Expected X_ctx_train shape (*, {t_window_size}, {t_ctx_dim}), "
+            f"got {t_x_ctx_train.shape}"
         )
 
 
-def _conformalScores(model: "WindowAutoencoder", X_cal_eff: np.ndarray, X_ctx_flat: Optional["torch.Tensor"],
-                     cont_dim: int, window_size: int, num_features: int, target_device: Any,
-                     is_cuda: bool) -> Tuple[List[float], List[List[float]]]:
+def _conformalScores(t_model: "WindowAutoencoder", t_x_cal_eff: np.ndarray, t_x_ctx_flat: Optional["torch.Tensor"],
+                     t_cont_dim: int, t_window_size: int, t_num_features: int, t_target_device: Any,
+                     t_is_cuda: bool) -> Tuple[List[float], List[List[float]]]:
     """Window-mean + per-signal squared-error scores over the calibration split."""
     cal_scores: List[float] = []
     cal_sig_scores: List[List[float]] = []
-    n_cal = len(X_cal_eff)
+    n_cal = len(t_x_cal_eff)
     with torch.no_grad():
         cal_batch_size = min(256, n_cal) if n_cal else 0
         for i in range(0, n_cal, cal_batch_size or 1):
-            b_cal = X_cal_eff.reshape(n_cal, cont_dim)[i : i + cal_batch_size]
-            b_cal = torch.from_numpy(np.asarray(b_cal, dtype=np.float32)).to(target_device, non_blocking=is_cuda)
-            if X_ctx_flat is not None:
-                b_ctx = X_ctx_flat[i : i + cal_batch_size].to(target_device, non_blocking=is_cuda)
+            b_cal = t_x_cal_eff.reshape(n_cal, t_cont_dim)[i : i + cal_batch_size]
+            b_cal = torch.from_numpy(np.asarray(b_cal, dtype=np.float32)).to(t_target_device, non_blocking=t_is_cuda)
+            if t_x_ctx_flat is not None:
+                b_ctx = t_x_ctx_flat[i : i + cal_batch_size].to(t_target_device, non_blocking=t_is_cuda)
                 b_in = torch.cat([b_cal, b_ctx], dim=1)
             else:
                 b_in = b_cal
-            b_recon = model(b_in)
+            b_recon = t_model(b_in)
             b_errs = torch.mean((b_cal - b_recon) ** 2, dim=1).cpu().numpy()
             cal_scores.extend(float(v) for v in b_errs)
-            b_in = b_cal.view(len(b_cal), window_size, num_features)
-            b_out = b_recon.view(len(b_cal), window_size, num_features)
+            b_in = b_cal.view(len(b_cal), t_window_size, t_num_features)
+            b_out = b_recon.view(len(b_cal), t_window_size, t_num_features)
             b_sig = torch.mean((b_in - b_out) ** 2, dim=1).cpu().numpy()
             cal_sig_scores.extend([float(v) for v in row] for row in b_sig)
     return cal_scores, cal_sig_scores
 
 
-def _printConformalDiagnostics(n_cal: int, n_cal_total: int, cal_stride: int, q_alpha: float,
-                               alpha: float, k_mult: float, q_per_signal: List[float],
-                               ctx_dim: int, ctx_features: List[str],
-                               seen_modes: Optional[List[List[str]]]) -> None:
-    print(f"[conformal] Calibration windows evaluated: {n_cal} "
-          f"(from {n_cal_total} at stride {cal_stride})")
-    print(f"[conformal] q_{alpha:.2f} threshold (nominal {100*(1-alpha):.0f}% coverage): {q_alpha:.5f}")
-    print(f"[conformal] Uncertain upper threshold ({k_mult}x multiplier): {q_alpha * k_mult:.5f}")
-    print(f"[conformal] Per-signal bounds: min={min(q_per_signal):.5f} "
-          f"max={max(q_per_signal):.5f} "
-          f"inf_count={sum(1 for q in q_per_signal if not np.isfinite(q))}/{len(q_per_signal)}")
-    if ctx_dim:
-        print(f"[conformal] Context: {len(ctx_features)} signals, "
-              f"{ctx_dim} one-hot dims, {len(seen_modes or [])} nominal modes")
+def _printConformalDiagnostics(t_n_cal: int, t_n_cal_total: int, t_cal_stride: int, t_q_alpha: float,
+                               t_alpha: float, t_k_mult: float, t_q_per_signal: List[float],
+                               t_ctx_dim: int, t_ctx_features: List[str],
+                               t_seen_modes: Optional[List[List[str]]]) -> None:
+    print(f"[conformal] Calibration windows evaluated: {t_n_cal} "
+          f"(from {t_n_cal_total} at stride {t_cal_stride})")
+    print(f"[conformal] q_{t_alpha:.2f} threshold (nominal {100*(1-t_alpha):.0f}% coverage): {t_q_alpha:.5f}")
+    print(f"[conformal] Uncertain upper threshold ({t_k_mult}x multiplier): {t_q_alpha * t_k_mult:.5f}")
+    print(f"[conformal] Per-signal bounds: min={min(t_q_per_signal):.5f} "
+          f"max={max(t_q_per_signal):.5f} "
+          f"inf_count={sum(1 for q in t_q_per_signal if not np.isfinite(q))}/{len(t_q_per_signal)}")
+    if t_ctx_dim:
+        print(f"[conformal] Context: {len(t_ctx_features)} signals, "
+              f"{t_ctx_dim} one-hot dims, {len(t_seen_modes or [])} nominal modes")
 
 
-def _trainModeHeadWithBounds(X_train: np.ndarray, X_ctx_train: np.ndarray, X_cal_eff: np.ndarray,
-                             X_ctx_eff: Optional[np.ndarray], n_cal: int, ctx_dim: int,
-                             ctx_layout: List[Dict[str, Any]], trainModeHead: bool,
-                             modeHeadConfig: Optional[Dict[str, Any]], seed: int, alpha: float,
-                             target_device: Any) -> Tuple[Optional["ModePredictor"], Dict[str, float]]:
+def _trainModeHeadWithBounds(t_x_train: np.ndarray, t_x_ctx_train: np.ndarray, t_x_cal_eff: np.ndarray,
+                             t_x_ctx_eff: Optional[np.ndarray], t_n_cal: int, t_ctx_dim: int,
+                             t_ctx_layout: List[Dict[str, Any]], t_train_mode_head: bool,
+                             t_mode_head_config: Optional[Dict[str, Any]], t_seed: int, t_alpha: float,
+                             t_target_device: Any) -> Tuple[Optional["ModePredictor"], Dict[str, float]]:
     """Physics→mode head on the nominal windows, plus per-field conformal bounds.
 
     Disabled without context (nothing to predict) or on explicit opt-out.
     """
     mode_model = None
     q_mode: Dict[str, float] = {}
-    if not (trainModeHead and ctx_dim and X_ctx_train is not None and len(X_ctx_train)):
+    if not (t_train_mode_head and t_ctx_dim and t_x_ctx_train is not None and len(t_x_ctx_train)):
         return mode_model, q_mode
-    mh_cfg = dict(modeHeadConfig or {})
+    mh_cfg = dict(t_mode_head_config or {})
     mode_model = trainModePredictor(
-        X_train, X_ctx_train, ctx_layout,
+        t_x_train, t_x_ctx_train, t_ctx_layout,
         hidden_dim=int(mh_cfg.get("hidden_dim", 32)),
         epochs=int(mh_cfg.get("epochs", 20)),
         batch_size=int(mh_cfg.get("batch_size", 64)),
         lr=float(mh_cfg.get("learning_rate", 1e-3)),
-        seed=seed,
-        device=target_device,
+        seed=t_seed,
+        device=t_target_device,
     )
-    if n_cal and X_ctx_eff is not None:
-        cal_nlls = modeNLLs(mode_model, X_cal_eff, X_ctx_eff, ctx_layout, target_device)
+    if t_n_cal and t_x_ctx_eff is not None:
+        cal_nlls = modeNLLs(mode_model, t_x_cal_eff, t_x_ctx_eff, t_ctx_layout, t_target_device)
         for feat, vals in cal_nlls.items():
             finite = [v for v in vals if np.isfinite(v)]
-            q_mode[feat] = _conformalQuantile(finite, alpha)
+            q_mode[feat] = _conformalQuantile(finite, t_alpha)
         n_flag = sum(1 for q in q_mode.values() if np.isfinite(q))
         print(f"[conformal] Mode head bounds: {n_flag}/{len(q_mode)} finite")
     return mode_model, q_mode
@@ -1375,7 +1375,7 @@ def trainManifoldDetector(
     num_windows = len(X_train)
     input_dim = cont_dim + (window_size * ctx_dim if ctx_dim else 0)
 
-    X_train_flat = torch.from_numpy(
+    x_train_flat = torch.from_numpy(
         np.concatenate(
             [X_train.reshape(num_windows, cont_dim)]
             + ([X_ctx_train.reshape(num_windows, window_size * ctx_dim)]
@@ -1383,7 +1383,7 @@ def trainManifoldDetector(
             axis=1,
         )
     ).float()
-    dataset = TensorDataset(X_train_flat, X_train_flat[:, :cont_dim])
+    dataset = TensorDataset(x_train_flat, x_train_flat[:, :cont_dim])
     loader = DataLoader(
         dataset,
         batch_size=batch_size,
@@ -1410,7 +1410,7 @@ def trainManifoldDetector(
             loss.backward()
             optimizer.step()
             epoch_loss += loss.item() * len(batch_x)
-        epoch_loss /= len(X_train_flat)
+        epoch_loss /= len(x_train_flat)
         if (epoch + 1) % 10 == 0 or epoch == epochs - 1:
             print(f"[manifold_train] Epoch {epoch + 1:2d}/{epochs:2d} — MSE Loss: {epoch_loss:.5f}")
 
@@ -1422,28 +1422,28 @@ def trainManifoldDetector(
         calibrationStride = calibration_stride
     cal_stride = calibrationStride if calibrationStride is not None else window_size
     cal_stride = max(1, int(cal_stride))
-    X_cal_eff = X_cal[::cal_stride] if len(X_cal) else X_cal
-    X_ctx_eff = X_ctx_cal[::cal_stride] if X_ctx_cal is not None and len(X_ctx_cal) else X_ctx_cal
+    x_cal_eff = X_cal[::cal_stride] if len(X_cal) else X_cal
+    x_ctx_eff = X_ctx_cal[::cal_stride] if X_ctx_cal is not None and len(X_ctx_cal) else X_ctx_cal
     # NaN calibration windows are unscorable: exclude (counted below) rather
     # than letting NaN poison the thresholds.
-    cal_ok = np.all(np.isfinite(X_cal_eff.reshape(len(X_cal_eff), -1)), axis=1) \
-        if len(X_cal_eff) else np.empty(0, dtype=bool)
-    n_dropped_cal = int(len(X_cal_eff) - cal_ok.sum())
+    cal_ok = np.all(np.isfinite(x_cal_eff.reshape(len(x_cal_eff), -1)), axis=1) \
+        if len(x_cal_eff) else np.empty(0, dtype=bool)
+    n_dropped_cal = int(len(x_cal_eff) - cal_ok.sum())
     if n_dropped_cal:
-        print(f"[conformal] Dropping {n_dropped_cal}/{len(X_cal_eff)} NaN calibration windows")
-    X_cal_eff = X_cal_eff[cal_ok]
-    if X_ctx_eff is not None:
-        X_ctx_eff = X_ctx_eff[cal_ok]
-    n_cal = len(X_cal_eff)
-    if ctx_dim and X_ctx_eff is not None:
-        X_ctx_flat = torch.from_numpy(
-            X_ctx_eff.reshape(n_cal, window_size * ctx_dim)
+        print(f"[conformal] Dropping {n_dropped_cal}/{len(x_cal_eff)} NaN calibration windows")
+    x_cal_eff = x_cal_eff[cal_ok]
+    if x_ctx_eff is not None:
+        x_ctx_eff = x_ctx_eff[cal_ok]
+    n_cal = len(x_cal_eff)
+    if ctx_dim and x_ctx_eff is not None:
+        x_ctx_flat = torch.from_numpy(
+            x_ctx_eff.reshape(n_cal, window_size * ctx_dim)
         ).float()
     else:
-        X_ctx_flat = None
+        x_ctx_flat = None
 
     cal_scores, cal_sig_scores = _conformalScores(
-        model, X_cal_eff, X_ctx_flat, cont_dim, window_size, num_features,
+        model, x_cal_eff, x_ctx_flat, cont_dim, window_size, num_features,
         target_device, is_cuda)
 
     if X_ctx_cal is not None and len(X_ctx_cal) != len(X_cal):
@@ -1474,7 +1474,7 @@ def trainManifoldDetector(
     # Physics->mode head: same nominal windows, disjoint target. Disabled
     # without context (nothing to predict) or on explicit opt-out.
     mode_model, q_mode = _trainModeHeadWithBounds(
-        X_train, X_ctx_train, X_cal_eff, X_ctx_eff, n_cal, ctx_dim, ctx_layout,
+        X_train, X_ctx_train, x_cal_eff, x_ctx_eff, n_cal, ctx_dim, ctx_layout,
         trainModeHead, modeHeadConfig, seed, alpha, target_device)
 
     return ProcessManifoldDetector(
@@ -1505,7 +1505,7 @@ train_manifold_detector = trainManifoldDetector
 
 
 def _modeTargets(
-    enc_last: np.ndarray, layout: List[Dict[str, Any]]
+    t_enc_last: np.ndarray, t_layout: List[Dict[str, Any]]
 ) -> Tuple[Dict[str, np.ndarray], Dict[str, np.ndarray]]:
     """Last-step encoded context -> per-head targets + valid masks.
 
@@ -1513,8 +1513,8 @@ def _modeTargets(
     (excluded from loss via ``ignore_index``).
     """
     bool_cols, enum_cols, enum_valid = [], [], []
-    for entry in layout:
-        seg = enc_last[:, entry["offset"] : entry["offset"] + entry["width"]]
+    for entry in t_layout:
+        seg = t_enc_last[:, entry["offset"] : entry["offset"] + entry["width"]]
         if entry["kind"] == "bool":
             bool_cols.append((seg[:, 0] >= 0.5).astype(np.float32))
         else:
@@ -1526,7 +1526,7 @@ def _modeTargets(
             enum_valid.append(valid)
     out_t, out_v = {}, {}
     bi = ei = 0
-    for h, entry in enumerate(layout):
+    for h, entry in enumerate(t_layout):
         key = f"h{h}"
         if entry["kind"] == "bool":
             out_t[key] = bool_cols[bi]

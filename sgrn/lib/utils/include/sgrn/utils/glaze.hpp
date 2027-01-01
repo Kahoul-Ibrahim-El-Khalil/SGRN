@@ -226,7 +226,8 @@ template <class T>
 template <class T>
 [[nodiscard]] inline sgrn::Result<T, JsonError> read(std::string_view t_text) {
     T out{};
-    const auto ec = glz::read<kReadOpts>(out, t_text);
+    const std::string text(t_text); // Glaze reads up to a NUL terminator
+    const auto ec = glz::read<kReadOpts>(out, text);
     if (ec) {
         return sgrn::Result<T, JsonError>::Error(detail::glazeError(ec, t_text));
     }
@@ -236,7 +237,8 @@ template <class T>
 /// Parse @p t_text into an existing @p t_out (in-place, avoids a copy).
 template <class T>
 [[nodiscard]] inline sgrn::Result<void, JsonError> readInto(T& t_out, std::string_view t_text) {
-    const auto ec = glz::read<kReadOpts>(t_out, t_text);
+    const std::string text(t_text);
+    const auto ec = glz::read<kReadOpts>(t_out, text);
     if (ec) {
         return sgrn::Result<void, JsonError>::Error(detail::glazeError(ec, t_text));
     }
@@ -377,7 +379,8 @@ inline void append(Value& t_array, Value t_value) {
 /// mode does not define them as part of the accepted grammar.
 [[nodiscard]] inline sgrn::Result<Value, JsonError> parseJsoncValue(std::string_view t_text) {
     Value out{};
-    const auto ec = glz::read<kJsoncReadOpts>(out, t_text);
+    const std::string text(t_text);
+    const auto ec = glz::read<kJsoncReadOpts>(out, text);
     if (ec) {
         return sgrn::Result<Value, JsonError>::Error(detail::glazeError(ec, t_text));
     }

@@ -18,14 +18,14 @@ export type PlatformCapabilities = {
  * cleanly from every dashboard's tsconfig.
  */
 export async function fetchCapabilities(
-  token: string,
-  signal?: AbortSignal,
+  t_token: string,
+  t_signal?: AbortSignal,
 ): Promise<PlatformCapabilities | null> {
-  if (!token) return null;
+  if (!t_token) return null;
   try {
     const response = await fetch("/sgrn/api/v1/capabilities", {
-      headers: { Authorization: `Bearer ${token}` },
-      signal,
+      headers: { Authorization: `Bearer ${t_token}` },
+      signal: t_signal,
     });
     if (!response.ok) return null;
     return (await response.json()) as PlatformCapabilities;

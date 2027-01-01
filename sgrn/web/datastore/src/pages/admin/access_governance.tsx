@@ -57,15 +57,18 @@ const INITIAL_ADMIN_ASSIGN_FORM: AdminAssignFormState = {
     saving: false,
 };
 
-export function GovernancePanels({ section = "all" }: { section?: "acl" | "admins" | "all" }) {
-    const { showEvent } = useEvent();
-    const [indexAcls, setIndexAcls] = useState<IndexAclEntry[]>([]);
-    const [aclForm, setAclForm] = useState<IndexAclFormState>(INITIAL_INDEX_ACL_FORM);
-    const patchAclForm = useCallback((t_patch: Partial<IndexAclFormState>) => setAclForm((prev) => ({ ...prev, ...t_patch })), []);
+export function GovernancePanels({ section: t_section = "all" }: { section?: "acl" | "admins" | "all" }) {
+    const { showEvent: show_event } = useEvent();
+    const [index_acls, setIndexAcls] = useState<IndexAclEntry[]>([]);
+    const [acl_form, setAclForm] = useState<IndexAclFormState>(INITIAL_INDEX_ACL_FORM);
+    const patchAclForm = useCallback((t_patch: Partial<IndexAclFormState>) => setAclForm((t_prev) => ({ ...t_prev, ...t_patch })), []);
 
-    const [adminAssignments, setAdminAssignments] = useState<AdminAssignment[]>([]);
-    const [adminForm, setAdminForm] = useState<AdminAssignFormState>(INITIAL_ADMIN_ASSIGN_FORM);
-    const patchAdminForm = useCallback((t_patch: Partial<AdminAssignFormState>) => setAdminForm((prev) => ({ ...prev, ...t_patch })), []);
+    const [admin_assignments, setAdminAssignments] = useState<AdminAssignment[]>([]);
+    const [admin_form, setAdminForm] = useState<AdminAssignFormState>(INITIAL_ADMIN_ASSIGN_FORM);
+    const patchAdminForm = useCallback(
+        (t_patch: Partial<AdminAssignFormState>) => setAdminForm((t_prev) => ({ ...t_prev, ...t_patch })),
+        [],
+    );
 
     const [users, setUsers] = useState<PickerOption[]>([]);
     const [services, setServices] = useState<PickerOption[]>([]);
@@ -73,40 +76,40 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
     const [domains, setDomains] = useState<PickerOption[]>([]);
 
     const loadGovernanceExtras = useCallback(async () => {
-        const [aclRes, admRes] = await Promise.all([fetchIndexAcl(), fetchAdminAssignments()]);
-        if (aclRes.data?.entries) setIndexAcls(aclRes.data.entries);
-        if (Array.isArray(admRes.data)) setAdminAssignments(admRes.data);
+        const [acl_res, adm_res] = await Promise.all([fetchIndexAcl(), fetchAdminAssignments()]);
+        if (acl_res.data?.entries) setIndexAcls(acl_res.data.entries);
+        if (Array.isArray(adm_res.data)) setAdminAssignments(adm_res.data);
     }, []);
 
     const loadPickers = useCallback(async () => {
-        const [rolesRes, usersRes, svcRes, domRes] = await Promise.all([
+        const [roles_res, users_res, svc_res, dom_res] = await Promise.all([
             fetchRoles(),
             authenticatedFetch("/api/v1/users").catch(() => null),
             authenticatedFetch("/api/v1/automated-services").catch(() => null),
             authenticatedFetch("/api/v1/domains").catch(() => null),
         ]);
-        if (rolesRes.data?.roles) {
-            setRoles(rolesRes.data.roles.map((r) => ({ id: r.id, label: `#${r.id} ${r.name}` })));
+        if (roles_res.data?.roles) {
+            setRoles(roles_res.data.roles.map((t_r) => ({ id: t_r.id, label: `#${t_r.id} ${t_r.name}` })));
         }
-        const parseList = async (res: Response | null, field: string, fallback: string): Promise<PickerOption[]> => {
-            if (!res || !res.ok) return [];
-            const data = await readBody(res);
+        const parseList = async (t_res: Response | null, t_field: string, t_fallback: string): Promise<PickerOption[]> => {
+            if (!t_res || !t_res.ok) return [];
+            const data = await readBody(t_res);
             if (!Array.isArray(data)) return [];
             return data
-                .map((row: Record<string, unknown>) => ({
-                    id: Number(row.id) || 0,
-                    label: `#${row.id} ${String(row[field] || `${fallback} #${row.id}`)}`,
+                .map((t_row: Record<string, unknown>) => ({
+                    id: Number(t_row.id) || 0,
+                    label: `#${t_row.id} ${String(t_row[t_field] || `${t_fallback} #${t_row.id}`)}`,
                 }))
-                .filter((x) => x.id > 0);
+                .filter((t_x) => t_x.id > 0);
         };
-        const [uOpts, sOpts, dOpts] = await Promise.all([
-            parseList(usersRes, "email", "user"),
-            parseList(svcRes, "name", "service"),
-            parseList(domRes, "name", "domain"),
+        const [u_opts, s_opts, d_opts] = await Promise.all([
+            parseList(users_res, "email", "user"),
+            parseList(svc_res, "name", "service"),
+            parseList(dom_res, "name", "domain"),
         ]);
-        setUsers(uOpts);
-        setServices(sOpts);
-        setDomains(dOpts);
+        setUsers(u_opts);
+        setServices(s_opts);
+        setDomains(d_opts);
     }, []);
 
     useEffect(() => {
@@ -115,104 +118,104 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
     }, [loadPickers, loadGovernanceExtras]);
 
     const handleSaveIndexAcl = useCallback(async () => {
-        const subjectId = Number(aclForm.subject_id);
-        const targetId = Number(aclForm.target_id);
+        const subjectId = Number(acl_form.subject_id);
+        const targetId = Number(acl_form.target_id);
         if (!Number.isInteger(subjectId) || subjectId <= 0 || !Number.isInteger(targetId) || targetId <= 0) {
-            showEvent("error", "Subject ID and Target ID must be positive integers");
+            show_event("error", "Subject ID and Target ID must be positive integers");
             return;
         }
-        const toTriState = (v: "inherit" | "true" | "false"): boolean | null => (v === "inherit" ? null : v === "true");
+        const toTriState = (t_v: "inherit" | "true" | "false"): boolean | null => (t_v === "inherit" ? null : t_v === "true");
 
         patchAclForm({ saving: true });
         try {
             const res = await upsertIndexAcl({
-                subject_type: aclForm.subject_type,
+                subject_type: acl_form.subject_type,
                 subject_id: subjectId,
-                target_type: aclForm.target_type,
+                target_type: acl_form.target_type,
                 target_id: targetId,
-                effect: aclForm.effect,
-                can_index: toTriState(aclForm.can_index),
-                can_search: toTriState(aclForm.can_search),
+                effect: acl_form.effect,
+                can_index: toTriState(acl_form.can_index),
+                can_search: toTriState(acl_form.can_search),
             });
             if (res.error || !res.data) {
                 throw new Error(res.error || "Failed to save index ACL");
             }
-            showEvent("success", `Saved index ACL #${res.data.id}`);
+            show_event("success", `Saved index ACL #${res.data.id}`);
             patchAclForm({ subject_id: "", target_id: "" });
             await loadGovernanceExtras();
         } catch (err) {
-            showEvent("error", err instanceof Error ? err.message : "Failed to save index ACL");
+            show_event("error", err instanceof Error ? err.message : "Failed to save index ACL");
         } finally {
             patchAclForm({ saving: false });
         }
-    }, [aclForm, patchAclForm, loadGovernanceExtras, showEvent]);
+    }, [acl_form, patchAclForm, loadGovernanceExtras, show_event]);
 
     const handleDeleteIndexAcl = useCallback(
-        async (id: number) => {
-            const res = await deleteIndexAcl(id);
+        async (t_id: number) => {
+            const res = await deleteIndexAcl(t_id);
             if (res.error) {
-                showEvent("error", res.error);
+                show_event("error", res.error);
                 return;
             }
-            showEvent("success", `Removed index ACL #${id}`);
+            show_event("success", `Removed index ACL #${t_id}`);
             await loadGovernanceExtras();
         },
-        [loadGovernanceExtras, showEvent],
+        [loadGovernanceExtras, show_event],
     );
 
     const handleGrantAdminAssignment = useCallback(async () => {
-        const userId = Number(adminForm.user_id);
-        const domainId = adminForm.scope === "domain" ? Number(adminForm.domain_id) : null;
+        const userId = Number(admin_form.user_id);
+        const domainId = admin_form.scope === "domain" ? Number(admin_form.domain_id) : null;
         if (!Number.isInteger(userId) || userId <= 0) {
-            showEvent("error", "User ID must be a positive integer");
+            show_event("error", "User ID must be a positive integer");
             return;
         }
-        if (adminForm.scope === "domain" && (!domainId || !Number.isInteger(domainId) || domainId <= 0)) {
-            showEvent("error", "Domain ID is required for domain-scoped admins");
+        if (admin_form.scope === "domain" && (!domainId || !Number.isInteger(domainId) || domainId <= 0)) {
+            show_event("error", "Domain ID is required for domain-scoped admins");
             return;
         }
         patchAdminForm({ saving: true });
         try {
             const res = await grantAdminAssignment({
                 user_id: userId,
-                scope: adminForm.scope,
+                scope: admin_form.scope,
                 domain_id: domainId,
-                can_manage_users: adminForm.can_manage_users,
-                can_manage_keys: adminForm.can_manage_keys,
+                can_manage_users: admin_form.can_manage_users,
+                can_manage_keys: admin_form.can_manage_keys,
             });
             if (res.error || !res.data) {
                 throw new Error(res.error || "Failed to assign admin");
             }
-            showEvent("success", `Assigned ${res.data.scope} admin #${res.data.id}`);
+            show_event("success", `Assigned ${res.data.scope} admin #${res.data.id}`);
             patchAdminForm({ user_id: "", domain_id: "" });
             await loadGovernanceExtras();
         } catch (err) {
-            showEvent("error", err instanceof Error ? err.message : "Failed to assign admin");
+            show_event("error", err instanceof Error ? err.message : "Failed to assign admin");
         } finally {
             patchAdminForm({ saving: false });
         }
-    }, [adminForm, patchAdminForm, loadGovernanceExtras, showEvent]);
+    }, [admin_form, patchAdminForm, loadGovernanceExtras, show_event]);
 
     const handleRevokeAdminAssignment = useCallback(
-        async (id: number) => {
-            const res = await revokeAdminAssignment(id);
+        async (t_id: number) => {
+            const res = await revokeAdminAssignment(t_id);
             if (res.error) {
-                showEvent("error", res.error);
+                show_event("error", res.error);
                 return;
             }
-            showEvent("success", `Revoked admin assignment #${id}`);
+            show_event("success", `Revoked admin assignment #${t_id}`);
             await loadGovernanceExtras();
         },
-        [loadGovernanceExtras, showEvent],
+        [loadGovernanceExtras, show_event],
     );
 
     return (
         <>
-            {(section === "all" || section === "acl") && (
+            {(t_section === "all" || t_section === "acl") && (
                 <div className="roster-card">
                     <div className="roster-title flex items-center justify-between">
                         <span className="flex items-center gap-2">
-                            <Shield size={16} /> Index &amp; Search ACL Overrides ({indexAcls.length})
+                            <Shield size={16} /> Index &amp; Search ACL Overrides ({index_acls.length})
                         </span>
                         <button
                             className="btn-desktop-secondary text-xs px-2 py-1 flex items-center gap-1"
@@ -221,7 +224,7 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                             <RefreshCw size={12} /> Refresh
                         </button>
                     </div>
-                    {indexAcls.length > 0 && (
+                    {index_acls.length > 0 && (
                         <div className="datagrid-wrapper">
                             <table className="datagrid-industrial">
                                 <thead>
@@ -235,26 +238,26 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {indexAcls.map((entry) => (
-                                        <tr key={entry.id}>
+                                    {index_acls.map((t_entry) => (
+                                        <tr key={t_entry.id}>
                                             <td>
-                                                {entry.subject_type} #{entry.subject_id}
+                                                {t_entry.subject_type} #{t_entry.subject_id}
                                             </td>
                                             <td>
-                                                {entry.target_type} #{entry.target_id}
+                                                {t_entry.target_type} #{t_entry.target_id}
                                             </td>
-                                            <td className="uppercase">{entry.effect}</td>
+                                            <td className="uppercase">{t_entry.effect}</td>
                                             <td>
-                                                {entry.can_index === null || entry.can_index === undefined
+                                                {t_entry.can_index === null || t_entry.can_index === undefined
                                                     ? "inherit"
-                                                    : entry.can_index
+                                                    : t_entry.can_index
                                                       ? "allow"
                                                       : "deny"}
                                             </td>
                                             <td>
-                                                {entry.can_search === null || entry.can_search === undefined
+                                                {t_entry.can_search === null || t_entry.can_search === undefined
                                                     ? "inherit"
-                                                    : entry.can_search
+                                                    : t_entry.can_search
                                                       ? "allow"
                                                       : "deny"}
                                             </td>
@@ -262,7 +265,7 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                                                 <div className="admin-actions-right">
                                                     <button
                                                         className="btn-desktop h-7 px-3"
-                                                        onClick={() => void handleDeleteIndexAcl(entry.id)}
+                                                        onClick={() => void handleDeleteIndexAcl(t_entry.id)}
                                                     >
                                                         <Trash2 size={14} />
                                                     </button>
@@ -277,8 +280,10 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                     <div className="query-controls-row admin-mt-1-5">
                         <select
                             className="input-desktop w-32"
-                            value={aclForm.subject_type}
-                            onChange={(e) => patchAclForm({ subject_type: e.target.value as "user" | "role" | "service", subject_id: "" })}
+                            value={acl_form.subject_type}
+                            onChange={(t_e) =>
+                                patchAclForm({ subject_type: t_e.target.value as "user" | "role" | "service", subject_id: "" })
+                            }
                         >
                             <option value="user">USER</option>
                             <option value="role">ROLE</option>
@@ -286,37 +291,39 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                         </select>
                         <select
                             className="input-desktop w-48"
-                            value={aclForm.subject_id}
-                            onChange={(e) => patchAclForm({ subject_id: e.target.value })}
+                            value={acl_form.subject_id}
+                            onChange={(t_e) => patchAclForm({ subject_id: t_e.target.value })}
                         >
-                            <option value="">Select {aclForm.subject_type} *</option>
-                            {(aclForm.subject_type === "user" ? users : aclForm.subject_type === "role" ? roles : services).map((opt) => (
-                                <option key={opt.id} value={opt.id}>
-                                    {opt.label}
-                                </option>
-                            ))}
+                            <option value="">Select {acl_form.subject_type} *</option>
+                            {(acl_form.subject_type === "user" ? users : acl_form.subject_type === "role" ? roles : services).map(
+                                (t_opt) => (
+                                    <option key={t_opt.id} value={t_opt.id}>
+                                        {t_opt.label}
+                                    </option>
+                                ),
+                            )}
                         </select>
                         <select
                             className="input-desktop w-36"
-                            value={aclForm.target_type}
-                            onChange={(e) =>
-                                patchAclForm({ target_type: e.target.value as "domain" | "directory" | "file", target_id: "" })
+                            value={acl_form.target_type}
+                            onChange={(t_e) =>
+                                patchAclForm({ target_type: t_e.target.value as "domain" | "directory" | "file", target_id: "" })
                             }
                         >
                             <option value="domain">DOMAIN</option>
                             <option value="directory">DIRECTORY</option>
                             <option value="file">FILE</option>
                         </select>
-                        {aclForm.target_type === "domain" ? (
+                        {acl_form.target_type === "domain" ? (
                             <select
                                 className="input-desktop w-44"
-                                value={aclForm.target_id}
-                                onChange={(e) => patchAclForm({ target_id: e.target.value })}
+                                value={acl_form.target_id}
+                                onChange={(t_e) => patchAclForm({ target_id: t_e.target.value })}
                             >
                                 <option value="">Select domain *</option>
-                                {domains.map((d) => (
-                                    <option key={d.id} value={d.id}>
-                                        {d.label}
+                                {domains.map((t_d) => (
+                                    <option key={t_d.id} value={t_d.id}>
+                                        {t_d.label}
                                     </option>
                                 ))}
                             </select>
@@ -324,22 +331,22 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                             <input
                                 className="input-desktop w-32"
                                 placeholder="Target ID"
-                                value={aclForm.target_id}
-                                onChange={(e) => patchAclForm({ target_id: e.target.value })}
+                                value={acl_form.target_id}
+                                onChange={(t_e) => patchAclForm({ target_id: t_e.target.value })}
                             />
                         )}
                         <select
                             className="input-desktop w-28"
-                            value={aclForm.effect}
-                            onChange={(e) => patchAclForm({ effect: e.target.value as "grant" | "deny" })}
+                            value={acl_form.effect}
+                            onChange={(t_e) => patchAclForm({ effect: t_e.target.value as "grant" | "deny" })}
                         >
                             <option value="grant">GRANT</option>
                             <option value="deny">DENY</option>
                         </select>
                         <select
                             className="input-desktop w-36"
-                            value={aclForm.can_index}
-                            onChange={(e) => patchAclForm({ can_index: e.target.value as "inherit" | "true" | "false" })}
+                            value={acl_form.can_index}
+                            onChange={(t_e) => patchAclForm({ can_index: t_e.target.value as "inherit" | "true" | "false" })}
                         >
                             <option value="true">INDEX: ALLOW</option>
                             <option value="false">INDEX: DENY</option>
@@ -347,14 +354,14 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                         </select>
                         <select
                             className="input-desktop w-36"
-                            value={aclForm.can_search}
-                            onChange={(e) => patchAclForm({ can_search: e.target.value as "inherit" | "true" | "false" })}
+                            value={acl_form.can_search}
+                            onChange={(t_e) => patchAclForm({ can_search: t_e.target.value as "inherit" | "true" | "false" })}
                         >
                             <option value="true">SEARCH: ALLOW</option>
                             <option value="false">SEARCH: DENY</option>
                             <option value="inherit">SEARCH: INHERIT</option>
                         </select>
-                        <button className="btn-desktop-primary" onClick={() => void handleSaveIndexAcl()} disabled={aclForm.saving}>
+                        <button className="btn-desktop-primary" onClick={() => void handleSaveIndexAcl()} disabled={acl_form.saving}>
                             <Plus size={16} />
                             <span>&nbsp;Save ACL</span>
                         </button>
@@ -362,14 +369,14 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                 </div>
             )}
 
-            {(section === "all" || section === "admins") && (
+            {(t_section === "all" || t_section === "admins") && (
                 <div className="roster-card">
                     <div className="roster-title flex items-center justify-between">
                         <span className="flex items-center gap-2">
-                            <Shield size={16} /> Delegated Admin Assignments ({adminAssignments.length})
+                            <Shield size={16} /> Delegated Admin Assignments ({admin_assignments.length})
                         </span>
                     </div>
-                    {adminAssignments.length > 0 && (
+                    {admin_assignments.length > 0 && (
                         <div className="datagrid-wrapper">
                             <table className="datagrid-industrial">
                                 <thead>
@@ -384,19 +391,19 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {adminAssignments.map((a) => (
-                                        <tr key={a.id}>
-                                            <td>#{a.id}</td>
-                                            <td>#{a.user_id}</td>
-                                            <td className="uppercase">{a.scope}</td>
-                                            <td>{a.domain_id ? `#${a.domain_id}` : "—"}</td>
-                                            <td>{a.can_manage_users ? "yes" : "no"}</td>
-                                            <td>{a.can_manage_keys ? "yes" : "no"}</td>
+                                    {admin_assignments.map((t_a) => (
+                                        <tr key={t_a.id}>
+                                            <td>#{t_a.id}</td>
+                                            <td>#{t_a.user_id}</td>
+                                            <td className="uppercase">{t_a.scope}</td>
+                                            <td>{t_a.domain_id ? `#${t_a.domain_id}` : "—"}</td>
+                                            <td>{t_a.can_manage_users ? "yes" : "no"}</td>
+                                            <td>{t_a.can_manage_keys ? "yes" : "no"}</td>
                                             <td>
                                                 <div className="admin-actions-right">
                                                     <button
                                                         className="btn-desktop h-7 px-3"
-                                                        onClick={() => void handleRevokeAdminAssignment(a.id)}
+                                                        onClick={() => void handleRevokeAdminAssignment(t_a.id)}
                                                     >
                                                         <Trash2 size={14} />
                                                     </button>
@@ -411,34 +418,34 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                     <div className="query-controls-row admin-mt-1-5">
                         <select
                             className="input-desktop w-56"
-                            value={adminForm.user_id}
-                            onChange={(e) => patchAdminForm({ user_id: e.target.value })}
+                            value={admin_form.user_id}
+                            onChange={(t_e) => patchAdminForm({ user_id: t_e.target.value })}
                         >
                             <option value="">Select user *</option>
-                            {users.map((u) => (
-                                <option key={u.id} value={u.id}>
-                                    {u.label}
+                            {users.map((t_u) => (
+                                <option key={t_u.id} value={t_u.id}>
+                                    {t_u.label}
                                 </option>
                             ))}
                         </select>
                         <select
                             className="input-desktop w-40"
-                            value={adminForm.scope}
-                            onChange={(e) => patchAdminForm({ scope: e.target.value as "organisation" | "domain" })}
+                            value={admin_form.scope}
+                            onChange={(t_e) => patchAdminForm({ scope: t_e.target.value as "organisation" | "domain" })}
                         >
                             <option value="domain">DOMAIN ADMIN</option>
                             <option value="organisation">ORG ADMIN</option>
                         </select>
-                        {adminForm.scope === "domain" && (
+                        {admin_form.scope === "domain" && (
                             <select
                                 className="input-desktop w-44"
-                                value={adminForm.domain_id}
-                                onChange={(e) => patchAdminForm({ domain_id: e.target.value })}
+                                value={admin_form.domain_id}
+                                onChange={(t_e) => patchAdminForm({ domain_id: t_e.target.value })}
                             >
                                 <option value="">Select domain *</option>
-                                {domains.map((d) => (
-                                    <option key={d.id} value={d.id}>
-                                        {d.label}
+                                {domains.map((t_d) => (
+                                    <option key={t_d.id} value={t_d.id}>
+                                        {t_d.label}
                                     </option>
                                 ))}
                             </select>
@@ -446,23 +453,23 @@ export function GovernancePanels({ section = "all" }: { section?: "acl" | "admin
                         <label className="admin-config-check">
                             <input
                                 type="checkbox"
-                                checked={adminForm.can_manage_users}
-                                onChange={(e) => patchAdminForm({ can_manage_users: e.target.checked })}
+                                checked={admin_form.can_manage_users}
+                                onChange={(t_e) => patchAdminForm({ can_manage_users: t_e.target.checked })}
                             />
                             <span>Manage users</span>
                         </label>
                         <label className="admin-config-check">
                             <input
                                 type="checkbox"
-                                checked={adminForm.can_manage_keys}
-                                onChange={(e) => patchAdminForm({ can_manage_keys: e.target.checked })}
+                                checked={admin_form.can_manage_keys}
+                                onChange={(t_e) => patchAdminForm({ can_manage_keys: t_e.target.checked })}
                             />
                             <span>Manage keys</span>
                         </label>
                         <button
                             className="btn-desktop-primary"
                             onClick={() => void handleGrantAdminAssignment()}
-                            disabled={adminForm.saving}
+                            disabled={admin_form.saving}
                         >
                             <Plus size={16} />
                             <span>&nbsp;Assign Admin</span>

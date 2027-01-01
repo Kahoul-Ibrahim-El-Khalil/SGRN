@@ -49,8 +49,8 @@ interface MarkdownRendererProps {
     onNavigateInternal?: (articleId: string, hash?: string) => void;
 }
 
-function slugifyHeading(text: string): string {
-    let cleaned = text.toLowerCase().replace(/`([^`]*)`/g, "$1");
+function slugifyHeading(t_text: string): string {
+    let cleaned = t_text.toLowerCase().replace(/`([^`]*)`/g, "$1");
     let prev: string;
     do {
         prev = cleaned;
@@ -63,12 +63,12 @@ function slugifyHeading(text: string): string {
         .replace(/-+/g, "-");
 }
 
-function CodeBlock({ language, code }: { language: string; code: string }) {
+function CodeBlock({ language: t_language, code: t_code }: { language: string; code: string }) {
     const [copied, setCopied] = useState(false);
 
     const handleCopy = async () => {
         try {
-            await navigator.clipboard.writeText(code);
+            await navigator.clipboard.writeText(t_code);
             setCopied(true);
             setTimeout(() => setCopied(false), 1800);
         } catch {
@@ -76,7 +76,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
         }
     };
 
-    const lang = language.toLowerCase() || "plaintext";
+    const lang = t_language.toLowerCase() || "plaintext";
 
     return (
         <div className="docs-code-block">
@@ -99,54 +99,58 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
                 }}
                 wrapLongLines
             >
-                {code}
+                {t_code}
             </SyntaxHighlighter>
         </div>
     );
 }
 
-export function MarkdownRenderer({ content, sourcePath, onNavigateInternal }: MarkdownRendererProps) {
+export function MarkdownRenderer({
+    content: t_content,
+    sourcePath: t_source_path,
+    onNavigateInternal: t_on_navigate_internal,
+}: MarkdownRendererProps) {
     const navigate = useNavigate();
-    const headingCounts = new Map<string, number>();
+    const heading_counts = new Map<string, number>();
 
-    const handleInternalNav = (articleId: string, hash?: string) => {
-        if (onNavigateInternal) {
-            onNavigateInternal(articleId, hash);
+    const handleInternalNav = (t_article_id: string, t_hash?: string) => {
+        if (t_on_navigate_internal) {
+            t_on_navigate_internal(t_article_id, t_hash);
             return;
         }
-        const targetUrl = `/docs/${articleId}${hash ? `#${hash}` : ""}`;
-        navigate(targetUrl);
+        const target_url = `/docs/${t_article_id}${t_hash ? `#${t_hash}` : ""}`;
+        navigate(target_url);
     };
 
-    const renderInline = (text: string, keyPrefix: string): ReactNode[] => {
+    const renderInline = (t_text: string, t_key_prefix: string): ReactNode[] => {
         const nodes: ReactNode[] = [];
         // Match images, links, inline code, bold, italic, strikethrough
-        const tokenRe =
+        const token_re =
             /(!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_)/g;
-        let lastIndex = 0;
+        let last_index = 0;
         let match: RegExpExecArray | null;
         let idx = 0;
 
-        while ((match = tokenRe.exec(text)) !== null) {
-            if (match.index > lastIndex) {
-                nodes.push(text.slice(lastIndex, match.index));
+        while ((match = token_re.exec(t_text)) !== null) {
+            if (match.index > last_index) {
+                nodes.push(t_text.slice(last_index, match.index));
             }
-            const k = `${keyPrefix}-${idx++}`;
+            const k = `${t_key_prefix}-${idx++}`;
 
             if (match[2] !== undefined || (match[0].startsWith("![") && match[3] !== undefined)) {
                 // Image
                 const alt = match[2] ?? "";
-                const rawSrc = match[3] ?? "";
+                const raw_src = match[3] ?? "";
                 const title = match[4];
-                const resolvedSrc = resolveDocImageSrc(sourcePath, rawSrc);
-                nodes.push(<img key={k} src={resolvedSrc} alt={alt} title={title} loading="lazy" />);
+                const resolved_src = resolveDocImageSrc(t_source_path, raw_src);
+                nodes.push(<img key={k} src={resolved_src} alt={alt} title={title} loading="lazy" />);
             } else if (match[5] !== undefined && match[6] !== undefined) {
                 // Link
                 const label = match[5];
                 const href = match[6];
                 const title = match[7];
-                const isExternal = /^(https?:|mailto:|tel:)/i.test(href);
-                if (isExternal) {
+                const is_external = /^(https?:|mailto:|tel:)/i.test(href);
+                if (is_external) {
                     nodes.push(
                         <a key={k} href={href} title={title} target="_blank" rel="noopener noreferrer" className="docs-link-external">
                             <span>{renderInline(label, k)}</span>
@@ -154,7 +158,7 @@ export function MarkdownRenderer({ content, sourcePath, onNavigateInternal }: Ma
                         </a>,
                     );
                 } else {
-                    const internal = resolveInternalDocLink(sourcePath, href);
+                    const internal = resolveInternalDocLink(t_source_path, href);
                     if (internal) {
                         nodes.push(
                             <button
@@ -189,30 +193,30 @@ export function MarkdownRenderer({ content, sourcePath, onNavigateInternal }: Ma
                 nodes.push(<em key={k}>{renderInline(match[12] ?? match[13], k)}</em>);
             }
 
-            lastIndex = tokenRe.lastIndex;
+            last_index = token_re.lastIndex;
         }
 
-        if (lastIndex < text.length) {
-            nodes.push(text.slice(lastIndex));
+        if (last_index < t_text.length) {
+            nodes.push(t_text.slice(last_index));
         }
         return nodes;
     };
 
-    const lines = content.replace(/\r\n/g, "\n").split("\n");
+    const lines = t_content.replace(/\r\n/g, "\n").split("\n");
     const blocks: ReactNode[] = [];
     let i = 0;
-    let blockKey = 0;
+    let block_key = 0;
 
-    const isTableSeparator = (line: string): boolean => {
-        const trimmed = line.trim();
+    const isTableSeparator = (t_line: string): boolean => {
+        const trimmed = t_line.trim();
         return /^\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(trimmed) || /^\|(\s*:?-+:?\s*\|)+$/.test(trimmed);
     };
 
-    const splitTableRow = (line: string): string[] => {
-        let trimmed = line.trim();
+    const splitTableRow = (t_line: string): string[] => {
+        let trimmed = t_line.trim();
         if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
         if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
-        return trimmed.split("|").map((c) => c.trim());
+        return trimmed.split("|").map((t_c) => t_c.trim());
     };
 
     while (i < lines.length) {
@@ -225,46 +229,46 @@ export function MarkdownRenderer({ content, sourcePath, onNavigateInternal }: Ma
         }
 
         // Fenced code block
-        const fenceMatch = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
-        if (fenceMatch) {
-            const fenceMarker = fenceMatch[1][0];
-            const lang = fenceMatch[2].trim();
-            const codeLines: string[] = [];
+        const fence_match = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+        if (fence_match) {
+            const fence_marker = fence_match[1][0];
+            const lang = fence_match[2].trim();
+            const code_lines: string[] = [];
             i++;
             while (i < lines.length) {
                 const cur = lines[i].trim();
-                if (cur.startsWith(fenceMarker.repeat(3)) && cur.replace(new RegExp(`\\${fenceMarker}`, "g"), "") === "") {
+                if (cur.startsWith(fence_marker.repeat(3)) && cur.replace(new RegExp(`\\${fence_marker}`, "g"), "") === "") {
                     i++;
                     break;
                 }
-                codeLines.push(lines[i]);
+                code_lines.push(lines[i]);
                 i++;
             }
-            blocks.push(<CodeBlock key={`b-${blockKey++}`} language={lang} code={codeLines.join("\n")} />);
+            blocks.push(<CodeBlock key={`b-${block_key++}`} language={lang} code={code_lines.join("\n")} />);
             continue;
         }
 
         // Horizontal rule
         if (/^([-*_])(\s*\1){2,}$/.test(trimmed)) {
-            blocks.push(<hr key={`b-${blockKey++}`} />);
+            blocks.push(<hr key={`b-${block_key++}`} />);
             i++;
             continue;
         }
 
         // Heading
-        const headingMatch = /^(#{1,4})\s+(.+?)(?:\s+#+)?$/.exec(trimmed);
-        if (headingMatch) {
-            const level = headingMatch[1].length;
-            const rawText = headingMatch[2].trim();
-            const base = slugifyHeading(rawText) || "section";
-            const count = headingCounts.get(base) ?? 0;
-            headingCounts.set(base, count + 1);
+        const heading_match = /^(#{1,4})\s+(.+?)(?:\s+#+)?$/.exec(trimmed);
+        if (heading_match) {
+            const level = heading_match[1].length;
+            const raw_text = heading_match[2].trim();
+            const base = slugifyHeading(raw_text) || "section";
+            const count = heading_counts.get(base) ?? 0;
+            heading_counts.set(base, count + 1);
             const id = count === 0 ? base : `${base}-${count}`;
-            const k = `b-${blockKey++}`;
+            const k = `b-${block_key++}`;
             const inner = (
                 <Fragment>
-                    {renderInline(rawText, k)}
-                    <a href={`#${id}`} className="docs-heading-anchor" aria-label={`Anchor for ${rawText}`}>
+                    {renderInline(raw_text, k)}
+                    <a href={`#${id}`} className="docs-heading-anchor" aria-label={`Anchor for ${raw_text}`}>
                         #
                     </a>
                 </Fragment>
@@ -299,24 +303,24 @@ export function MarkdownRenderer({ content, sourcePath, onNavigateInternal }: Ma
 
         // Blockquote / GitHub Alert
         if (trimmed.startsWith(">")) {
-            const quoteLines: string[] = [];
+            const quote_lines: string[] = [];
             while (i < lines.length && lines[i].trim().startsWith(">")) {
-                quoteLines.push(lines[i].trim().replace(/^>\s?/, ""));
+                quote_lines.push(lines[i].trim().replace(/^>\s?/, ""));
                 i++;
             }
-            const alertMatch = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i.exec(quoteLines[0] ?? "");
-            const k = `b-${blockKey++}`;
-            if (alertMatch) {
-                const kind = alertMatch[1].toLowerCase();
-                const bodyText = quoteLines.slice(1).join("\n");
+            const alert_match = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i.exec(quote_lines[0] ?? "");
+            const k = `b-${block_key++}`;
+            if (alert_match) {
+                const kind = alert_match[1].toLowerCase();
+                const body_text = quote_lines.slice(1).join("\n");
                 blocks.push(
                     <div key={k} className={`docs-alert docs-alert-${kind}`}>
-                        <div className="docs-alert-title">{alertMatch[1].toUpperCase()}</div>
-                        <div>{renderInline(bodyText, k)}</div>
+                        <div className="docs-alert-title">{alert_match[1].toUpperCase()}</div>
+                        <div>{renderInline(body_text, k)}</div>
                     </div>,
                 );
             } else {
-                blocks.push(<blockquote key={k}>{renderInline(quoteLines.join(" "), k)}</blockquote>);
+                blocks.push(<blockquote key={k}>{renderInline(quote_lines.join(" "), k)}</blockquote>);
             }
             continue;
         }
@@ -330,22 +334,24 @@ export function MarkdownRenderer({ content, sourcePath, onNavigateInternal }: Ma
                 rows.push(splitTableRow(lines[i]));
                 i++;
             }
-            const k = `b-${blockKey++}`;
+            const k = `b-${block_key++}`;
             blocks.push(
                 <div key={k} className="docs-table-wrap">
                     <table>
                         <thead>
                             <tr>
-                                {headers.map((h, hi) => (
-                                    <th key={`${k}-h-${hi}`}>{renderInline(h, `${k}-h-${hi}`)}</th>
+                                {headers.map((t_h, t_hi) => (
+                                    <th key={`${k}-h-${t_hi}`}>{renderInline(t_h, `${k}-h-${t_hi}`)}</th>
                                 ))}
                             </tr>
                         </thead>
                         <tbody>
-                            {rows.map((row, ri) => (
-                                <tr key={`${k}-r-${ri}`}>
-                                    {headers.map((_, ci) => (
-                                        <td key={`${k}-r-${ri}-c-${ci}`}>{renderInline(row[ci] ?? "", `${k}-r-${ri}-c-${ci}`)}</td>
+                            {rows.map((t_row, t_ri) => (
+                                <tr key={`${k}-r-${t_ri}`}>
+                                    {headers.map((_, t_ci) => (
+                                        <td key={`${k}-r-${t_ri}-c-${t_ci}`}>
+                                            {renderInline(t_row[t_ci] ?? "", `${k}-r-${t_ri}-c-${t_ci}`)}
+                                        </td>
                                     ))}
                                 </tr>
                             ))}
@@ -358,39 +364,39 @@ export function MarkdownRenderer({ content, sourcePath, onNavigateInternal }: Ma
 
         // Unordered / Ordered list
         if (/^([-*+]|\d+\.)\s+/.test(trimmed)) {
-            const isOrdered = /^\d+\.\s+/.test(trimmed);
+            const is_ordered = /^\d+\.\s+/.test(trimmed);
             const items: { text: string; checked?: boolean }[] = [];
             while (i < lines.length) {
                 const cur = lines[i].trim();
-                const ulMatch = /^[-*+]\s+(.*)$/.exec(cur);
-                const olMatch = /^\d+\.\s+(.*)$/.exec(cur);
-                if (isOrdered && olMatch) {
-                    items.push({ text: olMatch[1] });
+                const ul_match = /^[-*+]\s+(.*)$/.exec(cur);
+                const ol_match = /^\d+\.\s+(.*)$/.exec(cur);
+                if (is_ordered && ol_match) {
+                    items.push({ text: ol_match[1] });
                     i++;
-                } else if (!isOrdered && ulMatch) {
-                    const taskMatch = /^\[( |x|X)\]\s+(.*)$/.exec(ulMatch[1]);
-                    if (taskMatch) {
-                        items.push({ text: taskMatch[2], checked: taskMatch[1].toLowerCase() === "x" });
+                } else if (!is_ordered && ul_match) {
+                    const task_match = /^\[( |x|X)\]\s+(.*)$/.exec(ul_match[1]);
+                    if (task_match) {
+                        items.push({ text: task_match[2], checked: task_match[1].toLowerCase() === "x" });
                     } else {
-                        items.push({ text: ulMatch[1] });
+                        items.push({ text: ul_match[1] });
                     }
                     i++;
                 } else {
                     break;
                 }
             }
-            const k = `b-${blockKey++}`;
-            const ListTag = isOrdered ? "ol" : "ul";
+            const k = `b-${block_key++}`;
+            const ListTag = is_ordered ? "ol" : "ul";
             blocks.push(
                 <ListTag key={k}>
-                    {items.map((item, li) =>
-                        item.checked !== undefined ? (
-                            <li key={`${k}-li-${li}`} className="docs-task-item">
-                                <input type="checkbox" checked={item.checked} readOnly aria-label={item.text} />
-                                <span>{renderInline(item.text, `${k}-li-${li}`)}</span>
+                    {items.map((t_item, t_li) =>
+                        t_item.checked !== undefined ? (
+                            <li key={`${k}-li-${t_li}`} className="docs-task-item">
+                                <input type="checkbox" checked={t_item.checked} readOnly aria-label={t_item.text} />
+                                <span>{renderInline(t_item.text, `${k}-li-${t_li}`)}</span>
                             </li>
                         ) : (
-                            <li key={`${k}-li-${li}`}>{renderInline(item.text, `${k}-li-${li}`)}</li>
+                            <li key={`${k}-li-${t_li}`}>{renderInline(t_item.text, `${k}-li-${t_li}`)}</li>
                         ),
                     )}
                 </ListTag>,
@@ -399,28 +405,28 @@ export function MarkdownRenderer({ content, sourcePath, onNavigateInternal }: Ma
         }
 
         // Paragraph
-        const paraLines: string[] = [];
+        const para_lines: string[] = [];
         while (i < lines.length) {
             const cur = lines[i];
-            const curTrim = cur.trim();
+            const cur_trim = cur.trim();
             if (
-                !curTrim ||
-                /^(#{1,4})\s+/.test(curTrim) ||
-                /^(`{3,}|~{3,})/.test(curTrim) ||
-                curTrim.startsWith(">") ||
-                /^([-*+]|\d+\.)\s+/.test(curTrim) ||
-                /^([-*_])(\s*\1){2,}$/.test(curTrim)
+                !cur_trim ||
+                /^(#{1,4})\s+/.test(cur_trim) ||
+                /^(`{3,}|~{3,})/.test(cur_trim) ||
+                cur_trim.startsWith(">") ||
+                /^([-*+]|\d+\.)\s+/.test(cur_trim) ||
+                /^([-*_])(\s*\1){2,}$/.test(cur_trim)
             ) {
                 break;
             }
-            if (i + 1 < lines.length && curTrim.includes("|") && isTableSeparator(lines[i + 1])) {
+            if (i + 1 < lines.length && cur_trim.includes("|") && isTableSeparator(lines[i + 1])) {
                 break;
             }
-            paraLines.push(curTrim);
+            para_lines.push(cur_trim);
             i++;
         }
-        const k = `b-${blockKey++}`;
-        blocks.push(<p key={k}>{renderInline(paraLines.join(" "), k)}</p>);
+        const k = `b-${block_key++}`;
+        blocks.push(<p key={k}>{renderInline(para_lines.join(" "), k)}</p>);
     }
 
     return <div className="docs-markdown">{blocks}</div>;

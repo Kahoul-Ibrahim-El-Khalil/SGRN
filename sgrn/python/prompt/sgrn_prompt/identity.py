@@ -28,8 +28,8 @@ class Identity:
         return f"{self.actor_type}:{self.email or self.user_id}"
 
 
-def _key(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
+def _key(t_token: str) -> str:
+    return hashlib.sha256(t_token.encode()).hexdigest()
 
 
 class IdentityResolver:
@@ -55,15 +55,15 @@ class IdentityResolver:
             self._cache = {k: v for k, v in self._cache.items() if v[0] > now}
         return ident
 
-    async def _lookup(self, token: str) -> Identity:
+    async def _lookup(self, t_token: str) -> Identity:
         if self._s.identity_provider == "static":
-            claims = self._static.get(token)
+            claims = self._static.get(t_token)
             if not claims:
                 raise HTTPException(401, "invalid token")
-            return self._from_claims(claims, token)
+            return self._fromClaims(claims, t_token)
         if not self._s.datastore_url:
             raise HTTPException(503, "identity provider not configured")
-        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        headers = {"Authorization": f"Bearer {t_token}", "Accept": "application/json"}
         base = self._s.datastore_url.rstrip("/")
         try:
             r = await self._http.get(f"{base}/api/v1/auth/introspect", headers=headers)
@@ -75,20 +75,20 @@ class IdentityResolver:
             raise HTTPException(401, "invalid or expired token")
         if r.status_code != 200:
             raise HTTPException(502, f"identity provider error {r.status_code}")
-        return self._from_claims(r.json(), token)
+        return self._fromClaims(r.json(), t_token)
 
     @staticmethod
-    def _from_claims(c: dict, token: str) -> Identity:
-        c = c.get("user", c)  # accept {"user": {...}} or flat claims
+    def _fromClaims(t_c: dict, t_token: str) -> Identity:
+        t_c = t_c.get("user", t_c)  # accept {"user": {...}} or flat claims
         return Identity(
-            user_id=str(c.get("id", c.get("user_id", ""))),
-            email=str(c.get("email", "")),
-            organisation=str(c.get("organisation", "")),
-            domain=str(c.get("domain") or ""),
-            admin_level=int(c.get("admin_level", 0) or 0),
-            is_platform_admin=bool(c.get("is_platform_admin", False)),
-            actor_type=str(c.get("actor_type", "user")),
-            token=token,
+            user_id=str(t_c.get("id", t_c.get("user_id", ""))),
+            email=str(t_c.get("email", "")),
+            organisation=str(t_c.get("organisation", "")),
+            domain=str(t_c.get("domain") or ""),
+            admin_level=int(t_c.get("admin_level", 0) or 0),
+            is_platform_admin=bool(t_c.get("is_platform_admin", False)),
+            actor_type=str(t_c.get("actor_type", "user")),
+            token=t_token,
         )
 
 

@@ -4,15 +4,15 @@ import { isDriveMoveItem } from "@/pages/drive/types";
 const DRIVE_MOVE_MIME = "application/x-sgrn-drive-item+json";
 const LEGACY_MOVE_MIME = "application/json";
 
-export function writeDriveMoveItem(transfer: DataTransfer, item: DriveMoveItem): void {
-    transfer.setData(DRIVE_MOVE_MIME, JSON.stringify(item));
+export function writeDriveMoveItem(t_transfer: DataTransfer, t_item: DriveMoveItem): void {
+    t_transfer.setData(DRIVE_MOVE_MIME, JSON.stringify(t_item));
     // Keep the legacy type for compatibility with tabs running an older bundle.
-    transfer.setData(LEGACY_MOVE_MIME, JSON.stringify(item));
-    transfer.effectAllowed = "move";
+    t_transfer.setData(LEGACY_MOVE_MIME, JSON.stringify(t_item));
+    t_transfer.effectAllowed = "move";
 }
 
-export function readDriveMoveItem(transfer: DataTransfer): DriveMoveItem | null {
-    const serialized = transfer.getData(DRIVE_MOVE_MIME) || transfer.getData(LEGACY_MOVE_MIME);
+export function readDriveMoveItem(t_transfer: DataTransfer): DriveMoveItem | null {
+    const serialized = t_transfer.getData(DRIVE_MOVE_MIME) || t_transfer.getData(LEGACY_MOVE_MIME);
     if (!serialized) return null;
 
     try {

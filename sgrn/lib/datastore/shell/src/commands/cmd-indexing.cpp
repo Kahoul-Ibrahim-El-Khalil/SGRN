@@ -128,16 +128,8 @@ std::string urlEncode(const std::string& t_val) {
 }
 
 std::optional<int64_t> parsePositiveInt(const std::string& t_raw) {
-    if (t_raw.empty())
-        return std::nullopt;
-    try {
-        size_t idx = 0;
-        int64_t val = std::stoll(t_raw, &idx);
-        if (idx == t_raw.size() && val > 0)
-            return val;
-    } catch (...) {
-    }
-    return std::nullopt;
+    const std::optional<int64_t> value = parseInt<int64_t>(t_raw);
+    return value && *value > 0 ? value : std::nullopt;
 }
 
 } // namespace

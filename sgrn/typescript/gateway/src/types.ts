@@ -230,7 +230,7 @@ export enum ErrorScope {
 }
 
 export function isError<T>(
-  result: SgrnResult<T>,
-): result is { error: string; scope: ErrorScope; data?: never } {
-  return result.error !== undefined;
+  t_result: SgrnResult<T>,
+): t_result is { error: string; scope: ErrorScope; data?: never } {
+  return t_result.error !== undefined;
 }

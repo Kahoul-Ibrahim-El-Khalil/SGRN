@@ -39,23 +39,23 @@ interface StorageStats {
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
-function formatBytes(bytes: number): string {
-    if (bytes === 0) return "0 Bytes";
+function formatBytes(t_bytes: number): string {
+    if (t_bytes === 0) return "0 Bytes";
     const k = 1024;
     const sizes = ["Bytes", "KB", "MB", "GB", "TB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${parseFloat((bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
+    const i = Math.floor(Math.log(t_bytes) / Math.log(k));
+    return `${parseFloat((t_bytes / Math.pow(k, i)).toFixed(2))} ${sizes[i]}`;
 }
 
 // ─── custom hooks ────────────────────────────────────────────────────────────
 
 /** Fetches storage telemetry for the current user. */
-function useStorageStats(userId: number | string | undefined) {
+function useStorageStats(t_user_id: number | string | undefined) {
     const [stats, setStats] = useState<StorageStats | null>(null);
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
-        if (!userId) return;
+        if (!t_user_id) return;
 
         let cancelled = false;
         (async () => {
@@ -73,28 +73,29 @@ function useStorageStats(userId: number | string | undefined) {
         return () => {
             cancelled = true;
         };
-    }, [userId]);
+    }, [t_user_id]);
 
     return { stats, loading };
 }
 
 /** Manages the profile info form state and submission. */
 function useProfileForm(
-    user: ReturnType<typeof useAuth>["user"],
-    login: ReturnType<typeof useAuth>["login"],
-    showEvent: ReturnType<typeof useEvent>["showEvent"],
+    t_user: ReturnType<typeof useAuth>["user"],
+    t_login: ReturnType<typeof useAuth>["login"],
+    t_show_event: ReturnType<typeof useEvent>["showEvent"],
 ) {
     const [loading, setLoading] = useState(false);
     const [fields, setFields] = useState({
-        first_name: user?.first_name ?? "",
-        family_name: user?.family_name ?? "",
-        phone_number: user?.phone_number ?? "",
+        first_name: t_user?.first_name ?? "",
+        family_name: t_user?.family_name ?? "",
+        phone_number: t_user?.phone_number ?? "",
     });
 
-    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => setFields((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+    const handleChange = (t_e: React.ChangeEvent<HTMLInputElement>) =>
+        setFields((t_prev) => ({ ...t_prev, [t_e.target.name]: t_e.target.value }));
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleSubmit = async (t_e: React.FormEvent) => {
+        t_e.preventDefault();
         setLoading(true);
         try {
             const res = await authenticatedFetch(QueryListBackendApiEndpoints.UPDATE_USER_INFO, {
@@ -103,14 +104,14 @@ function useProfileForm(
             });
             const result = await processResponse<{ message: string }>(res);
             if (handleSgrnResult(result)) {
-                showEvent("success", "Profile updated successfully!");
-                if (user) {
+                t_show_event("success", "Profile updated successfully!");
+                if (t_user) {
                     const token = sessionStorage.getItem("SGRN-TOKEN") || localStorage.getItem("SGRN-TOKEN") || "";
-                    login({ ...user, ...fields }, token);
+                    t_login({ ...t_user, ...fields }, token);
                 }
             }
         } catch {
-            showEvent("error", "Failed to update profile info.");
+            t_show_event("error", "Failed to update profile info.");
         } finally {
             setLoading(false);
         }
@@ -121,9 +122,9 @@ function useProfileForm(
 
 /** Manages the password change form state and submission. */
 function usePasswordForm(
-    logout: ReturnType<typeof useAuth>["logout"],
-    showEvent: ReturnType<typeof useEvent>["showEvent"],
-    navigate: ReturnType<typeof useNavigate>,
+    t_logout: ReturnType<typeof useAuth>["logout"],
+    t_show_event: ReturnType<typeof useEvent>["showEvent"],
+    t_navigate: ReturnType<typeof useNavigate>,
 ) {
     const [loading, setLoading] = useState(false);
     const [fields, setFields] = useState({
@@ -132,13 +133,14 @@ function usePasswordForm(
         confirm_password: "",
     });
 
-    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => setFields((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+    const handleChange = (t_e: React.ChangeEvent<HTMLInputElement>) =>
+        setFields((t_prev) => ({ ...t_prev, [t_e.target.name]: t_e.target.value }));
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleSubmit = async (t_e: React.FormEvent) => {
+        t_e.preventDefault();
 
-        if (fields.new_password !== fields.confirm_password) return showEvent("error", "New passwords do not match");
-        if (fields.new_password.length < 8) return showEvent("warning", "Password must be at least 8 characters long");
+        if (fields.new_password !== fields.confirm_password) return t_show_event("error", "New passwords do not match");
+        if (fields.new_password.length < 8) return t_show_event("warning", "Password must be at least 8 characters long");
 
         setLoading(true);
         try {
@@ -151,14 +153,14 @@ function usePasswordForm(
             });
             const result = await processResponse<{ message: string }>(res);
             if (handleSgrnResult(result)) {
-                showEvent("success", result.data.message || "Password updated successfully!");
+                t_show_event("success", result.data.message || "Password updated successfully!");
                 setTimeout(() => {
-                    logout();
-                    navigate("/signin");
+                    t_logout();
+                    t_navigate("/signin");
                 }, 2000);
             }
         } catch {
-            showEvent("error", "Failed to update password. Please try again.");
+            t_show_event("error", "Failed to update password. Please try again.");
         } finally {
             setLoading(false);
         }
@@ -174,8 +176,8 @@ interface UserInfoCardProps {
     isAdmin: boolean;
 }
 
-function UserInfoCard({ user, isAdmin }: UserInfoCardProps) {
-    const orgName = typeof user.organisation === "string" ? user.organisation : (user.organisation?.name ?? "N/A");
+function UserInfoCard({ user: t_user, isAdmin: t_is_admin }: UserInfoCardProps) {
+    const org_name = typeof t_user.organisation === "string" ? t_user.organisation : (t_user.organisation?.name ?? "N/A");
 
     return (
         <div className="profile-card profile-card-widget">
@@ -183,11 +185,11 @@ function UserInfoCard({ user, isAdmin }: UserInfoCardProps) {
                 <User size={48} />
             </div>
             <h2 className="profile-name">
-                {user.first_name} {user.family_name}
+                {t_user.first_name} {t_user.family_name}
             </h2>
-            <div className={`profile-role-badge ${isAdmin ? "profile-role-badge--admin" : ""}`}>
-                {isAdmin && <Shield size={12} />}
-                <span>{isAdmin ? "Administrator" : "Standard User"}</span>
+            <div className={`profile-role-badge ${t_is_admin ? "profile-role-badge--admin" : ""}`}>
+                {t_is_admin && <Shield size={12} />}
+                <span>{t_is_admin ? "Administrator" : "Standard User"}</span>
             </div>
 
             <div className="profile-details">
@@ -195,14 +197,14 @@ function UserInfoCard({ user, isAdmin }: UserInfoCardProps) {
                     <label className="profile-detail-label">Email Address</label>
                     <div className="profile-detail-value">
                         <Mail size={12} className="profile-detail-icon" />
-                        {user.email}
+                        {t_user.email}
                     </div>
                 </div>
                 <div className="profile-detail-group">
                     <label className="profile-detail-label">Organisation</label>
                     <div className="profile-detail-value">
                         <Building2 size={12} className="profile-detail-icon" />
-                        {orgName}
+                        {org_name}
                     </div>
                 </div>
             </div>
@@ -220,24 +222,32 @@ interface StorageStatRowProps {
     warning?: boolean;
 }
 
-function StorageStatRow({ label, value, usedBytes, limitBytes, subLeft, subRight, warning }: StorageStatRowProps) {
-    const pct = limitBytes ? Math.min(100, (usedBytes / limitBytes) * 100) : 0;
+function StorageStatRow({
+    label: t_label,
+    value: t_value,
+    usedBytes: t_used_bytes,
+    limitBytes: t_limit_bytes,
+    subLeft: t_sub_left,
+    subRight: t_sub_right,
+    warning: t_warning,
+}: StorageStatRowProps) {
+    const pct = t_limit_bytes ? Math.min(100, (t_used_bytes / t_limit_bytes) * 100) : 0;
 
     return (
         <div className="stats-row">
             <div className="stats-row-top">
-                <span className="stats-label">{label}</span>
-                <span className="stats-value">{value}</span>
+                <span className="stats-label">{t_label}</span>
+                <span className="stats-value">{t_value}</span>
             </div>
             <div className="storage-progress-container">
                 <div
-                    className={`storage-progress-bar ${warning ? "storage-progress-bar-warning" : ""}`}
+                    className={`storage-progress-bar ${t_warning ? "storage-progress-bar-warning" : ""}`}
                     style={{ "--progress": `${pct}%` } as React.CSSProperties}
                 />
             </div>
             <div className="stats-sub">
-                <span>{subLeft}</span>
-                <span>{subRight}</span>
+                <span>{t_sub_left}</span>
+                <span>{t_sub_right}</span>
             </div>
         </div>
     );
@@ -249,11 +259,13 @@ interface StorageStatsCardProps {
     user: NonNullable<ReturnType<typeof useAuth>["user"]>;
 }
 
-function StorageStatsCard({ stats, loading, user }: StorageStatsCardProps) {
-    const compressionSavings =
-        stats && stats.total_original_bytes > 0 ? Math.round((1 - stats.total_compressed_bytes / stats.total_original_bytes) * 100) : 0;
+function StorageStatsCard({ stats: t_stats, loading: t_loading, user: t_user }: StorageStatsCardProps) {
+    const compression_savings =
+        t_stats && t_stats.total_original_bytes > 0
+            ? Math.round((1 - t_stats.total_compressed_bytes / t_stats.total_original_bytes) * 100)
+            : 0;
 
-    const storageWarning = !!stats?.storage_limit && stats.total_compressed_bytes / stats.storage_limit > 0.9;
+    const storage_warning = !!t_stats?.storage_limit && t_stats.total_compressed_bytes / t_stats.storage_limit > 0.9;
 
     return (
         <div className="stats-card profile-stats-widget">
@@ -262,37 +274,37 @@ function StorageStatsCard({ stats, loading, user }: StorageStatsCardProps) {
                 <span className="stats-title">Storage Status</span>
             </div>
             <div className="stats-body">
-                {loading ? (
+                {t_loading ? (
                     <div className="admin-center-pad">
                         <Loader2 size={24} className="drive-spin text-muted-foreground" />
                     </div>
-                ) : stats ? (
+                ) : t_stats ? (
                     <>
                         <StorageStatRow
                             label="Data Volume"
-                            value={formatBytes(stats.total_compressed_bytes)}
-                            usedBytes={stats.total_compressed_bytes}
-                            limitBytes={stats.storage_limit}
-                            subLeft={`RAW: ${formatBytes(stats.total_original_bytes)}`}
-                            subRight={`QUOTA: ${stats.storage_limit ? formatBytes(stats.storage_limit) : "INF"}`}
-                            warning={storageWarning}
+                            value={formatBytes(t_stats.total_compressed_bytes)}
+                            usedBytes={t_stats.total_compressed_bytes}
+                            limitBytes={t_stats.storage_limit}
+                            subLeft={`RAW: ${formatBytes(t_stats.total_original_bytes)}`}
+                            subRight={`QUOTA: ${t_stats.storage_limit ? formatBytes(t_stats.storage_limit) : "INF"}`}
+                            warning={storage_warning}
                         />
 
-                        {compressionSavings > 0 && (
+                        {compression_savings > 0 && (
                             <div className="stats-banner">
                                 <Zap size={14} className="text-primary" />
-                                <span className="stats-banner-text">-{compressionSavings}% STORAGE REDUCTION (ZSTD)</span>
+                                <span className="stats-banner-text">-{compression_savings}% STORAGE REDUCTION (ZSTD)</span>
                             </div>
                         )}
 
                         <div className="stats-divider">
                             <StorageStatRow
                                 label="Object Registry"
-                                value={String(user.total_entry_count ?? stats.file_count)}
-                                usedBytes={user.total_entry_count ?? stats.file_count}
-                                limitBytes={user.entry_count_limit}
-                                subLeft={`REG: ${user.total_entry_count ?? stats.file_count}`}
-                                subRight={`LIMIT: ${user.entry_count_limit ?? "INF"}`}
+                                value={String(t_user.total_entry_count ?? t_stats.file_count)}
+                                usedBytes={t_user.total_entry_count ?? t_stats.file_count}
+                                limitBytes={t_user.entry_count_limit}
+                                subLeft={`REG: ${t_user.total_entry_count ?? t_stats.file_count}`}
+                                subRight={`LIMIT: ${t_user.entry_count_limit ?? "INF"}`}
                             />
                         </div>
                     </>
@@ -311,24 +323,24 @@ interface ProfileFormProps {
     onSubmit: (e: React.FormEvent) => void;
 }
 
-function ProfileForm({ fields, loading, onChange, onSubmit }: ProfileFormProps) {
+function ProfileForm({ fields: t_fields, loading: t_loading, onChange: t_on_change, onSubmit: t_on_submit }: ProfileFormProps) {
     return (
         <div className="reg-card profile-config-widget">
             <div className="reg-header">
                 <User size={18} className="text-primary" />
                 <h3 className="reg-title">Profile Configuration</h3>
             </div>
-            <form onSubmit={onSubmit} className="reg-form">
+            <form onSubmit={t_on_submit} className="reg-form">
                 <div className="reg-input-group">
                     <div className="credential-field">
                         <label>First Name</label>
                         <input
                             name="first_name"
-                            value={fields.first_name}
-                            onChange={onChange}
+                            value={t_fields.first_name}
+                            onChange={t_on_change}
                             className="input-desktop"
                             placeholder="GIVEN NAME"
-                            disabled={loading}
+                            disabled={t_loading}
                             required
                         />
                     </div>
@@ -336,11 +348,11 @@ function ProfileForm({ fields, loading, onChange, onSubmit }: ProfileFormProps) 
                         <label>Family Name</label>
                         <input
                             name="family_name"
-                            value={fields.family_name}
-                            onChange={onChange}
+                            value={t_fields.family_name}
+                            onChange={t_on_change}
                             className="input-desktop"
                             placeholder="SURNAME"
-                            disabled={loading}
+                            disabled={t_loading}
                             required
                         />
                     </div>
@@ -353,17 +365,17 @@ function ProfileForm({ fields, loading, onChange, onSubmit }: ProfileFormProps) 
                         <input
                             name="phone_number"
                             className="input-desktop credential-input-padded"
-                            value={fields.phone_number}
-                            onChange={onChange}
+                            value={t_fields.phone_number}
+                            onChange={t_on_change}
                             placeholder="+CC 000 000 000"
-                            disabled={loading}
+                            disabled={t_loading}
                         />
                     </div>
                 </div>
 
                 <div className="admin-actions-right admin-mt-1">
-                    <button type="submit" className="btn-desktop-primary btn-desktop--wide" disabled={loading}>
-                        {loading ? "PROCESSING..." : "COMMIT CHANGES"}
+                    <button type="submit" className="btn-desktop-primary btn-desktop--wide" disabled={t_loading}>
+                        {t_loading ? "PROCESSING..." : "COMMIT CHANGES"}
                     </button>
                 </div>
             </form>
@@ -378,7 +390,7 @@ interface PasswordFormProps {
     onSubmit: (e: React.FormEvent) => void;
 }
 
-function PasswordForm({ fields, loading, onChange, onSubmit }: PasswordFormProps) {
+function PasswordForm({ fields: t_fields, loading: t_loading, onChange: t_on_change, onSubmit: t_on_submit }: PasswordFormProps) {
     return (
         <div className="reg-card profile-security-widget">
             <div className="reg-header flex items-center justify-between gap-2">
@@ -388,18 +400,18 @@ function PasswordForm({ fields, loading, onChange, onSubmit }: PasswordFormProps
                 </div>
                 <HelpLink topic="userProfile" label="Account guide" compact={false} />
             </div>
-            <form onSubmit={onSubmit} className="reg-form">
+            <form onSubmit={t_on_submit} className="reg-form">
                 <div className="credential-field credential-field--narrow">
                     <label>Current Password</label>
                     <input
                         name="old_password"
                         type="password"
                         autoComplete="current-password"
-                        value={fields.old_password}
-                        onChange={onChange}
+                        value={t_fields.old_password}
+                        onChange={t_on_change}
                         className="input-desktop"
                         placeholder="••••••••"
-                        disabled={loading}
+                        disabled={t_loading}
                         required
                     />
                 </div>
@@ -411,11 +423,11 @@ function PasswordForm({ fields, loading, onChange, onSubmit }: PasswordFormProps
                             name="new_password"
                             type="password"
                             autoComplete="new-password"
-                            value={fields.new_password}
-                            onChange={onChange}
+                            value={t_fields.new_password}
+                            onChange={t_on_change}
                             className="input-desktop"
                             placeholder="••••••••"
-                            disabled={loading}
+                            disabled={t_loading}
                             required
                         />
                     </div>
@@ -425,19 +437,19 @@ function PasswordForm({ fields, loading, onChange, onSubmit }: PasswordFormProps
                             name="confirm_password"
                             type="password"
                             autoComplete="new-password"
-                            value={fields.confirm_password}
-                            onChange={onChange}
+                            value={t_fields.confirm_password}
+                            onChange={t_on_change}
                             className="input-desktop"
                             placeholder="••••••••"
-                            disabled={loading}
+                            disabled={t_loading}
                             required
                         />
                     </div>
                 </div>
 
                 <div className="admin-actions-right admin-mt-1">
-                    <button type="submit" className="btn-desktop-secondary btn-desktop--wide" disabled={loading}>
-                        {loading ? "UPDATING..." : "ROTATE PASSWORD"}
+                    <button type="submit" className="btn-desktop-secondary btn-desktop--wide" disabled={t_loading}>
+                        {t_loading ? "UPDATING..." : "ROTATE PASSWORD"}
                     </button>
                 </div>
             </form>
@@ -461,14 +473,14 @@ function SecurityAlert() {
 
 export default function ProfilePage() {
     const { user, login, logout } = useAuth();
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const navigate = useNavigate();
 
-    const isAdmin = typeof user?.role === "string" ? user.role === "admin" : user?.role?.name === "admin";
+    const is_admin = typeof user?.role === "string" ? user.role === "admin" : user?.role?.name === "admin";
 
-    const { stats, loading: statsLoading } = useStorageStats(user?.id);
-    const profile = useProfileForm(user, login, showEvent);
-    const password = usePasswordForm(logout, showEvent, navigate);
+    const { stats, loading: stats_loading } = useStorageStats(user?.id);
+    const profile = useProfileForm(user, login, show_event);
+    const password = usePasswordForm(logout, show_event, navigate);
 
     if (!user) return null;
 
@@ -480,8 +492,8 @@ export default function ProfilePage() {
                 transition={{ duration: 0.3 }}
                 className="profile-layout"
             >
-                <UserInfoCard user={user} isAdmin={isAdmin} />
-                <StorageStatsCard stats={stats} loading={statsLoading} user={user} />
+                <UserInfoCard user={user} isAdmin={is_admin} />
+                <StorageStatsCard stats={stats} loading={stats_loading} user={user} />
                 <ProfileForm
                     fields={profile.fields}
                     loading={profile.loading}

@@ -1,0 +1,94 @@
+/* Unlayered, so it wins over the layered legacy rules. Uses existing theme tokens only. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -2px;
+}
+.desktop-content table {
+    font-variant-numeric: tabular-nums;
+}
+.desktop-content tbody tr:hover {
+    background: hsl(var(--primary) / 0.08);
+}
+.topbar-link.active {
+    box-shadow: inset 0 -3px 0 hsl(var(--primary));
+}
+.page-header-line {
+    height: 2px;
+    background: linear-gradient(90deg, hsl(var(--primary)) 48px, hsl(var(--border)) 48px);
+}
+::selection {
+    background: hsl(var(--primary) / 0.3);
+}
+
+.palette-trigger {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid hsl(var(--border));
+    background: hsl(var(--card));
+    color: hsl(var(--muted-foreground));
+    cursor: pointer;
+}
+.palette-trigger kbd {
+    font: inherit;
+    font-size: 11px;
+}
+.palette {
+    width: min(440px, 92vw);
+    margin: 12vh auto auto;
+    padding: 0;
+    border: 1px solid hsl(var(--border));
+    border-top: 3px solid hsl(var(--primary));
+    background: hsl(var(--popover));
+    color: hsl(var(--popover-foreground));
+}
+.palette::backdrop {
+    background: rgb(0 0 0 / 0.45);
+}
+.palette input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px;
+    border: 0;
+    border-bottom: 1px solid hsl(var(--border));
+    background: transparent;
+    color: inherit;
+}
+.palette > button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.palette > button:hover,
+.palette > button[aria-selected="true"] {
+    background: hsl(var(--primary) / 0.14);
+}
+.palette p {
+    margin: 0;
+    padding: 12px;
+    color: hsl(var(--muted-foreground));
+}
+
+@media (max-width: 640px) {
+    .palette-trigger kbd {
+        display: none;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}

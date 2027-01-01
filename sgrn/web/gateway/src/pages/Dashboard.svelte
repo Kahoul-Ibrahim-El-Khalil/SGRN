@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import PredictionSummary from "../components/PredictionSummary.svelte";
   import ReplayControl from "../components/ReplayControl.svelte";
   import {
     liveTelemetryValues,
@@ -58,6 +59,35 @@
 
   // Collapsible sections for Schema Registry
   let expanded_reg_groups: Set<string> = new Set<string>();
+
+  // Remember the view between reloads (storage may be unavailable).
+  const VIEW_KEY = "sgrn.dashboard.view";
+  try {
+    const saved = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}");
+    if (saved.tab === "registry") active_tab = "registry";
+    show_only_subscribed = saved.subscribedOnly === true;
+  } catch {}
+  $: saveView(active_tab, show_only_subscribed);
+  function saveView(tab: string, subscribedOnly: boolean) {
+    try {
+      localStorage.setItem(VIEW_KEY, JSON.stringify({ tab, subscribedOnly }));
+    } catch {}
+  }
+
+  // "/" focuses the filter, Escape clears it.
+  function onShortcut(e: KeyboardEvent) {
+    const box = document.querySelector<HTMLInputElement>(".search-box");
+    const target = e.target as HTMLElement;
+    const typing = target.matches("input, textarea, select, [contenteditable]");
+    if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      box?.focus();
+    } else if (e.key === "Escape" && target === box) {
+      if (active_tab === "process") search_query = "";
+      else registry_search_query = "";
+      box?.blur();
+    }
+  }
 
   onMount(async () => {
     is_prediction_gateway =
@@ -299,6 +329,8 @@
   // Filter Tags for Schema Registry search
 </script>
 
+<svelte:window on:keydown={onShortcut} />
+
 <div class="dashboard-wrap">
   <!-- Runtime replay pacing (visible only on sgrn_replay gateways; 404 hides it) -->
   <ReplayControl />
@@ -354,7 +386,7 @@
         </button>
         <input
           class="search-box"
-          placeholder="Filter by block or path…"
+          placeholder="Filter by block or path ( / )"
           bind:value={search_query}
         />
         <span class="update-count">Updates: {update_count}</span>
@@ -363,7 +395,7 @@
       <div class="tab-right">
         <input
           class="search-box"
-          placeholder="Filter schema (UDT, DB, Tag)…"
+          placeholder="Filter schema: UDT, DB, tag ( / )"
           bind:value={registry_search_query}
         />
       </div>
@@ -371,20 +403,7 @@
   </div>
 
   {#if is_prediction_gateway && active_tab === "process"}
-    <section class="prediction-summary" aria-live="polite">
-      <div class="prediction-heading">
-        <strong>Predicted outlet dew point</strong>
-        <span class:prediction-ready={has_model_prediction}>
-          {has_model_prediction ? "Live" : "Waiting"}
-        </span>
-      </div>
-      <div class="prediction-values">
-        <div class="prediction-value">
-          <span>H-step predicted outlet dew point</span>
-          <strong>{model_prediction_text}</strong>
-        </div>
-      </div>
-    </section>
+    <PredictionSummary {has_model_prediction} {model_prediction_text} />
   {/if}
 
   <!-- Process Image tab -->
@@ -400,7 +419,12 @@
           <span>Initializing Registry…</span>
         </div>
       {:else if registry_error}
-        <div class="state-center error">⚠️ {registry_error}</div>
+        <div class="state-center error">
+          ⚠️ Couldn’t load the registry: {registry_error}
+          <button class="dash-btn" on:click={() => location.reload()}
+            >Reload</button
+          >
+        </div>
       {:else if !tree_nodes.length}
         <div class="state-center">No databases in registry response.</div>
       {:else}

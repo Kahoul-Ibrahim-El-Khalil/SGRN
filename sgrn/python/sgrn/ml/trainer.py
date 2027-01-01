@@ -23,11 +23,11 @@ class AutoMLTrainer:
             from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier, IsolationForest
             from sklearn.linear_model import Ridge, LogisticRegression
             from sklearn.metrics import mean_squared_error, r2_score, f1_score
-        except ImportError:
-            raise ImportError("scikit-learn is required for AutoMLTrainer. Install with: pip install scikit-learn")
+        except ImportError as err:
+            raise ImportError("scikit-learn is required for AutoMLTrainer. Install with: pip install scikit-learn") from err
 
-        X, y = self.reader.loadNumpy(target_column=target_feature)
-        X = np.nan_to_num(X, nan=0.0)
+        x, y = self.reader.loadNumpy(target_column=target_feature)
+        x = np.nan_to_num(x, nan=0.0)
 
         best_model_name = ""
         best_score = -float("inf")
@@ -35,7 +35,7 @@ class AutoMLTrainer:
 
         if task == "regression":
             y = np.nan_to_num(y, nan=0.0)
-            X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=0.2, random_state=42)
+            x_train, x_val, y_train, y_val = train_test_split(x, y, test_size=0.2, random_state=42)
 
             candidates = {
                 "Ridge": Ridge(),
@@ -43,8 +43,8 @@ class AutoMLTrainer:
             }
 
             for name, model in candidates.items():
-                model.fit(X_train, y_train)
-                preds = model.predict(X_val)
+                model.fit(x_train, y_train)
+                preds = model.predict(x_val)
                 score = r2_score(y_val, preds)
                 print(f"[AutoMLTrainer] Candidate '{name}' R2 score: {score:.4f}")
                 if score > best_score:
@@ -53,15 +53,15 @@ class AutoMLTrainer:
                     best_model = model
 
         elif task == "classification":
-            X_train, X_val, y_train, y_val = train_test_split(X, y, test_size=0.2, random_state=42)
+            x_train, x_val, y_train, y_val = train_test_split(x, y, test_size=0.2, random_state=42)
             candidates = {
                 "LogisticRegression": LogisticRegression(max_iter=500),
                 "RandomForestClassifier": RandomForestClassifier(n_estimators=50, random_state=42),
             }
 
             for name, model in candidates.items():
-                model.fit(X_train, y_train)
-                preds = model.predict(X_val)
+                model.fit(x_train, y_train)
+                preds = model.predict(x_val)
                 score = f1_score(y_val, preds, average="macro")
                 print(f"[AutoMLTrainer] Candidate '{name}' Macro F1 score: {score:.4f}")
                 if score > best_score:
@@ -71,7 +71,7 @@ class AutoMLTrainer:
 
         elif task == "anomaly":
             model = IsolationForest(contamination=0.05, random_state=42)
-            model.fit(X)
+            model.fit(x)
             best_model_name = "IsolationForest"
             best_score = 1.0
             best_model = model
@@ -81,7 +81,7 @@ class AutoMLTrainer:
             "metric_score": float(best_score),
             "task": task,
             "target_feature": target_feature,
-            "num_features": X.shape[1],
+            "num_features": x.shape[1],
         }
 
         # Save metadata summary locally

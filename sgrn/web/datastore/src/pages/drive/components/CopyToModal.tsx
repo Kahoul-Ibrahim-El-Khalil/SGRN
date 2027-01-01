@@ -10,86 +10,92 @@ interface CopyToModalProps {
     onConfirm: (opts: { targetDomain?: string; newName?: string }) => Promise<void>;
 }
 
-export const CopyToModal: React.FC<CopyToModalProps> = ({ isOpen, itemCount, defaultName, onClose, onConfirm }) => {
-    const [targetType, setTargetType] = useState<"personal" | "domain">("personal");
-    const [targetDomain, setTargetDomain] = useState("");
-    const [newName, setNewName] = useState(defaultName || "");
+export const CopyToModal: React.FC<CopyToModalProps> = ({
+    isOpen: t_is_open,
+    itemCount: t_item_count,
+    defaultName: t_default_name,
+    onClose: t_on_close,
+    onConfirm: t_on_confirm,
+}) => {
+    const [target_type, setTargetType] = useState<"personal" | "domain">("personal");
+    const [target_domain, setTargetDomain] = useState("");
+    const [new_name, setNewName] = useState(t_default_name || "");
     const [domains, setDomains] = useState<string[]>([]);
     const [loading, setLoading] = useState(false);
 
     useEffect(() => {
-        if (!isOpen) return;
-        setNewName(defaultName || "");
+        if (!t_is_open) return;
+        setNewName(t_default_name || "");
         authenticatedFetch("/api/v1/domains")
-            .then((r) => (r.ok ? readBody<Array<{ name?: string }>>(r) : []))
-            .then((rows) => {
-                if (Array.isArray(rows)) {
-                    const names = rows.map((d) => String(d.name || "")).filter(Boolean);
+            .then((t_r) => (t_r.ok ? readBody<Array<{ name?: string }>>(t_r) : []))
+            .then((t_rows) => {
+                if (Array.isArray(t_rows)) {
+                    const names = t_rows.map((t_d) => String(t_d.name || "")).filter(Boolean);
                     setDomains(names);
-                    if (names.length > 0 && !targetDomain) setTargetDomain(names[0]);
+                    if (names.length > 0 && !target_domain) setTargetDomain(names[0]);
                 }
             })
             .catch(() => {});
-    }, [isOpen, defaultName, targetDomain]);
+    }, [t_is_open, t_default_name, target_domain]);
 
-    if (!isOpen) return null;
+    if (!t_is_open) return null;
 
     const handleSubmit = async () => {
         if (loading) return;
-        if (targetType === "domain" && !targetDomain.trim()) return;
+        if (target_type === "domain" && !target_domain.trim()) return;
         setLoading(true);
         try {
-            await onConfirm({
-                targetDomain: targetType === "domain" ? targetDomain.trim() : undefined,
-                newName: itemCount === 1 && newName.trim() ? newName.trim() : undefined,
+            await t_on_confirm({
+                targetDomain: target_type === "domain" ? target_domain.trim() : undefined,
+                newName: t_item_count === 1 && new_name.trim() ? new_name.trim() : undefined,
             });
-            onClose();
+            t_on_close();
         } finally {
             setLoading(false);
         }
     };
 
     return (
-        <div className="rename-modal-overlay" onClick={onClose}>
-            <div className="rename-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="rename-modal-overlay" onClick={t_on_close}>
+            <div className="rename-modal" onClick={(t_e) => t_e.stopPropagation()}>
                 <div className="rename-modal-header">
                     <div className="rename-modal-icon">
                         <Copy size={20} />
                     </div>
                     <h2 className="rename-modal-title">
-                        Copy {itemCount} item{itemCount === 1 ? "" : "s"} to…
+                        Copy {t_item_count} item{t_item_count === 1 ? "" : "s"} to…
                     </h2>
                 </div>
 
                 <div className="flex flex-col gap-3">
                     <select
                         className="rename-modal-input"
-                        value={targetType}
-                        onChange={(e) => setTargetType(e.target.value as "personal" | "domain")}
+                        value={target_type}
+                        onChange={(t_e) => setTargetType(t_e.target.value as "personal" | "domain")}
                     >
                         <option value="personal">Personal Root</option>
                         <option value="domain">Domain Namespace</option>
                     </select>
 
-                    {targetType === "domain" && (
-                        <select className="rename-modal-input" value={targetDomain} onChange={(e) => setTargetDomain(e.target.value)}>
+                    {target_type === "domain" && (
+                        <select className="rename-modal-input" value={target_domain} onChange={(t_e) => setTargetDomain(t_e.target.value)}>
                             {domains.length === 0 ? (
                                 <option value="">No domains available</option>
                             ) : (
-                                domains.map((d) => (
-                                    <option key={d} value={d}>
-                                        @{d}
+                                domains.map((t_d) => (
+                                    <option key={t_d} value={t_d}>
+                                        @{t_d}
                                     </option>
                                 ))
                             )}
                         </select>
                     )}
 
-                    {itemCount === 1 && (
+                    {t_item_count === 1 && (
                         <input
                             type="text"
-                            value={newName}
-                            onChange={(e) => setNewName(e.target.value)}
+                            value={new_name}
+                            onChange={(t_e) => setNewName(t_e.target.value)}
                             className="rename-modal-input"
                             placeholder="Optional new name"
                         />
@@ -97,13 +103,13 @@ export const CopyToModal: React.FC<CopyToModalProps> = ({ isOpen, itemCount, def
                 </div>
 
                 <div className="rename-modal-actions">
-                    <button type="button" onClick={onClose} disabled={loading} className="rename-modal-btn">
+                    <button type="button" onClick={t_on_close} disabled={loading} className="rename-modal-btn">
                         Cancel
                     </button>
                     <button
                         type="button"
                         onClick={handleSubmit}
-                        disabled={loading || (targetType === "domain" && !targetDomain)}
+                        disabled={loading || (target_type === "domain" && !target_domain)}
                         className="rename-modal-btn rename-modal-btn-primary"
                     >
                         {loading ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}

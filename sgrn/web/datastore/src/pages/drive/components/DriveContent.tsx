@@ -30,64 +30,68 @@ interface DriveContentProps {
 }
 
 export function DriveContent({
-    listing,
-    viewMode,
-    currentPage,
-    debouncedSearch,
-    sortBy,
-    sortOrder,
-    onSort,
-    isSelected,
-    onToggleSelect,
-    onFolderClick,
-    onFolderDownload,
-    onFileClick,
-    onDownloadDecompressed,
-    onPreview,
-    onDelete,
-    onRename,
-    onInfo,
-    onPageChange,
-    onMoveItems,
-    onUploadNewVersion,
-    onIndexFile,
+    listing: t_listing,
+    viewMode: t_view_mode,
+    currentPage: t_current_page,
+    debouncedSearch: t_debounced_search,
+    sortBy: t_sort_by,
+    sortOrder: t_sort_order,
+    onSort: t_on_sort,
+    isSelected: t_is_selected,
+    onToggleSelect: t_on_toggle_select,
+    onFolderClick: t_on_folder_click,
+    onFolderDownload: t_on_folder_download,
+    onFileClick: t_on_file_click,
+    onDownloadDecompressed: t_on_download_decompressed,
+    onPreview: t_on_preview,
+    onDelete: t_on_delete,
+    onRename: t_on_rename,
+    onInfo: t_on_info,
+    onPageChange: t_on_page_change,
+    onMoveItems: t_on_move_items,
+    onUploadNewVersion: t_on_upload_new_version,
+    onIndexFile: t_on_index_file,
 }: DriveContentProps) {
-    const canWrite = listing.capabilities?.can_write !== false;
-    const canDelete = listing.capabilities?.can_delete !== false;
-    const sharedProps = {
-        folders: listing.folders,
-        files: listing.files,
-        onFolderClick,
-        onFolderDownload,
-        onFileClick,
-        onDownloadDecompressed,
-        onPreview,
-        onDelete: canDelete ? onDelete : undefined,
-        onRename: canWrite ? onRename : undefined,
-        onInfo,
-        isSelected,
-        onToggleSelection: onToggleSelect,
-        onMoveItems: canWrite ? onMoveItems : undefined,
-        searchQuery: debouncedSearch,
-        sortBy,
-        sortOrder,
-        onSort,
+    const canWrite = t_listing.capabilities?.can_write !== false;
+    const canDelete = t_listing.capabilities?.can_delete !== false;
+    const shared_props = {
+        folders: t_listing.folders,
+        files: t_listing.files,
+        onFolderClick: t_on_folder_click,
+        onFolderDownload: t_on_folder_download,
+        onFileClick: t_on_file_click,
+        onDownloadDecompressed: t_on_download_decompressed,
+        onPreview: t_on_preview,
+        onDelete: canDelete ? t_on_delete : undefined,
+        onRename: canWrite ? t_on_rename : undefined,
+        onInfo: t_on_info,
+        isSelected: t_is_selected,
+        onToggleSelection: t_on_toggle_select,
+        onMoveItems: canWrite ? t_on_move_items : undefined,
+        searchQuery: t_debounced_search,
+        sortBy: t_sort_by,
+        sortOrder: t_sort_order,
+        onSort: t_on_sort,
     };
 
     return (
         <>
-            {viewMode === "grid" ? (
-                <FileGrid {...sharedProps} onUploadNewVersion={canWrite ? onUploadNewVersion : undefined} onIndexFile={onIndexFile} />
+            {t_view_mode === "grid" ? (
+                <FileGrid
+                    {...shared_props}
+                    onUploadNewVersion={canWrite ? t_on_upload_new_version : undefined}
+                    onIndexFile={t_on_index_file}
+                />
             ) : (
-                <FileList {...sharedProps} onIndexFile={onIndexFile} />
+                <FileList {...shared_props} onIndexFile={t_on_index_file} />
             )}
 
-            {listing.total_pages > 1 && (
+            {t_listing.total_pages > 1 && (
                 <PaginationControls
-                    currentPage={currentPage}
-                    totalPages={listing.total_pages}
-                    onPrev={() => onPageChange(Math.max(1, currentPage - 1))}
-                    onNext={() => onPageChange(Math.min(listing.total_pages, currentPage + 1))}
+                    currentPage={t_current_page}
+                    totalPages={t_listing.total_pages}
+                    onPrev={() => t_on_page_change(Math.max(1, t_current_page - 1))}
+                    onNext={() => t_on_page_change(Math.min(t_listing.total_pages, t_current_page + 1))}
                 />
             )}
         </>

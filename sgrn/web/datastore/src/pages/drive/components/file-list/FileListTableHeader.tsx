@@ -10,26 +10,32 @@ interface SortHeaderProps {
     onSort?: (key: DriveSortKey) => void;
 }
 
-function SortHeader({ label, sortKey, activeSortKey, sortOrder, onSort }: SortHeaderProps): ReactElement {
-    const active = activeSortKey === sortKey;
+function SortHeader({
+    label: t_label,
+    sortKey: t_sort_key,
+    activeSortKey: t_active_sort_key,
+    sortOrder: t_sort_order,
+    onSort: t_on_sort,
+}: SortHeaderProps): ReactElement {
+    const active = t_active_sort_key === t_sort_key;
 
     return (
-        <th aria-sort={active ? (sortOrder === "asc" ? "ascending" : "descending") : "none"}>
-            {onSort ? (
+        <th aria-sort={active ? (t_sort_order === "asc" ? "ascending" : "descending") : "none"}>
+            {t_on_sort ? (
                 <button
                     type="button"
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        onSort(sortKey);
+                    onClick={(t_event) => {
+                        t_event.stopPropagation();
+                        t_on_sort(t_sort_key);
                     }}
                     className={`drive-list-head-btn${active ? " drive-list-head-btn--active" : ""}`}
-                    aria-label={`Sort by ${label}${active ? (sortOrder === "asc" ? ", currently ascending" : ", currently descending") : ""}`}
+                    aria-label={`Sort by ${t_label}${active ? (t_sort_order === "asc" ? ", currently ascending" : ", currently descending") : ""}`}
                 >
-                    <span>{label}</span>
-                    {active && (sortOrder === "asc" ? <ArrowUp size={10} /> : <ArrowDown size={10} />)}
+                    <span>{t_label}</span>
+                    {active && (t_sort_order === "asc" ? <ArrowUp size={10} /> : <ArrowDown size={10} />)}
                 </button>
             ) : (
-                label
+                t_label
             )}
         </th>
     );
@@ -41,16 +47,16 @@ interface FileListTableHeaderProps {
     onSort?: (key: DriveSortKey) => void;
 }
 
-export function FileListTableHeader({ sortBy, sortOrder, onSort }: FileListTableHeaderProps) {
+export function FileListTableHeader({ sortBy: t_sort_by, sortOrder: t_sort_order, onSort: t_on_sort }: FileListTableHeaderProps) {
     return (
         <thead>
             <tr>
                 <th aria-label="Selection" />
                 <th aria-label="Type icon" />
-                <SortHeader label="Name" sortKey="name" activeSortKey={sortBy} sortOrder={sortOrder} onSort={onSort} />
+                <SortHeader label="Name" sortKey="name" activeSortKey={t_sort_by} sortOrder={t_sort_order} onSort={t_on_sort} />
                 <th>Type</th>
-                <SortHeader label="Size" sortKey="size" activeSortKey={sortBy} sortOrder={sortOrder} onSort={onSort} />
-                <SortHeader label="Modified" sortKey="modified" activeSortKey={sortBy} sortOrder={sortOrder} onSort={onSort} />
+                <SortHeader label="Size" sortKey="size" activeSortKey={t_sort_by} sortOrder={t_sort_order} onSort={t_on_sort} />
+                <SortHeader label="Modified" sortKey="modified" activeSortKey={t_sort_by} sortOrder={t_sort_order} onSort={t_on_sort} />
                 <th aria-label="Actions" />
             </tr>
         </thead>

@@ -149,11 +149,11 @@ export async function downloadFileVersion(
 
         const blob = await response.blob();
         const dot = t_name.lastIndexOf(".");
-        const versionedName = dot > 0 ? `${t_name.slice(0, dot)}.v${t_version_no}${t_name.slice(dot)}` : `${t_name}.v${t_version_no}`;
+        const versioned_name = dot > 0 ? `${t_name.slice(0, dot)}.v${t_version_no}${t_name.slice(dot)}` : `${t_name}.v${t_version_no}`;
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement("a");
         anchor.href = url;
-        anchor.download = versionedName;
+        anchor.download = versioned_name;
         document.body.appendChild(anchor);
         anchor.click();
         document.body.removeChild(anchor);
@@ -222,12 +222,12 @@ export async function pruneFileVersions(
 }
 
 function getParentDirectoryPath(t_file: Pick<DriveFile, "path" | "name">): string | null {
-    const normalizedPath = t_file.path.replace(/\/+$/, "");
-    const separator = normalizedPath.lastIndexOf("/");
-    const basename = normalizedPath.slice(separator + 1);
-    if (!normalizedPath || basename !== t_file.name) return null;
+    const normalized_path = t_file.path.replace(/\/+$/, "");
+    const separator = normalized_path.lastIndexOf("/");
+    const basename = normalized_path.slice(separator + 1);
+    if (!normalized_path || basename !== t_file.name) return null;
     if (separator <= 0) return "/";
-    return normalizedPath.slice(0, separator);
+    return normalized_path.slice(0, separator);
 }
 
 /**
@@ -243,8 +243,8 @@ export async function uploadDriveFileVersion(
     t_on_progress?: (percent: number) => void,
     t_encrypt: boolean = false,
 ): Promise<SgrnResult<DriveVersionUploadReceipt>> {
-    const directoryPath = getParentDirectoryPath(t_existing_file);
-    if (!directoryPath) {
+    const directory_path = getParentDirectoryPath(t_existing_file);
+    if (!directory_path) {
         return { error: "Cannot determine the existing file's parent directory; no upload was started.", scope: ErrorScope.Unknown };
     }
 
@@ -266,7 +266,7 @@ export async function uploadDriveFileVersion(
         // Preserve the existing file's encryption by default. The global toggle
         // can opt into encryption, but should not silently downgrade an
         // encrypted logical file to plaintext.
-        const encryptReplacement = t_encrypt || t_existing_file.is_encrypted;
+        const encrypt_replacement = t_encrypt || t_existing_file.is_encrypted;
 
         // The selected bytes replace the content, not the logical file name.
         const replacement = new File([t_replacement_file], t_existing_file.name, {
@@ -278,14 +278,14 @@ export async function uploadDriveFileVersion(
         // governed by the datastore's versioning configuration and upload path;
         // /storage/info exposes size, encryption support and whether versioning is enabled.
         // The server remains authoritative for scope and policy enforcement.
-        const useResumable = replacement.size >= 5 * 1024 * 1024 || encryptReplacement || t_scope === "domains";
-        if (useResumable) {
+        const use_resumable = replacement.size >= 5 * 1024 * 1024 || encrypt_replacement || t_scope === "domains";
+        if (use_resumable) {
             const result = await uploadResumableDriveFile(
-                directoryPath,
+                directory_path,
                 replacement,
                 t_scope,
-                (progress) => t_on_progress?.(progress.percent),
-                encryptReplacement,
+                (t_progress) => t_on_progress?.(t_progress.percent),
+                encrypt_replacement,
             );
             if ("error" in result) {
                 return {
@@ -296,7 +296,7 @@ export async function uploadDriveFileVersion(
             return { data: { is_encrypted: result.data?.is_encrypted } };
         }
 
-        return await uploadDriveFile(directoryPath, replacement, t_scope, t_on_progress);
+        return await uploadDriveFile(directory_path, replacement, t_scope, t_on_progress);
     } catch (error) {
         return networkError("Version upload failed", error);
     }

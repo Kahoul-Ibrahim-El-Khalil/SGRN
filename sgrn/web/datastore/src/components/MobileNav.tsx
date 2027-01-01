@@ -7,29 +7,29 @@ export const MobileNav = () => {
     const location = useLocation();
     const { user } = useAuth();
 
-    const isAdmin = user
+    const is_admin = user
         ? user.is_platform_admin === true ||
           (user.admin_level ?? 0) >= 2 ||
           (typeof user.role === "string" ? user.role === "admin" : user.role?.name === "admin")
         : false;
-    const visibleItems = APP_NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
+    const visible_items = APP_NAV_ITEMS.filter((t_item) => !t_item.adminOnly || is_admin);
 
     return (
         <nav className="mobile-nav" aria-label="Main navigation">
-            {visibleItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = location.pathname === item.path;
+            {visible_items.map((t_item) => {
+                const Icon = t_item.icon;
+                const is_active = location.pathname === t_item.path;
 
                 return (
                     <button
-                        key={item.path}
+                        key={t_item.path}
                         type="button"
-                        onClick={() => navigate(item.path)}
-                        className={`mobile-nav-link ${isActive ? "active" : ""}`}
-                        aria-current={isActive ? "page" : undefined}
+                        onClick={() => navigate(t_item.path)}
+                        className={`mobile-nav-link ${is_active ? "active" : ""}`}
+                        aria-current={is_active ? "page" : undefined}
                     >
-                        <Icon size={20} strokeWidth={isActive ? 2.25 : 2} />
-                        <span>{item.label}</span>
+                        <Icon size={20} strokeWidth={is_active ? 2.25 : 2} />
+                        <span>{t_item.label}</span>
                     </button>
                 );
             })}

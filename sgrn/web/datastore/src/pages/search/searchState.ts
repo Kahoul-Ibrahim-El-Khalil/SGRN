@@ -108,89 +108,89 @@ export function createInitialSearchState(): SearchState {
     };
 }
 
-function fallbackModeIfNeeded(filters: SearchFilters, semanticEnabled: boolean): SearchFilters {
-    if (!semanticEnabled && (filters.mode === "semantic" || filters.mode === "hybrid")) {
-        return { ...filters, mode: "fts", offset: 0 };
+function fallbackModeIfNeeded(t_filters: SearchFilters, t_semantic_enabled: boolean): SearchFilters {
+    if (!t_semantic_enabled && (t_filters.mode === "semantic" || t_filters.mode === "hybrid")) {
+        return { ...t_filters, mode: "fts", offset: 0 };
     }
-    return filters;
+    return t_filters;
 }
 
-export function searchReducer(state: SearchState, action: SearchAction): SearchState {
-    switch (action.type) {
+export function searchReducer(t_state: SearchState, t_action: SearchAction): SearchState {
+    switch (t_action.type) {
         case "filters/patch":
-            return { ...state, filters: { ...state.filters, ...action.patch } };
+            return { ...t_state, filters: { ...t_state.filters, ...t_action.patch } };
         case "filters/togglePanel":
-            return { ...state, showFilters: !state.showFilters };
+            return { ...t_state, showFilters: !t_state.showFilters };
 
         case "search/start":
             return {
-                ...state,
-                results: { ...state.results, searching: true },
-                exportState: action.clearSelection ? { ...state.exportState, selected: new Map() } : state.exportState,
+                ...t_state,
+                results: { ...t_state.results, searching: true },
+                exportState: t_action.clearSelection ? { ...t_state.exportState, selected: new Map() } : t_state.exportState,
             };
         case "search/success":
             return {
-                ...state,
+                ...t_state,
                 results: {
-                    ...state.results,
-                    hits: action.hits,
-                    totalHits: action.totalHits,
+                    ...t_state.results,
+                    hits: t_action.hits,
+                    totalHits: t_action.totalHits,
                     hasSearched: true,
                 },
             };
         case "search/finish":
-            return { ...state, results: { ...state.results, searching: false } };
+            return { ...t_state, results: { ...t_state.results, searching: false } };
 
         case "indexing/counts":
-            return { ...state, indexing: { ...state.indexing, counts: action.counts } };
+            return { ...t_state, indexing: { ...t_state.indexing, counts: t_action.counts } };
         case "indexing/semanticAvailable":
             return {
-                ...state,
-                indexing: { ...state.indexing, semanticAvailable: action.enabled },
-                filters: fallbackModeIfNeeded(state.filters, action.enabled),
+                ...t_state,
+                indexing: { ...t_state.indexing, semanticAvailable: t_action.enabled },
+                filters: fallbackModeIfNeeded(t_state.filters, t_action.enabled),
             };
         case "indexing/busy":
-            return { ...state, indexing: { ...state.indexing, busyIndex: action.busy } };
+            return { ...t_state, indexing: { ...t_state.indexing, busyIndex: t_action.busy } };
         case "indexing/file":
-            return { ...state, indexing: { ...state.indexing, indexingFile: action.fileId } };
+            return { ...t_state, indexing: { ...t_state.indexing, indexingFile: t_action.fileId } };
 
         case "preview/loading":
-            return { ...state, preview: { ...state.preview, loadingDoc: action.loading } };
+            return { ...t_state, preview: { ...t_state.preview, loadingDoc: t_action.loading } };
         case "preview/doc":
-            return { ...state, preview: { ...state.preview, activeDoc: action.doc, activeChunk: null } };
+            return { ...t_state, preview: { ...t_state.preview, activeDoc: t_action.doc, activeChunk: null } };
         case "preview/chunk":
-            return { ...state, preview: { ...state.preview, activeDoc: null, activeChunk: action.chunk } };
+            return { ...t_state, preview: { ...t_state.preview, activeDoc: null, activeChunk: t_action.chunk } };
         case "preview/close":
-            return { ...state, preview: { ...state.preview, activeDoc: null, activeChunk: null } };
+            return { ...t_state, preview: { ...t_state.preview, activeDoc: null, activeChunk: null } };
         case "preview/copied":
-            return { ...state, preview: { ...state.preview, copiedDoc: action.copied } };
+            return { ...t_state, preview: { ...t_state.preview, copiedDoc: t_action.copied } };
 
         case "export/toggleOne": {
-            const next = new Map(state.exportState.selected);
-            if (next.has(action.hit.file_id)) next.delete(action.hit.file_id);
-            else next.set(action.hit.file_id, action.hit);
-            return { ...state, exportState: { ...state.exportState, selected: next } };
+            const next = new Map(t_state.exportState.selected);
+            if (next.has(t_action.hit.file_id)) next.delete(t_action.hit.file_id);
+            else next.set(t_action.hit.file_id, t_action.hit);
+            return { ...t_state, exportState: { ...t_state.exportState, selected: next } };
         }
         case "export/togglePage": {
-            const next = new Map(state.exportState.selected);
-            const allSelected = action.hits.length > 0 && action.hits.every((h) => next.has(h.file_id));
-            for (const h of action.hits) {
-                if (allSelected) next.delete(h.file_id);
+            const next = new Map(t_state.exportState.selected);
+            const all_selected = t_action.hits.length > 0 && t_action.hits.every((t_h) => next.has(t_h.file_id));
+            for (const h of t_action.hits) {
+                if (all_selected) next.delete(h.file_id);
                 else next.set(h.file_id, h);
             }
-            return { ...state, exportState: { ...state.exportState, selected: next } };
+            return { ...t_state, exportState: { ...t_state.exportState, selected: next } };
         }
         case "export/options":
             return {
-                ...state,
+                ...t_state,
                 exportState: {
-                    ...state.exportState,
-                    bundleOptions: { ...state.exportState.bundleOptions, ...action.patch },
+                    ...t_state.exportState,
+                    bundleOptions: { ...t_state.exportState.bundleOptions, ...t_action.patch },
                 },
             };
         case "export/progress":
-            return { ...state, exportState: { ...state.exportState, progress: action.progress } };
+            return { ...t_state, exportState: { ...t_state.exportState, progress: t_action.progress } };
         case "export/busyDownload":
-            return { ...state, exportState: { ...state.exportState, busyDownload: action.key } };
+            return { ...t_state, exportState: { ...t_state.exportState, busyDownload: t_action.key } };
     }
 }

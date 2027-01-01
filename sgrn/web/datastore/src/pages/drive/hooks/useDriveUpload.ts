@@ -12,23 +12,23 @@ import type { UploadProgressItem } from "@/pages/drive/components/UploadProgress
 import { useEvent } from "@/contexts/EventContext";
 import { isError, type DriveFile } from "@sgrn/types";
 
-let transferSequence = 0;
+let transfer_sequence = 0;
 function createTransferId(): string {
-    transferSequence += 1;
-    return `transfer-${Date.now()}-${transferSequence}`;
+    transfer_sequence += 1;
+    return `transfer-${Date.now()}-${transfer_sequence}`;
 }
 
 export function useDriveUpload(
-    currentPath: string,
-    currentScope: StorageScope,
-    onComplete: () => void,
-    showEvent: ReturnType<typeof useEvent>["showEvent"],
+    t_current_path: string,
+    t_current_scope: StorageScope,
+    t_on_complete: () => void,
+    t_show_event: ReturnType<typeof useEvent>["showEvent"],
 ) {
     const [uploading, setUploading] = useState(false);
-    const [uploadItems, setUploadItems] = useState<UploadProgressItem[]>([]);
+    const [upload_items, setUploadItems] = useState<UploadProgressItem[]>([]);
     // Encryption-at-rest preference persists across sessions so the default
     // upload mode (plaintext vs AES-256-GCM) survives a page reload.
-    const [encryptUploads, setEncryptUploads] = useState<boolean>(() => {
+    const [encrypt_uploads, setEncryptUploads] = useState<boolean>(() => {
         try {
             return localStorage.getItem("sgrn:encrypt-uploads") === "1";
         } catch {
@@ -36,8 +36,8 @@ export function useDriveUpload(
         }
     });
     const toggleEncrypt = useCallback(() => {
-        setEncryptUploads((prev) => {
-            const next = !prev;
+        setEncryptUploads((t_prev) => {
+            const next = !t_prev;
             try {
                 localStorage.setItem("sgrn:encrypt-uploads", next ? "1" : "0");
             } catch {
@@ -46,145 +46,148 @@ export function useDriveUpload(
             return next;
         });
     }, []);
-    const fileInputRef = useRef<HTMLInputElement>(null);
-    const folderInputRef = useRef<HTMLInputElement>(null);
+    const file_input_ref = useRef<HTMLInputElement>(null);
+    const folder_input_ref = useRef<HTMLInputElement>(null);
 
     const clearCompletedUploads = useCallback(() => {
-        setUploadItems((prev) => prev.filter((i) => i.status !== "completed"));
+        setUploadItems((t_prev) => t_prev.filter((t_i) => t_i.status !== "completed"));
     }, []);
 
-    const updateItem = useCallback((id: string, patch: Partial<UploadProgressItem>) => {
-        setUploadItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+    const updateItem = useCallback((t_id: string, t_patch: Partial<UploadProgressItem>) => {
+        setUploadItems((t_prev) => t_prev.map((t_item) => (t_item.id === t_id ? { ...t_item, ...t_patch } : t_item)));
     }, []);
 
     const processSingleFile = useCallback(
-        async (file: File) => {
+        async (t_file: File) => {
             const id = createTransferId();
-            const newItem: UploadProgressItem = {
+            const new_item: UploadProgressItem = {
                 id,
-                fileName: file.name,
-                fileSize: file.size,
+                fileName: t_file.name,
+                fileSize: t_file.size,
                 status: "uploading",
                 percent: 0,
                 uploadedChunks: 0,
-                totalChunks: Math.ceil(file.size / (5 * 1024 * 1024)) || 1,
+                totalChunks: Math.ceil(t_file.size / (5 * 1024 * 1024)) || 1,
             };
 
-            setUploadItems((prev) => [newItem, ...prev]);
+            setUploadItems((t_prev) => [new_item, ...t_prev]);
 
             try {
-                if (file.size >= 5 * 1024 * 1024 || encryptUploads || currentScope === "domains") {
-                    showEvent("info", `Initiating ${encryptUploads ? "encrypted " : ""}chunked upload for ${file.name}...`);
+                if (t_file.size >= 5 * 1024 * 1024 || encrypt_uploads || t_current_scope === "domains") {
+                    t_show_event("info", `Initiating ${encrypt_uploads ? "encrypted " : ""}chunked upload for ${t_file.name}...`);
                     const result = await uploadResumableDriveFile(
-                        currentPath,
-                        file,
-                        currentScope,
-                        (progress) => {
+                        t_current_path,
+                        t_file,
+                        t_current_scope,
+                        (t_progress) => {
                             updateItem(id, {
-                                percent: progress.percent,
-                                uploadedChunks: progress.uploadedChunks,
-                                totalChunks: progress.totalChunks,
-                                uploadedBytes: Math.round((file.size * progress.percent) / 100),
+                                percent: t_progress.percent,
+                                uploadedChunks: t_progress.uploadedChunks,
+                                totalChunks: t_progress.totalChunks,
+                                uploadedBytes: Math.round((t_file.size * t_progress.percent) / 100),
                             });
                         },
-                        encryptUploads,
+                        encrypt_uploads,
                     );
                     if (isError(result)) {
                         updateItem(id, { status: "error", errorMessage: result.error });
-                        showEvent("error", `${file.name}: ${result.error}`);
+                        t_show_event("error", `${t_file.name}: ${result.error}`);
                         return;
                     }
 
-                    updateItem(id, { status: "completed", percent: 100, uploadedBytes: file.size });
+                    updateItem(id, { status: "completed", percent: 100, uploadedBytes: t_file.size });
                     // The datastore policy is authoritative: a domain may reject encryption.
-                    const storedEncrypted = result.data?.is_encrypted ?? encryptUploads;
-                    if (encryptUploads && !storedEncrypted) {
-                        showEvent("info", `${file.name} uploaded (stored in plaintext: encryption is not allowed for this domain).`);
+                    const stored_encrypted = result.data?.is_encrypted ?? encrypt_uploads;
+                    if (encrypt_uploads && !stored_encrypted) {
+                        t_show_event("info", `${t_file.name} uploaded (stored in plaintext: encryption is not allowed for this domain).`);
                     } else {
-                        showEvent("success", `${file.name} uploaded successfully${storedEncrypted ? " (AES-256-GCM encrypted)" : ""}.`);
+                        t_show_event(
+                            "success",
+                            `${t_file.name} uploaded successfully${stored_encrypted ? " (AES-256-GCM encrypted)" : ""}.`,
+                        );
                     }
                     return;
                 }
 
-                const result = await uploadDriveFile(currentPath, file, currentScope);
+                const result = await uploadDriveFile(t_current_path, t_file, t_current_scope);
                 if (isError(result)) {
                     updateItem(id, { status: "error", errorMessage: result.error });
-                    showEvent("error", `${file.name}: ${result.error}`);
+                    t_show_event("error", `${t_file.name}: ${result.error}`);
                     return;
                 }
 
-                updateItem(id, { status: "completed", percent: 100, uploadedBytes: file.size });
-                showEvent(
+                updateItem(id, { status: "completed", percent: 100, uploadedBytes: t_file.size });
+                t_show_event(
                     "success",
-                    `${file.name} uploaded successfully${describeStorageTrace(result.data.upload_mode, result.data.part_count)}`,
+                    `${t_file.name} uploaded successfully${describeStorageTrace(result.data.upload_mode, result.data.part_count)}`,
                 );
             } catch (error: unknown) {
                 const message = error instanceof Error ? error.message : String(error);
                 updateItem(id, { status: "error", errorMessage: message });
-                showEvent("error", `${file.name}: ${message}`);
+                t_show_event("error", `${t_file.name}: ${message}`);
             }
         },
-        [currentPath, currentScope, showEvent, updateItem, encryptUploads],
+        [t_current_path, t_current_scope, t_show_event, updateItem, encrypt_uploads],
     );
 
     const processBatch = useCallback(
-        async (files: File[], announceFolder = false): Promise<void> => {
-            if (files.length === 0) return;
-            const items: UploadProgressItem[] = files.map((file) => ({
+        async (t_files: File[], t_announce_folder = false): Promise<void> => {
+            if (t_files.length === 0) return;
+            const items: UploadProgressItem[] = t_files.map((t_file) => ({
                 id: createTransferId(),
-                fileName: file.name,
-                fileSize: file.size,
+                fileName: t_file.name,
+                fileSize: t_file.size,
                 status: "uploading",
                 percent: 0,
                 uploadedChunks: 0,
                 totalChunks: 1,
             }));
-            setUploadItems((prev) => [...items, ...prev]);
+            setUploadItems((t_prev) => [...items, ...t_prev]);
 
-            if (announceFolder) showEvent("info", `Uploading folder structure (${files.length} files)...`);
+            if (t_announce_folder) t_show_event("info", `Uploading folder structure (${t_files.length} files)...`);
 
             try {
-                const result = await uploadDriveFilesBatch(currentPath, files, currentScope);
+                const result = await uploadDriveFilesBatch(t_current_path, t_files, t_current_scope);
                 if (isError(result)) {
-                    items.forEach((item) => updateItem(item.id, { status: "error", errorMessage: result.error }));
-                    showEvent("error", result.error);
+                    items.forEach((t_item) => updateItem(t_item.id, { status: "error", errorMessage: result.error }));
+                    t_show_event("error", result.error);
                     return;
                 }
 
                 const { success_count, fail_count, results } = result.data;
-                items.forEach((item, index) => {
-                    const outcome = results[index];
+                items.forEach((t_item, t_index) => {
+                    const outcome = results[t_index];
                     if (!outcome || outcome.success === false || outcome.error) {
-                        updateItem(item.id, {
+                        updateItem(t_item.id, {
                             status: "error",
                             errorMessage: outcome?.error || "The datastore did not confirm this upload.",
                         });
                     } else {
-                        updateItem(item.id, { status: "completed", percent: 100, uploadedBytes: item.fileSize });
+                        updateItem(t_item.id, { status: "completed", percent: 100, uploadedBytes: t_item.fileSize });
                     }
                 });
 
-                const summary = announceFolder ? "Folder uploaded" : `${success_count} file${success_count === 1 ? "" : "s"} uploaded`;
-                showEvent(
+                const summary = t_announce_folder ? "Folder uploaded" : `${success_count} file${success_count === 1 ? "" : "s"} uploaded`;
+                t_show_event(
                     success_count > 0 ? "success" : "error",
                     success_count > 0
                         ? `${summary}${fail_count > 0 ? `, ${fail_count} failed` : ""}${summarizeBatchTrace(results)}`
-                        : announceFolder
+                        : t_announce_folder
                           ? "Folder upload failed"
                           : `Failed to upload ${fail_count} files`,
                 );
             } catch (error: unknown) {
                 const message = error instanceof Error ? error.message : String(error);
-                items.forEach((item) => updateItem(item.id, { status: "error", errorMessage: message }));
-                showEvent("error", message);
+                items.forEach((t_item) => updateItem(t_item.id, { status: "error", errorMessage: message }));
+                t_show_event("error", message);
             }
         },
-        [currentPath, currentScope, showEvent, updateItem],
+        [t_current_path, t_current_scope, t_show_event, updateItem],
     );
 
     const handleFileSelect = useCallback(
-        async (event: React.ChangeEvent<HTMLInputElement>) => {
-            const input = event.currentTarget;
+        async (t_event: React.ChangeEvent<HTMLInputElement>) => {
+            const input = t_event.currentTarget;
             const files = Array.from(input.files ?? []);
             if (files.length === 0) {
                 input.value = "";
@@ -198,15 +201,15 @@ export function useDriveUpload(
             } finally {
                 input.value = "";
                 setUploading(false);
-                onComplete();
+                t_on_complete();
             }
         },
-        [onComplete, processBatch, processSingleFile],
+        [t_on_complete, processBatch, processSingleFile],
     );
 
     const handleFolderSelect = useCallback(
-        async (event: React.ChangeEvent<HTMLInputElement>) => {
-            const input = event.currentTarget;
+        async (t_event: React.ChangeEvent<HTMLInputElement>) => {
+            const input = t_event.currentTarget;
             const files = Array.from(input.files ?? []);
             if (files.length === 0) {
                 input.value = "";
@@ -219,34 +222,34 @@ export function useDriveUpload(
             } finally {
                 input.value = "";
                 setUploading(false);
-                onComplete();
+                t_on_complete();
             }
         },
-        [onComplete, processBatch],
+        [t_on_complete, processBatch],
     );
 
     const uploadFilesDirect = useCallback(
-        async (files: File[]) => {
-            if (files.length === 0) return;
+        async (t_files: File[]) => {
+            if (t_files.length === 0) return;
             setUploading(true);
             try {
-                if (files.length > 1) await processBatch(files);
-                else await processSingleFile(files[0]);
+                if (t_files.length > 1) await processBatch(t_files);
+                else await processSingleFile(t_files[0]);
             } finally {
                 setUploading(false);
-                onComplete();
+                t_on_complete();
             }
         },
-        [onComplete, processBatch, processSingleFile],
+        [t_on_complete, processBatch, processSingleFile],
     );
 
     const registerDownload = useCallback(
-        async (file: DriveFile) => {
+        async (t_file: DriveFile) => {
             const id = createTransferId();
-            const newItem: UploadProgressItem = {
+            const new_item: UploadProgressItem = {
                 id,
-                fileName: file.name,
-                fileSize: file.size || 0,
+                fileName: t_file.name,
+                fileSize: t_file.size || 0,
                 status: "uploading",
                 percent: 0,
                 uploadedChunks: 1,
@@ -254,44 +257,44 @@ export function useDriveUpload(
                 direction: "download",
             };
 
-            setUploadItems((prev) => [newItem, ...prev]);
-            showEvent("info", `Downloading ${file.name}...`);
+            setUploadItems((t_prev) => [new_item, ...t_prev]);
+            t_show_event("info", `Downloading ${t_file.name}...`);
 
             try {
-                const result = await downloadDriveFile(file.path, file.name, currentScope, 0, (receivedBytes, totalBytes) => {
-                    const total = totalBytes || file.size || receivedBytes || 1;
-                    const percent = Math.min(100, Math.max(0, Math.round((receivedBytes / total) * 100)));
-                    updateItem(id, { percent, uploadedBytes: receivedBytes, fileSize: total });
+                const result = await downloadDriveFile(t_file.path, t_file.name, t_current_scope, 0, (t_received_bytes, t_total_bytes) => {
+                    const total = t_total_bytes || t_file.size || t_received_bytes || 1;
+                    const percent = Math.min(100, Math.max(0, Math.round((t_received_bytes / total) * 100)));
+                    updateItem(id, { percent, uploadedBytes: t_received_bytes, fileSize: total });
                 });
 
                 if (isError(result)) {
                     updateItem(id, { status: "error", errorMessage: result.error });
-                    showEvent("error", result.error);
+                    t_show_event("error", result.error);
                     return;
                 }
 
-                updateItem(id, { status: "completed", percent: 100, uploadedBytes: file.size });
-                showEvent("success", `${file.name} downloaded successfully`);
+                updateItem(id, { status: "completed", percent: 100, uploadedBytes: t_file.size });
+                t_show_event("success", `${t_file.name} downloaded successfully`);
             } catch (error: unknown) {
                 const message = error instanceof Error ? error.message : String(error);
                 updateItem(id, { status: "error", errorMessage: message });
-                showEvent("error", message);
+                t_show_event("error", message);
             }
         },
-        [currentScope, showEvent, updateItem],
+        [t_current_scope, t_show_event, updateItem],
     );
 
     return {
         uploading,
-        fileInputRef,
-        folderInputRef,
+        fileInputRef: file_input_ref,
+        folderInputRef: folder_input_ref,
         handleFileSelect,
         handleFolderSelect,
         uploadFilesDirect,
-        uploadItems,
+        uploadItems: upload_items,
         clearCompletedUploads,
         registerDownload,
-        encryptUploads,
+        encryptUploads: encrypt_uploads,
         toggleEncrypt,
     };
 }

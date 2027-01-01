@@ -23,10 +23,10 @@ export interface DriveMoveItem {
 }
 
 /** Narrow an untrusted drag payload before allowing it to trigger a move. */
-export function isDriveMoveItem(value: unknown): value is DriveMoveItem {
-    if (typeof value !== "object" || value === null) return false;
+export function isDriveMoveItem(t_value: unknown): t_value is DriveMoveItem {
+    if (typeof t_value !== "object" || t_value === null) return false;
 
-    const candidate = value as Record<string, unknown>;
+    const candidate = t_value as Record<string, unknown>;
     return (
         (candidate.type === "file" || candidate.type === "folder") &&
         typeof candidate.id === "number" &&

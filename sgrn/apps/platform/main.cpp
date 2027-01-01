@@ -1,5 +1,6 @@
 #include "types.hpp"
 #include <drogon/drogon.h>
+#include <sgrn/utils/parse.hpp>
 
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -329,11 +330,7 @@ drogon::Task<drogon::HttpResponsePtr> nativeControl(const drogon::HttpRequestPtr
             body["detail"] = "unsupported service";
             co_return typedJson(std::move(body), drogon::k404NotFound);
         }
-        int lines = 100;
-        try {
-            lines = std::stoi(request->getParameter("lines"));
-        } catch (...) {
-        }
+        int lines = sgrn::utils::parseInt<int>(request->getParameter("lines")).value_or(100);
         lines = std::max(1, std::min(lines, 500));
         JsonValue result = sgrn::json::object();
         result["service"] = service;

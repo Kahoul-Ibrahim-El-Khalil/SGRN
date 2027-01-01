@@ -1,14 +1,14 @@
 import type { ChatEvent, ChatMessage, Health, Proposal } from "./types";
 
-const configuredBase = import.meta.env.VITE_PROMPT_BASE_URL as
+const configured_base = import.meta.env.VITE_PROMPT_BASE_URL as
   string | undefined;
-const baseUrl = (
-  configuredBase ?? (import.meta.env.DEV ? "" : "/sgrn/prompt-api")
+const base_url = (
+  configured_base ?? (import.meta.env.DEV ? "" : "/sgrn/prompt-api")
 ).replace(/\/$/, "");
 
 export async function signIn(
-  email: string,
-  password: string,
+  t_email: string,
+  t_password: string,
 ): Promise<{
   token: string;
   user?: { first_name?: string; family_name?: string; email?: string };
@@ -16,7 +16,7 @@ export async function signIn(
   const response = await fetch("/api/v1/auth/user/signin", {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email: t_email, password: t_password }),
   });
   const payload = (await response.json().catch(() => ({}))) as {
     data?: {
@@ -45,13 +45,13 @@ function headers(token: string): HeadersInit {
 }
 
 async function request<T>(
-  path: string,
+  t_path: string,
   token: string,
-  init?: RequestInit,
+  t_init?: RequestInit,
 ): Promise<T> {
-  const response = await fetch(`${baseUrl}${path}`, {
-    ...init,
-    headers: { ...headers(token), ...init?.headers },
+  const response = await fetch(`${base_url}${t_path}`, {
+    ...t_init,
+    headers: { ...headers(token), ...t_init?.headers },
   });
   if (!response.ok) {
     throw new Error(`Request failed: HTTP ${response.status}`);
@@ -72,37 +72,37 @@ export function loadLlm(
 }
 
 export function listProposals(
-  token: string,
+  t_token: string,
 ): Promise<{ proposals: Proposal[] }> {
   return request<{ proposals: Proposal[] }>(
     "/v1/proposals?status=pending",
-    token,
+    t_token,
   );
 }
 
 export function decideProposal(
-  token: string,
-  id: string,
-  decision: "approve" | "reject",
+  t_token: string,
+  t_id: string,
+  t_decision: "approve" | "reject",
 ): Promise<Proposal> {
   return request<Proposal>(
-    `/v1/proposals/${encodeURIComponent(id)}/${decision}`,
-    token,
+    `/v1/proposals/${encodeURIComponent(t_id)}/${t_decision}`,
+    t_token,
     { method: "POST" },
   );
 }
 
 export async function streamChat(
   token: string,
-  messages: ChatMessage[],
-  onEvent: (event: ChatEvent) => void,
-  signal: AbortSignal,
+  t_messages: ChatMessage[],
+  t_on_event: (event: ChatEvent) => void,
+  t_signal: AbortSignal,
 ): Promise<void> {
-  const response = await fetch(`${baseUrl}/v1/chat`, {
+  const response = await fetch(`${base_url}/v1/chat`, {
     method: "POST",
-    signal,
+    signal: t_signal,
     headers: { ...headers(token), "Content-Type": "application/json" },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify({ messages: t_messages }),
   });
   if (!response.ok || !response.body) {
     throw new Error(`Chat failed: HTTP ${response.status}`);
@@ -118,8 +118,10 @@ export async function streamChat(
     while (boundary >= 0) {
       const frame = buffer.slice(0, boundary);
       buffer = buffer.slice(boundary + 2);
-      const data = frame.split("\n").find((line) => line.startsWith("data: "));
-      if (data) onEvent(JSON.parse(data.slice(6)) as ChatEvent);
+      const data = frame
+        .split("\n")
+        .find((t_line) => t_line.startsWith("data: "));
+      if (data) t_on_event(JSON.parse(data.slice(6)) as ChatEvent);
       boundary = buffer.indexOf("\n\n");
     }
     if (chunk.done) break;

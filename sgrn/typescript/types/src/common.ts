@@ -47,22 +47,22 @@ export type SgrnResult<T> =
 /**
  * Type guard to check if a result is successful
  */
-export function isSuccess<T>(result: SgrnResult<T>): result is {
+export function isSuccess<T>(t_result: SgrnResult<T>): t_result is {
   data: T;
   error?: never;
 } {
-  return result.error === undefined;
+  return t_result.error === undefined;
 }
 
 /**
  * Type guard to check if a result is an error
  */
-export function isError<T>(result: SgrnResult<T>): result is {
+export function isError<T>(t_result: SgrnResult<T>): t_result is {
   error: string;
   scope: ErrorScope;
   data?: never;
 } {
-  return result.error !== undefined;
+  return t_result.error !== undefined;
 }
 
 export interface ApiError {

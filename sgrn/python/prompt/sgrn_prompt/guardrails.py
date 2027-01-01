@@ -24,14 +24,14 @@ def detect_injection_signals(text: str) -> list[str]:
     return [pat.pattern for pat in _INJECTION_PATTERNS if pat.search(text)]
 
 
-def _extract_pre_value(observed: Any) -> Any:
-    if isinstance(observed, dict) and "value" in observed:
-        return observed["value"]
-    return observed
+def _extractPreValue(t_observed: Any) -> Any:
+    if isinstance(t_observed, dict) and "value" in t_observed:
+        return t_observed["value"]
+    return t_observed
 
 
-def _is_number(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+def _isNumber(t_v: Any) -> bool:
+    return isinstance(t_v, (int, float)) and not isinstance(t_v, bool)
 
 
 def validate_tag_proposal(tag: str, observed: Any, value: Any) -> dict[str, Any]:
@@ -40,7 +40,7 @@ def validate_tag_proposal(tag: str, observed: Any, value: Any) -> dict[str, Any]
     Validates writability, type compatibility against the live observed value,
     and optional min/max/enum metadata if the gateway payload includes them.
     """
-    pre_value = _extract_pre_value(observed)
+    pre_value = _extractPreValue(observed)
 
     if isinstance(observed, dict):
         if observed.get("read_only") is True or observed.get("writable") is False:
@@ -64,7 +64,7 @@ def validate_tag_proposal(tag: str, observed: Any, value: Any) -> dict[str, Any]
 
         min_val = observed.get("min")
         max_val = observed.get("max")
-        if _is_number(min_val) and (not _is_number(value) or value < min_val):
+        if _isNumber(min_val) and (not _isNumber(value) or value < min_val):
             return {
                 "approved": False,
                 "tier": "T1",
@@ -72,7 +72,7 @@ def validate_tag_proposal(tag: str, observed: Any, value: Any) -> dict[str, Any]
                 "explanation": f"Value {value!r} is below minimum {min_val!r}.",
                 "pre_value": pre_value,
             }
-        if _is_number(max_val) and (not _is_number(value) or value > max_val):
+        if _isNumber(max_val) and (not _isNumber(value) or value > max_val):
             return {
                 "approved": False,
                 "tier": "T1",
@@ -90,7 +90,7 @@ def validate_tag_proposal(tag: str, observed: Any, value: Any) -> dict[str, Any]
             "explanation": f"Tag '{tag}' is boolean; got {type(value).__name__}.",
             "pre_value": pre_value,
         }
-    if _is_number(pre_value) and not _is_number(value):
+    if _isNumber(pre_value) and not _isNumber(value):
         return {
             "approved": False,
             "tier": "T1",

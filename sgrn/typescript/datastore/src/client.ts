@@ -36,9 +36,14 @@ export class AutomatedServiceClient {
 
   public setCredentials(t_token: string, t_secret: string): void {
     this.credentials = { token: t_token, secret: t_secret };
+    this.jwt = null;
+    this.session = null;
   }
 
   public setBaseUrl(t_base_url: string): void {
+    // Never send a token issued by one server to another.
+    this.jwt = null;
+    this.session = null;
     this.base_url = t_base_url.replace(/\/$/, "");
   }
 
@@ -179,14 +184,15 @@ export class AutomatedServiceClient {
       const raw_body = await dummy_req.arrayBuffer();
 
       // @ts-expect-error Bun-specific API is available in Bun runtimes.
-      const compressed_body = Bun.zstdCompressSync(new Uint8Array(raw_body));
-
-      const headers = {
+      // zstd is only available under Bun; elsewhere send the body as is.
+      const zstd =
+        typeof Bun !== "undefined" ? Bun.zstdCompressSync : undefined;
+      const compressed_body = zstd ? zstd(new Uint8Array(raw_body)) : raw_body;
+      const headers: Record<string, string> = {
         ...auth_res.data,
         "Content-Type": content_type,
-        "Content-Encoding": "zstd",
       };
-
+      if (zstd) headers["Content-Encoding"] = "zstd";
       const res = await fetch(url, {
         method: "POST",
         headers,
@@ -214,7 +220,7 @@ export class AutomatedServiceClient {
       const file_name = t_file_path.split("/").pop() ?? "upload";
       const dest = t_virtual_path ?? `/${file_name}`;
 
-      return this.uploadFile(bun_file, dest);
+      return await this.uploadFile(bun_file, dest);
     } catch (e) {
       return {
         error: `Failed to read file from disk: ${e instanceof Error ? e.message : String(e)}`,
@@ -300,41 +306,44 @@ export class AutomatedServiceClient {
     }
   }
 
-  private async processErrorResponse(res: Response): Promise<SgrnResult<any>> {
-    const contentType = res.headers.get("Content-Type") || "";
+  private async processErrorResponse(
+    t_res: Response,
+  ): Promise<SgrnResult<any>> {
+    const contentType = t_res.headers.get("Content-Type") || "";
 
-    if (res.status === 502 || res.status === 503 || res.status === 504) {
+    if (t_res.status === 502 || t_res.status === 503 || t_res.status === 504) {
       return {
-        error: `Server is currently unavailable (${res.status}: ${res.statusText})`,
+        error: `Server is currently unavailable (${t_res.status}: ${t_res.statusText})`,
         scope: ErrorScope.Network,
       };
     }
 
     try {
       if (contentType.includes("application/json")) {
-        const data = await res.json();
+        const data = await t_res.json();
         return {
-          error: data.error || `HTTP ${res.status}: ${res.statusText}`,
-          scope: data.scope || this.mapStatusToScope(res.status),
+          error: data.error || `HTTP ${t_res.status}: ${t_res.statusText}`,
+          scope: data.scope || this.mapStatusToScope(t_res.status),
         };
       }
-      const text = await res.text().catch(() => res.statusText);
+      const text = await t_res.text().catch(() => t_res.statusText);
       return {
-        error: text.slice(0, 100) || `HTTP ${res.status}: ${res.statusText}`,
-        scope: this.mapStatusToScope(res.status),
+        error:
+          text.slice(0, 100) || `HTTP ${t_res.status}: ${t_res.statusText}`,
+        scope: this.mapStatusToScope(t_res.status),
       };
     } catch {
       return {
-        error: `HTTP ${res.status}: ${res.statusText}`,
-        scope: this.mapStatusToScope(res.status),
+        error: `HTTP ${t_res.status}: ${t_res.statusText}`,
+        scope: this.mapStatusToScope(t_res.status),
       };
     }
   }
 
-  private mapStatusToScope(status: number): ErrorScope {
-    if (status === 401) return ErrorScope.Authentication;
-    if (status === 403) return ErrorScope.Authorization;
-    if (status >= 502) return ErrorScope.Network;
+  private mapStatusToScope(t_status: number): ErrorScope {
+    if (t_status === 401) return ErrorScope.Authentication;
+    if (t_status === 403) return ErrorScope.Authorization;
+    if (t_status >= 502) return ErrorScope.Network;
     return ErrorScope.Unknown;
   }
 }

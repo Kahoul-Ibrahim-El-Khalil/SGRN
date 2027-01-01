@@ -39,7 +39,7 @@ async function runAdminTests() {
     token = process.env.SGRN_BEARER_TOKEN || null;
   }
 
-  const authHeaders: Record<string, string> = token
+  const auth_headers: Record<string, string> = token
     ? { Authorization: `Bearer ${token}` }
     : {};
 
@@ -50,7 +50,7 @@ async function runAdminTests() {
   try {
     const res = await fetch(`${SERVER_URL}/api/v1/admin/metaprobe/sessions`, {
       method: "GET",
-      headers: { ...authHeaders },
+      headers: { ...auth_headers },
     });
 
     if (res.ok) {
@@ -72,56 +72,58 @@ async function runAdminTests() {
 
   // 3. Test Webhooks API (List, Register, Delete)
   console.log("\n[3/5] Testing Webhooks API...");
-  let registeredWebhookId: number | null = null;
+  let registered_webhook_id: number | null = null;
   try {
     // List existing webhooks
-    const listRes = await fetch(`${SERVER_URL}/api/v1/admin/webhooks`, {
+    const list_res = await fetch(`${SERVER_URL}/api/v1/admin/webhooks`, {
       method: "GET",
-      headers: { ...authHeaders },
+      headers: { ...auth_headers },
     });
-    if (listRes.ok) {
-      const webhooks = await listRes.json();
+    if (list_res.ok) {
+      const webhooks = await list_res.json();
       console.log(
         `✓ Listed webhooks: ${Array.isArray(webhooks) ? webhooks.length : 0} webhook(s) found`,
       );
     }
 
     // Register a test webhook
-    const testWebhookUrl = "https://example.com/sgrn-test-webhook";
-    const regRes = await fetch(`${SERVER_URL}/api/v1/admin/webhooks`, {
+    const test_webhook_url = "https://example.com/sgrn-test-webhook";
+    const reg_res = await fetch(`${SERVER_URL}/api/v1/admin/webhooks`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders },
+      headers: { "Content-Type": "application/json", ...auth_headers },
       body: JSON.stringify({
-        url: testWebhookUrl,
+        url: test_webhook_url,
         secret: "test-secret-key-123",
       }),
     });
 
-    if (regRes.status === 201 || regRes.ok) {
-      const data = await regRes.json();
-      registeredWebhookId = data.id;
+    if (reg_res.status === 201 || reg_res.ok) {
+      const data = await reg_res.json();
+      registered_webhook_id = data.id;
       console.log(
-        `✓ Registered test webhook successfully (ID: ${registeredWebhookId}, URL: ${testWebhookUrl})`,
+        `✓ Registered test webhook successfully (ID: ${registered_webhook_id}, URL: ${test_webhook_url})`,
       );
     } else {
-      console.error(`✗ Webhook registration failed with HTTP ${regRes.status}`);
+      console.error(
+        `✗ Webhook registration failed with HTTP ${reg_res.status}`,
+      );
     }
 
     // Delete the test webhook if created
-    if (registeredWebhookId !== null) {
-      const delRes = await fetch(
-        `${SERVER_URL}/api/v1/admin/webhooks/${registeredWebhookId}`,
+    if (registered_webhook_id !== null) {
+      const del_res = await fetch(
+        `${SERVER_URL}/api/v1/admin/webhooks/${registered_webhook_id}`,
         {
           method: "DELETE",
-          headers: { ...authHeaders },
+          headers: { ...auth_headers },
         },
       );
-      if (delRes.ok) {
+      if (del_res.ok) {
         console.log(
-          `✓ Deleted test webhook successfully (ID: ${registeredWebhookId})`,
+          `✓ Deleted test webhook successfully (ID: ${registered_webhook_id})`,
         );
       } else {
-        console.error(`✗ Webhook deletion failed with HTTP ${delRes.status}`);
+        console.error(`✗ Webhook deletion failed with HTTP ${del_res.status}`);
       }
     }
   } catch (err: any) {
@@ -131,105 +133,105 @@ async function runAdminTests() {
   // 4. Test Resumable Chunked Upload API
   console.log("\n[4/5] Testing Resumable Chunked Upload API...");
   try {
-    const testFileName = `test_resumable_${Date.now()}.bin`;
-    const dummyChunkSize = 1024 * 1024; // 1MB chunk
-    const totalSize = dummyChunkSize * 2; // 2MB total file size
+    const test_file_name = `test_resumable_${Date.now()}.bin`;
+    const dummy_chunk_size = 1024 * 1024; // 1MB chunk
+    const totalSize = dummy_chunk_size * 2; // 2MB total file size
 
     // Init upload session
-    const initRes = await fetch(`${SERVER_URL}/api/v1/storage/upload/init`, {
+    const init_res = await fetch(`${SERVER_URL}/api/v1/storage/upload/init`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders },
+      headers: { "Content-Type": "application/json", ...auth_headers },
       body: JSON.stringify({
-        filename: testFileName,
+        filename: test_file_name,
         target_path: "/",
         total_size: totalSize,
-        chunk_size: dummyChunkSize,
+        chunk_size: dummy_chunk_size,
       }),
     });
 
-    if (initRes.ok) {
-      const initData = await initRes.json();
-      const uploadId = initData.upload_id;
+    if (init_res.ok) {
+      const init_data = await init_res.json();
+      const uploadId = init_data.upload_id;
       console.log(
-        `✓ Initialized upload session (upload_id: ${uploadId}, total_chunks: ${initData.total_chunks})`,
+        `✓ Initialized upload session (upload_id: ${uploadId}, total_chunks: ${init_data.total_chunks})`,
       );
 
       // Upload Chunk 0
-      const chunkData = new Uint8Array(dummyChunkSize).fill(65); // 'A'
-      const chunkRes = await fetch(
+      const chunk_data = new Uint8Array(dummy_chunk_size).fill(65); // 'A'
+      const chunk_res = await fetch(
         `${SERVER_URL}/api/v1/storage/upload/chunk?upload_id=${uploadId}&chunk_index=0`,
         {
           method: "PUT",
           headers: {
             "Content-Type": "application/octet-stream",
-            ...authHeaders,
+            ...auth_headers,
           },
-          body: chunkData,
+          body: chunk_data,
         },
       );
 
-      if (chunkRes.ok) {
+      if (chunk_res.ok) {
         console.log(`✓ Chunk 0 uploaded successfully`);
       } else {
         console.error(
-          `✗ Uploading chunk 0 failed with HTTP ${chunkRes.status}`,
+          `✗ Uploading chunk 0 failed with HTTP ${chunk_res.status}`,
         );
       }
 
       // Check upload status
-      const statusRes = await fetch(
+      const status_res = await fetch(
         `${SERVER_URL}/api/v1/storage/upload/status?upload_id=${uploadId}`,
         {
           method: "GET",
-          headers: { ...authHeaders },
+          headers: { ...auth_headers },
         },
       );
 
-      if (statusRes.ok) {
-        const statusData = await statusRes.json();
+      if (status_res.ok) {
+        const status_data = await status_res.json();
         console.log(
-          `✓ Upload status retrieved: ${statusData.uploaded_chunks_count}/${statusData.total_chunks} chunks uploaded`,
+          `✓ Upload status retrieved: ${status_data.uploaded_chunks_count}/${status_data.total_chunks} chunks uploaded`,
         );
       }
 
       // Upload Chunk 1
-      const chunkRes1 = await fetch(
+      const chunk_res1 = await fetch(
         `${SERVER_URL}/api/v1/storage/upload/chunk?upload_id=${uploadId}&chunk_index=1`,
         {
           method: "PUT",
           headers: {
             "Content-Type": "application/octet-stream",
-            ...authHeaders,
+            ...auth_headers,
           },
-          body: chunkData,
+          body: chunk_data,
         },
       );
-      if (chunkRes1.ok) {
+      if (chunk_res1.ok) {
         console.log(`✓ Chunk 1 uploaded successfully`);
       }
 
       // Complete upload session
-      const completeRes = await fetch(
+      const complete_res = await fetch(
         `${SERVER_URL}/api/v1/storage/upload/complete`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders },
+          headers: { "Content-Type": "application/json", ...auth_headers },
           body: JSON.stringify({ upload_id: uploadId }),
         },
       );
 
-      if (completeRes.ok) {
+      if (complete_res.ok) {
         console.log(
-          `✓ Completed upload session successfully (${testFileName})`,
+          `✓ Completed upload session successfully (${test_file_name})`,
         );
       } else {
         console.error(
-          `✗ Completing upload session failed with HTTP ${completeRes.status}`,
+          `✗ Completing upload session failed with HTTP ${complete_res.status}`,
         );
       }
     } else {
       console.error(
-        `✗ Initializing upload session failed with HTTP ${initRes.status}`,
+        `✗ Initializing upload session failed with HTTP ${init_res.status}`,
       );
     }
   } catch (err: any) {
@@ -239,17 +241,17 @@ async function runAdminTests() {
   // 5. Test Resumable Download (HTTP Range Request)
   console.log("\n[5/5] Testing Resumable Download (Range: bytes=0-100)...");
   try {
-    const dlRes = await fetch(`${SERVER_URL}/api/v1/storage/files?path=/`, {
+    const dl_res = await fetch(`${SERVER_URL}/api/v1/storage/files?path=/`, {
       method: "GET",
-      headers: { Range: "bytes=0-100", ...authHeaders },
+      headers: { Range: "bytes=0-100", ...auth_headers },
     });
 
-    if (dlRes.status === 206 || dlRes.ok) {
+    if (dl_res.status === 206 || dl_res.ok) {
       console.log(
-        `✓ Range download request returned status ${dlRes.status} (Content-Range: ${dlRes.headers.get("content-range") || "n/a"})`,
+        `✓ Range download request returned status ${dl_res.status} (Content-Range: ${dl_res.headers.get("content-range") || "n/a"})`,
       );
     } else {
-      console.log(`! Download request returned HTTP ${dlRes.status}`);
+      console.log(`! Download request returned HTTP ${dl_res.status}`);
     }
   } catch (err: any) {
     console.error(`✗ Resumable download test error: ${err.message}`);
@@ -260,7 +262,7 @@ async function runAdminTests() {
   console.log("==========================================");
 }
 
-runAdminTests().catch((e) => {
-  console.error("Test execution failed:", e);
+runAdminTests().catch((t_e) => {
+  console.error("Test execution failed:", t_e);
   process.exit(1);
 });

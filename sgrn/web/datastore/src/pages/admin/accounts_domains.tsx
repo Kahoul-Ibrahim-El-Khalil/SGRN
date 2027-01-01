@@ -9,17 +9,17 @@ import { errorMessage } from "@/lib/errors";
 import { ENCRYPTION_POLICIES, ENCRYPTION_POLICY_LABELS, type DomainRecord, type EncryptionPolicy } from "./accounts_shared";
 
 export function DomainConfigPanel() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const [domains, setDomains] = useState<DomainRecord[]>([]);
     const [drafts, setDrafts] = useState<Record<number, DomainDraft>>({});
     const [loading, setLoading] = useState(false);
-    const [savingId, setSavingId] = useState<number | null>(null);
+    const [saving_id, setSavingId] = useState<number | null>(null);
     const [creating, setCreating] = useState(false);
-    const [armingDelete, setArmingDelete] = useState<number | null>(null);
+    const [arming_delete, setArmingDelete] = useState<number | null>(null);
 
-    const [newName, setNewName] = useState("");
-    const [newParent, setNewParent] = useState("");
-    const [newPolicy, setNewPolicy] = useState<EncryptionPolicy>("optional");
+    const [new_name, setNewName] = useState("");
+    const [new_parent, setNewParent] = useState("");
+    const [new_policy, setNewPolicy] = useState<EncryptionPolicy>("optional");
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -37,30 +37,30 @@ export function DomainConfigPanel() {
             setDomains(data as DomainRecord[]);
         } catch (err: unknown) {
             console.error("Failed to load domains:", err);
-            showEvent("error", errorMessage(err, "Unable to load domain registry"));
+            show_event("error", errorMessage(err, "Unable to load domain registry"));
         } finally {
             setLoading(false);
         }
-    }, [showEvent]);
+    }, [show_event]);
 
     useEffect(() => {
         load();
     }, [load]);
 
     const handleCreate = useCallback(async () => {
-        if (!newName.trim()) {
-            showEvent("error", "Domain name is required");
+        if (!new_name.trim()) {
+            show_event("error", "Domain name is required");
             return;
         }
-        if (domains.some((d) => d.name.toLowerCase() === newName.trim().toLowerCase())) {
-            showEvent("error", `Domain "${newName.trim()}" already exists`);
+        if (domains.some((t_d) => t_d.name.toLowerCase() === new_name.trim().toLowerCase())) {
+            show_event("error", `Domain "${new_name.trim()}" already exists`);
             return;
         }
         setCreating(true);
         try {
-            const body: DomainsCreateRequest = { name: newName.trim(), encryption_policy: newPolicy };
-            if (newParent) {
-                body.parent_id = Number(newParent);
+            const body: DomainsCreateRequest = { name: new_name.trim(), encryption_policy: new_policy };
+            if (new_parent) {
+                body.parent_id = Number(new_parent);
             }
             const res = await authenticatedFetch("/api/v1/domains", {
                 method: "POST",
@@ -70,17 +70,17 @@ export function DomainConfigPanel() {
                 const err = await readBody<ApiErrorBody>(res, {});
                 throw new Error(err.message || err.error || `Failed to create domain (HTTP ${res.status})`);
             }
-            showEvent("success", `Domain "${newName.trim()}" registered with encryption policy: ${newPolicy}`);
+            show_event("success", `Domain "${new_name.trim()}" registered with encryption policy: ${new_policy}`);
             setNewName("");
             setNewParent("");
             setNewPolicy("optional");
             await load();
         } catch (err: unknown) {
-            showEvent("error", errorMessage(err, "Failed to create domain"));
+            show_event("error", errorMessage(err, "Failed to create domain"));
         } finally {
             setCreating(false);
         }
-    }, [newName, newParent, newPolicy, domains, load, showEvent]);
+    }, [new_name, new_parent, new_policy, domains, load, show_event]);
 
     const handleSave = useCallback(
         async (t_domain: DomainRecord) => {
@@ -93,15 +93,15 @@ export function DomainConfigPanel() {
                 // authority in the sub-tree, move supports re-parenting to
                 // root (the generated CRUD view cannot clear a NULL column).
                 // Only the encryption policy rides the generic CRUD PATCH.
-                const nameChanged = draft.name.trim() !== (t_domain.name ?? "");
-                const parentChanged = String(draft.parent_id ?? "null") !== String(t_domain.parent_id ?? "null");
-                const policyChanged = draft.encryption_policy !== (t_domain.encryption_policy || "optional");
-                if (!nameChanged && !parentChanged && !policyChanged) {
-                    showEvent("info", "No changes to save");
+                const name_changed = draft.name.trim() !== (t_domain.name ?? "");
+                const parent_changed = String(draft.parent_id ?? "null") !== String(t_domain.parent_id ?? "null");
+                const policy_changed = draft.encryption_policy !== (t_domain.encryption_policy || "optional");
+                if (!name_changed && !parent_changed && !policy_changed) {
+                    show_event("info", "No changes to save");
                     setSavingId(null);
                     return;
                 }
-                if (nameChanged) {
+                if (name_changed) {
                     if (!draft.name.trim()) {
                         throw new Error("Domain name must not be empty");
                     }
@@ -114,7 +114,7 @@ export function DomainConfigPanel() {
                         throw new Error(err.message || err.error || `Failed to rename domain (HTTP ${rres.status})`);
                     }
                 }
-                if (parentChanged) {
+                if (parent_changed) {
                     const mres = await authenticatedFetch(AdminBackendApiEndpoints.DOMAIN_MOVE(t_domain.id), {
                         method: "POST",
                         ...jsonBody<MoveDomainRequest>({ parent_id: draft.parent_id }),
@@ -124,7 +124,7 @@ export function DomainConfigPanel() {
                         throw new Error(err.message || err.error || `Failed to move domain (HTTP ${mres.status})`);
                     }
                 }
-                if (policyChanged) {
+                if (policy_changed) {
                     const res = await authenticatedFetch(`/api/v1/domains/${t_domain.id}`, {
                         method: "PATCH",
                         ...jsonBody<DomainsUpdateRequest>({ encryption_policy: draft.encryption_policy }),
@@ -134,20 +134,20 @@ export function DomainConfigPanel() {
                         throw new Error(err.message || err.error || `Failed to update domain (HTTP ${res.status})`);
                     }
                 }
-                showEvent("success", `Domain "${draft.name.trim()}" updated${nameChanged ? " (authorities re-labelled)" : ""}`);
+                show_event("success", `Domain "${draft.name.trim()}" updated${name_changed ? " (authorities re-labelled)" : ""}`);
                 await load();
             } catch (err: unknown) {
-                showEvent("error", errorMessage(err, "Failed to update domain"));
+                show_event("error", errorMessage(err, "Failed to update domain"));
             } finally {
                 setSavingId(null);
             }
         },
-        [drafts, load, showEvent],
+        [drafts, load, show_event],
     );
 
     const handleDelete = useCallback(
         async (t_domain: DomainRecord) => {
-            if (armingDelete !== t_domain.id) {
+            if (arming_delete !== t_domain.id) {
                 setArmingDelete(t_domain.id);
                 return;
             }
@@ -158,13 +158,13 @@ export function DomainConfigPanel() {
                     const err = await readBody<ApiErrorBody>(res, {});
                     throw new Error(err.message || err.error || `Failed to delete domain (HTTP ${res.status})`);
                 }
-                showEvent("success", `Domain "${t_domain.name}" deleted`);
+                show_event("success", `Domain "${t_domain.name}" deleted`);
                 await load();
             } catch (err: unknown) {
-                showEvent("error", errorMessage(err, "Failed to delete domain"));
+                show_event("error", errorMessage(err, "Failed to delete domain"));
             }
         },
-        [armingDelete, load, showEvent],
+        [arming_delete, load, show_event],
     );
 
     const draftFor = (t_domain: DomainRecord): DomainDraft =>
@@ -176,10 +176,10 @@ export function DomainConfigPanel() {
 
     const setDraft = (t_domain: DomainRecord, t_patch: Partial<DomainDraft>) => {
         const next = { ...draftFor(t_domain), ...t_patch };
-        setDrafts((prev) => ({ ...prev, [t_domain.id]: next }));
+        setDrafts((t_prev) => ({ ...t_prev, [t_domain.id]: next }));
     };
 
-    const hasChildren = (t_id: number): boolean => domains.some((d) => d.parent_id === t_id);
+    const hasChildren = (t_id: number): boolean => domains.some((t_d) => t_d.parent_id === t_id);
 
     return (
         <div className="governance-panel">
@@ -200,26 +200,26 @@ export function DomainConfigPanel() {
                     <input
                         className="input-desktop w-64"
                         placeholder="DOMAIN NAME *"
-                        value={newName}
-                        onChange={(e) => setNewName(e.target.value)}
+                        value={new_name}
+                        onChange={(t_e) => setNewName(t_e.target.value)}
                         maxLength={64}
                     />
-                    <select className="input-desktop w-56" value={newParent} onChange={(e) => setNewParent(e.target.value)}>
+                    <select className="input-desktop w-56" value={new_parent} onChange={(t_e) => setNewParent(t_e.target.value)}>
                         <option value="">PARENT DOMAIN: (root)</option>
-                        {domains.map((d) => (
-                            <option key={d.id} value={d.id}>
-                                {d.name} — {d.path || "/"}
+                        {domains.map((t_d) => (
+                            <option key={t_d.id} value={t_d.id}>
+                                {t_d.name} — {t_d.path || "/"}
                             </option>
                         ))}
                     </select>
                     <select
                         className="input-desktop w-56"
-                        value={newPolicy}
-                        onChange={(e) => setNewPolicy(e.target.value as EncryptionPolicy)}
+                        value={new_policy}
+                        onChange={(t_e) => setNewPolicy(t_e.target.value as EncryptionPolicy)}
                     >
-                        {ENCRYPTION_POLICIES.map((p) => (
-                            <option key={p} value={p}>
-                                {ENCRYPTION_POLICY_LABELS[p]}
+                        {ENCRYPTION_POLICIES.map((t_p) => (
+                            <option key={t_p} value={t_p}>
+                                {ENCRYPTION_POLICY_LABELS[t_p]}
                             </option>
                         ))}
                     </select>
@@ -245,38 +245,38 @@ export function DomainConfigPanel() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {domains.map((d) => {
-                                    const draft = draftFor(d);
-                                    const children = hasChildren(d.id);
+                                {domains.map((t_d) => {
+                                    const draft = draftFor(t_d);
+                                    const children = hasChildren(t_d.id);
                                     return (
-                                        <tr key={d.id}>
+                                        <tr key={t_d.id}>
                                             <td>
                                                 <input
                                                     className="input-desktop w-44"
                                                     value={draft.name}
-                                                    onChange={(e) => setDraft(d, { name: e.target.value })}
+                                                    onChange={(t_e) => setDraft(t_d, { name: t_e.target.value })}
                                                     maxLength={64}
                                                 />
                                             </td>
-                                            <td className="font-mono text-xs text-muted-foreground">{d.path || "/"}</td>
+                                            <td className="font-mono text-xs text-muted-foreground">{t_d.path || "/"}</td>
                                             <td>
                                                 <select
                                                     className="input-desktop w-48"
                                                     value={draft.parent_id === null ? "" : String(draft.parent_id)}
-                                                    onChange={(e) =>
-                                                        setDraft(d, { parent_id: e.target.value ? Number(e.target.value) : null })
+                                                    onChange={(t_e) =>
+                                                        setDraft(t_d, { parent_id: t_e.target.value ? Number(t_e.target.value) : null })
                                                     }
                                                 >
                                                     {/* Re-parenting runs through the lifecycle MOVE
                                                         route, which supports returning to root. */}
                                                     <option value="">
-                                                        {d.parent_id == null ? "(root — current value)" : "(root — top level)"}
+                                                        {t_d.parent_id == null ? "(root — current value)" : "(root — top level)"}
                                                     </option>
                                                     {domains
-                                                        .filter((other) => other.id !== d.id)
-                                                        .map((other) => (
-                                                            <option key={other.id} value={other.id}>
-                                                                {other.name}
+                                                        .filter((t_other) => t_other.id !== t_d.id)
+                                                        .map((t_other) => (
+                                                            <option key={t_other.id} value={t_other.id}>
+                                                                {t_other.name}
                                                             </option>
                                                         ))}
                                                 </select>
@@ -285,11 +285,13 @@ export function DomainConfigPanel() {
                                                 <select
                                                     className={`input-desktop w-56 ${draft.encryption_policy === "required" ? "text-primary" : ""}`}
                                                     value={draft.encryption_policy}
-                                                    onChange={(e) => setDraft(d, { encryption_policy: e.target.value as EncryptionPolicy })}
+                                                    onChange={(t_e) =>
+                                                        setDraft(t_d, { encryption_policy: t_e.target.value as EncryptionPolicy })
+                                                    }
                                                 >
-                                                    {ENCRYPTION_POLICIES.map((p) => (
-                                                        <option key={p} value={p}>
-                                                            {ENCRYPTION_POLICY_LABELS[p]}
+                                                    {ENCRYPTION_POLICIES.map((t_p) => (
+                                                        <option key={t_p} value={t_p}>
+                                                            {ENCRYPTION_POLICY_LABELS[t_p]}
                                                         </option>
                                                     ))}
                                                 </select>
@@ -307,11 +309,11 @@ export function DomainConfigPanel() {
                                                     )}
                                                     <button
                                                         className="btn-desktop h-7 px-3"
-                                                        onClick={() => handleSave(d)}
-                                                        disabled={savingId === d.id}
+                                                        onClick={() => handleSave(t_d)}
+                                                        disabled={saving_id === t_d.id}
                                                         title="Save domain configuration"
                                                     >
-                                                        {savingId === d.id ? (
+                                                        {saving_id === t_d.id ? (
                                                             <Loader2 className="animate-spin" size={14} />
                                                         ) : (
                                                             <Save size={14} />
@@ -319,12 +321,12 @@ export function DomainConfigPanel() {
                                                         <span>&nbsp;SAVE</span>
                                                     </button>
                                                     <button
-                                                        className={`btn-desktop h-7 px-3 ${armingDelete === d.id ? "btn-desktop-primary" : ""}`}
-                                                        onClick={() => handleDelete(d)}
+                                                        className={`btn-desktop h-7 px-3 ${arming_delete === t_d.id ? "btn-desktop-primary" : ""}`}
+                                                        onClick={() => handleDelete(t_d)}
                                                         disabled={children}
                                                         title={children ? "Delete or reassign sub-domains first" : "Delete domain"}
                                                     >
-                                                        {armingDelete === d.id ? "CONFIRM" : <Trash2 size={14} />}
+                                                        {arming_delete === t_d.id ? "CONFIRM" : <Trash2 size={14} />}
                                                     </button>
                                                 </div>
                                             </td>

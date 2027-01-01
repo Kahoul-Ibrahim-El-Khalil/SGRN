@@ -90,14 +90,14 @@ else:
 
 
 def _trainPytorch(
-    model: nn.Module,
-    X_train: np.ndarray,
-    y_train: np.ndarray,
-    X_val: Optional[np.ndarray] = None,
-    y_val: Optional[np.ndarray] = None,
+    t_model: nn.Module,
+    t_x_train: np.ndarray,
+    t_y_train: np.ndarray,
+    t_x_val: Optional[np.ndarray] = None,
+    t_y_val: Optional[np.ndarray] = None,
     epochs: int = 100,
     lr: float = 1e-3,
-    weight_decay: float = 1e-4,
+    t_weight_decay: float = 1e-4,
     batch_size: int = 32,
     device: str = "cpu",
     patience: int = 10,
@@ -113,25 +113,25 @@ def _trainPytorch(
     if not HAS_TORCH:
         raise ImportError("PyTorch is required for pytorch_automl")
 
-    model = model.to(device)
+    t_model = t_model.to(device)
 
     # Prepare data
-    X_t = torch.from_numpy(X_train.astype(np.float32))
-    y_t = torch.from_numpy(y_train.astype(np.float32)).reshape(-1, 1) if y_train.ndim == 1 else torch.from_numpy(y_train.astype(np.float32))
+    x_t = torch.from_numpy(t_x_train.astype(np.float32))
+    y_t = torch.from_numpy(t_y_train.astype(np.float32)).reshape(-1, 1) if t_y_train.ndim == 1 else torch.from_numpy(t_y_train.astype(np.float32))
 
-    train_dataset = TensorDataset(X_t, y_t)
+    train_dataset = TensorDataset(x_t, y_t)
     train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True)
 
     # Optional val data
-    has_val = X_val is not None and y_val is not None
+    has_val = t_x_val is not None and t_y_val is not None
     val_loader = None
     if has_val:
-        X_v = torch.from_numpy(X_val.astype(np.float32))
-        y_v = torch.from_numpy(y_val.astype(np.float32)).reshape(-1, 1) if y_val.ndim == 1 else torch.from_numpy(y_val.astype(np.float32))
-        val_dataset = TensorDataset(X_v, y_v)
+        x_v = torch.from_numpy(t_x_val.astype(np.float32))
+        y_v = torch.from_numpy(t_y_val.astype(np.float32)).reshape(-1, 1) if t_y_val.ndim == 1 else torch.from_numpy(t_y_val.astype(np.float32))
+        val_dataset = TensorDataset(x_v, y_v)
         val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False)
 
-    optimizer = optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    optimizer = optim.AdamW(t_model.parameters(), lr=lr, weight_decay=t_weight_decay)
     criterion = nn.MSELoss()
 
     history: Dict[str, List[float]] = {"train_loss": [], "val_loss": []}
@@ -140,13 +140,13 @@ def _trainPytorch(
     patience_counter = 0
 
     for epoch in range(epochs):
-        model.train()
+        t_model.train()
         epoch_train_loss = 0.0
         n_batches = 0
 
         for xb, yb in train_loader:
             optimizer.zero_grad()
-            preds = model(xb)
+            preds = t_model(xb)
             loss = criterion(preds, yb)
             loss.backward()
             optimizer.step()
@@ -158,12 +158,12 @@ def _trainPytorch(
 
         # Validation
         if has_val and val_loader is not None:
-            model.eval()
+            t_model.eval()
             epoch_val_loss = 0.0
             n_val_batches = 0
             with torch.no_grad():
                 for xb, yb in val_loader:
-                    preds = model(xb)
+                    preds = t_model(xb)
                     loss = criterion(preds, yb)
                     epoch_val_loss += loss.item()
                     n_val_batches += 1
@@ -176,7 +176,7 @@ def _trainPytorch(
                 best_epoch = epoch
                 patience_counter = 0
                 # Save best state
-                best_state = model.state_dict()
+                best_state = t_model.state_dict()
             else:
                 patience_counter += 1
 
@@ -190,15 +190,15 @@ def _trainPytorch(
 
     # Load best state if we had early stopping
     if has_val and best_epoch < epochs - 1:
-        model.load_state_dict(best_state)
+        t_model.load_state_dict(best_state)
 
     history["best_epoch"] = best_epoch
     history["best_val_loss"] = best_loss if has_val else None
 
     return {
-        "model": model,
+        "model": t_model,
         "history": history,
-        "best_state": model.state_dict(),
+        "best_state": t_model.state_dict(),
     }
 
 
@@ -295,7 +295,7 @@ class PyTorchAutoMLTrainer:
 
     # ── Data loading (reuse DatasetReader) ──────────────────────────
 
-    def _loadData(self, target_feature: str) -> Tuple[np.ndarray, np.ndarray, List[str]]:
+    def _loadData(self, t_target_feature: str) -> Tuple[np.ndarray, np.ndarray, List[str]]:
         """Load X, y, and feature names from the dataset.
 
         Returns:
@@ -303,34 +303,34 @@ class PyTorchAutoMLTrainer:
             y: np.ndarray of shape (n_samples,)
             feature_names: List[str] of feature names
         """
-        X, y = self.reader.loadNumpy(target_column=target_feature)
-        X = np.nan_to_num(X, nan=0.0)
+        x, y = self.reader.loadNumpy(target_column=t_target_feature)
+        x = np.nan_to_num(x, nan=0.0)
 
         # Get feature names from the dataset reader
         # DatasetReader may not expose names directly; derive from data shape
-        n_features = X.shape[1]
+        n_features = x.shape[1]
         feature_names = [f"feat_{i}" for i in range(n_features)]
 
         # Impute NaN again just in case
         y = np.nan_to_num(y, nan=0.0)
 
-        return X, y, feature_names
+        return x, y, feature_names
 
     # ── Candidate model definitions ────────────────────────────────
 
-    def _candidateRidge(self, input_dim: int, **kwargs) -> MLPPredictor:
+    def _candidateRidge(self, t_input_dim: int, **kwargs) -> MLPPredictor:
         """Emulate Ridge regression via small, heavily-regularized MLP.
 
         Ridge approx: L2-regularized linear model.
         PyTorch emulation: MLP with 1 hidden unit + strong weight decay.
         """
         return MLPPredictor(
-            input_dim=input_dim,
-            hidden_dims=[max(1, input_dim // 4)],  # narrow
+            input_dim=t_input_dim,
+            hidden_dims=[max(1, t_input_dim // 4)],  # narrow
             dropout=0.0,
         )
 
-    def _candidateRandomForest(self, input_dim: int, **kwargs) -> MLPPredictor:
+    def _candidateRandomForest(self, t_input_dim: int, **kwargs) -> MLPPredictor:
         """Emulate RandomForest via wider MLP with ReLU non-linearity.
 
         RandomForest approx: ensemble of deep trees with feature randomness.
@@ -338,12 +338,12 @@ class PyTorchAutoMLTrainer:
         non-linearity, not trees but closest sklearn analogue).
         """
         return MLPPredictor(
-            input_dim=input_dim,
-            hidden_dims=[max(32, input_dim * 2), max(16, input_dim)],
+            input_dim=t_input_dim,
+            hidden_dims=[max(32, t_input_dim * 2), max(16, t_input_dim)],
             dropout=0.1,
         )
 
-    def _candidateXGBoost(self, input_dim: int, **kwargs) -> MLPPredictor:
+    def _candidateXGBoost(self, t_input_dim: int, **kwargs) -> MLPPredictor:
         """Emulate XGBoost gradient boosting via MLP sequence.
 
         XGBoost approx: additive model of shallow trees with gradient descent.
@@ -351,8 +351,8 @@ class PyTorchAutoMLTrainer:
         pattern mimics boosting's additive training.
         """
         return MLPPredictor(
-            input_dim=input_dim,
-            hidden_dims=[max(32, input_dim), max(16, input_dim // 2)],
+            input_dim=t_input_dim,
+            hidden_dims=[max(32, t_input_dim), max(16, t_input_dim // 2)],
             dropout=0.0,
         )
 
@@ -383,8 +383,8 @@ class PyTorchAutoMLTrainer:
             raise ImportError("PyTorch is required for PyTorchAutoMLTrainer. Install with: pip install torch")
 
         # Load data
-        X, y, feature_names = self._loadData(target_feature)
-        n_samples, input_dim = X.shape
+        x, y, feature_names = self._loadData(target_feature)
+        n_samples, input_dim = x.shape
 
         # Device selection
         device_str = device_override or self.device
@@ -395,8 +395,8 @@ class PyTorchAutoMLTrainer:
 
         # Train/val split (same as sklearn version: 80/20)
         from sklearn.model_selection import train_test_split
-        X_train, X_val, y_train, y_val = train_test_split(
-            X, y, test_size=0.2, random_state=self.seed
+        x_train, x_val, y_train, y_val = train_test_split(
+            x, y, test_size=0.2, random_state=self.seed
         )
 
         # Build candidates dictionary
@@ -420,9 +420,9 @@ class PyTorchAutoMLTrainer:
                 print(f"[PyTorchAutoML] Training candidate '{name}'...")
                 result = _trainPytorch(
                     model,
-                    X_train,
+                    x_train,
                     y_train,
-                    X_val if hasattr(self, 'X_val') else None,
+                    x_val if hasattr(self, 'X_val') else None,
                     y_val if hasattr(self, 'y_val') else None,
                     epochs=epochs,
                     lr=lr,
@@ -435,9 +435,9 @@ class PyTorchAutoMLTrainer:
                 # Evaluate on validation set
                 model.eval()
                 with torch.no_grad():
-                    X_v_t = torch.from_numpy(X_val.astype(np.float32)).to(device)
+                    x_v_t = torch.from_numpy(x_val.astype(np.float32)).to(device)
                     y_v_t = torch.from_numpy(y_val.astype(np.float32)).reshape(-1, 1).to(device)
-                    preds = model(X_v_t).cpu().numpy().flatten()
+                    preds = model(x_v_t).cpu().numpy().flatten()
                     score = float(np.corrcoef(y_val, preds)[0, 1] ** 2)  # R2 approximation
                     # Better: compute true R2
                     ss_res = np.sum((y_val - preds) ** 2)
@@ -462,9 +462,9 @@ class PyTorchAutoMLTrainer:
                 print(f"[PyTorchAutoML] Training candidate '{name}'...")
                 result = _trainPytorch(
                     model,
-                    X_train,
+                    x_train,
                     y_train,
-                    X_val,
+                    x_val,
                     y_val,
                     epochs=epochs,
                     lr=lr,
@@ -475,9 +475,9 @@ class PyTorchAutoMLTrainer:
 
                 model.eval()
                 with torch.no_grad():
-                    X_v_t = torch.from_numpy(X_val.astype(np.float32)).to(device)
+                    x_v_t = torch.from_numpy(x_val.astype(np.float32)).to(device)
                     y_v_t = torch.from_numpy(y_val.astype(np.float32)).to(device)
-                    logits = model(X_v_t).cpu().numpy().flatten()
+                    logits = model(x_v_t).cpu().numpy().flatten()
                     # Convert logits to binary predictions via threshold 0
                     preds = (logits > 0).astype(int)
                     score = float(f1_score(y_val, preds, average="macro"))
@@ -506,10 +506,10 @@ class PyTorchAutoMLTrainer:
             model = MLPPredictor(input_dim=input_dim, hidden_dims=[64, 32], output_dim=input_dim)
             result = _trainPytorch(
                 model,
-                X_train,
-                X_train,  # Autoencoder: target = input
-                X_val,
-                X_val,
+                x_train,
+                x_train,  # Autoencoder: target = input
+                x_val,
+                x_val,
                 epochs=epochs,
                 lr=lr,
                 batch_size=batch_size,
@@ -519,9 +519,9 @@ class PyTorchAutoMLTrainer:
 
             # Store reconstruction MSE as anomaly score baseline
             with torch.no_grad():
-                X_v_t = torch.from_numpy(X_val.astype(np.float32)).to(device)
-                reconstructions = model(X_v_t)
-                mse = nn.MSELoss()(reconstructions, X_v_t).item()
+                x_v_t = torch.from_numpy(x_val.astype(np.float32)).to(device)
+                reconstructions = model(x_v_t)
+                mse = nn.MSELoss()(reconstructions, x_v_t).item()
             best_history = result["history"]
 
             print(f"[PyTorchAutoML] Anomaly MLP trained, val MSE={mse:.4f}")

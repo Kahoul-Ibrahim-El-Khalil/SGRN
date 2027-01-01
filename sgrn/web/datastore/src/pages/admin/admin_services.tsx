@@ -61,22 +61,30 @@ interface AutomatedServicesPanelProps {
     onOrgChange: (t_event: React.ChangeEvent<HTMLSelectElement>) => void;
 }
 
-export function AutomatedServicesPanel({ organisations, domains, selectedOrg, onOrgChange }: AutomatedServicesPanelProps) {
-    const { showEvent } = useEvent();
-    const [svcCredentials, setSvcCredentials] = useState<AutomatedServiceCredentials>(INITIAL_AUTOMATED_SERVICE_CREDENTIALS);
+export function AutomatedServicesPanel({
+    organisations: t_organisations,
+    domains: t_domains,
+    selectedOrg: t_selected_org,
+    onOrgChange: t_on_org_change,
+}: AutomatedServicesPanelProps) {
+    const { showEvent: show_event } = useEvent();
+    const [svc_credentials, setSvcCredentials] = useState<AutomatedServiceCredentials>(INITIAL_AUTOMATED_SERVICE_CREDENTIALS);
     const patchSvcCredentials = useCallback(
-        (t_patch: Partial<AutomatedServiceCredentials>) => setSvcCredentials((prev) => ({ ...prev, ...t_patch })),
+        (t_patch: Partial<AutomatedServiceCredentials>) => setSvcCredentials((t_prev) => ({ ...t_prev, ...t_patch })),
         [],
     );
-    const [automatedServices, setAutomatedServices] = useState<AutomatedServiceListEntry[]>([]);
-    const [automatedServiceListError, setAutomatedServiceListError] = useState<string | null>(null);
-    const [loadingAutomatedServices, setLoadingAutomatedServices] = useState(false);
-    const [rotatingAutomatedServiceId, setRotatingAutomatedServiceId] = useState<number | null>(null);
-    const [serviceMeta, setServiceMeta] = useState<ServiceMetaState>(INITIAL_SERVICE_META_STATE);
-    const patchServiceMeta = useCallback((t_patch: Partial<ServiceMetaState>) => setServiceMeta((prev) => ({ ...prev, ...t_patch })), []);
-    const [serviceQuota, setServiceQuota] = useState<ServiceQuotaState>(INITIAL_SERVICE_QUOTA_STATE);
+    const [automated_services, setAutomatedServices] = useState<AutomatedServiceListEntry[]>([]);
+    const [automated_service_list_error, setAutomatedServiceListError] = useState<string | null>(null);
+    const [loading_automated_services, setLoadingAutomatedServices] = useState(false);
+    const [rotating_automated_service_id, setRotatingAutomatedServiceId] = useState<number | null>(null);
+    const [service_meta, setServiceMeta] = useState<ServiceMetaState>(INITIAL_SERVICE_META_STATE);
+    const patchServiceMeta = useCallback(
+        (t_patch: Partial<ServiceMetaState>) => setServiceMeta((t_prev) => ({ ...t_prev, ...t_patch })),
+        [],
+    );
+    const [service_quota, setServiceQuota] = useState<ServiceQuotaState>(INITIAL_SERVICE_QUOTA_STATE);
     const patchServiceQuota = useCallback(
-        (t_patch: Partial<ServiceQuotaState>) => setServiceQuota((prev) => ({ ...prev, ...t_patch })),
+        (t_patch: Partial<ServiceQuotaState>) => setServiceQuota((t_prev) => ({ ...t_prev, ...t_patch })),
         [],
     );
     const [submitting, setSubmitting] = useState(false);
@@ -93,13 +101,13 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
             if (!Array.isArray(payload)) {
                 throw new Error("Unexpected automated service list format");
             }
-            const parsed: AutomatedServiceListEntry[] = payload.map((entry) => {
+            const parsed: AutomatedServiceListEntry[] = payload.map((t_entry) => {
                 let metadata: Record<string, unknown> = {};
-                if (typeof entry.metadata === "object" && entry.metadata !== null) {
-                    metadata = entry.metadata as Record<string, unknown>;
-                } else if (typeof entry.metadata === "string" && entry.metadata) {
+                if (typeof t_entry.metadata === "object" && t_entry.metadata !== null) {
+                    metadata = t_entry.metadata as Record<string, unknown>;
+                } else if (typeof t_entry.metadata === "string" && t_entry.metadata) {
                     try {
-                        const parsed_meta: unknown = JSON.parse(entry.metadata);
+                        const parsed_meta: unknown = JSON.parse(t_entry.metadata);
                         if (typeof parsed_meta === "object" && parsed_meta !== null) {
                             metadata = parsed_meta as Record<string, unknown>;
                         }
@@ -108,15 +116,15 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                     }
                 }
                 return {
-                    id: Number(entry.id) || 0,
-                    name: String(entry.name || "Unknown"),
-                    token: String(entry.token || ""),
-                    description: entry.description == null ? null : String(entry.description),
+                    id: Number(t_entry.id) || 0,
+                    name: String(t_entry.name || "Unknown"),
+                    token: String(t_entry.token || ""),
+                    description: t_entry.description == null ? null : String(t_entry.description),
                     metadata,
-                    is_active: String(entry.status || "") === "active",
-                    status: String(entry.status || "active"),
-                    domain: String(entry.domain || ""),
-                    created_at: String(entry.created_at || ""),
+                    is_active: String(t_entry.status || "") === "active",
+                    status: String(t_entry.status || "active"),
+                    domain: String(t_entry.domain || ""),
+                    created_at: String(t_entry.created_at || ""),
                 };
             });
             setAutomatedServices(parsed);
@@ -124,24 +132,24 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
             setServiceQuota(INITIAL_SERVICE_QUOTA_STATE);
         } catch (error) {
             console.error("Failed to fetch automated services:", error);
-            showEvent("error", "Unable to load automated service roster");
+            show_event("error", "Unable to load automated service roster");
             setAutomatedServiceListError("Unable to load automated service roster");
         } finally {
             setLoadingAutomatedServices(false);
         }
-    }, [showEvent]);
+    }, [show_event]);
 
     useEffect(() => {
         void fetchAutomatedServices();
     }, [fetchAutomatedServices]);
 
     const rotateAutomatedServiceToken = useCallback(
-        async (svcId: number, svcName: string) => {
-            setRotatingAutomatedServiceId(svcId);
+        async (t_svc_id: number, t_svc_name: string) => {
+            setRotatingAutomatedServiceId(t_svc_id);
             try {
                 const response = await authenticatedFetch(AdminBackendApiEndpoints.ROTATE_AUTOMATED_SERVICE_TOKEN, {
                     method: "POST",
-                    ...jsonBody<RotateAutomatedServiceTokenRequest>({ automated_service_id: svcId }),
+                    ...jsonBody<RotateAutomatedServiceTokenRequest>({ automated_service_id: t_svc_id }),
                 });
                 const payload = await readBody<ServiceRotationResponse>(response);
                 if (!response.ok) {
@@ -150,33 +158,33 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                 patchSvcCredentials({
                     token: payload.token,
                     secret: payload.token_secret,
-                    statusLabel: `Credentials rotated for ${svcName}`,
+                    statusLabel: `Credentials rotated for ${t_svc_name}`,
                 });
-                showEvent("success", `Service ${svcName} tokens rotated`);
+                show_event("success", `Service ${t_svc_name} tokens rotated`);
                 void fetchAutomatedServices();
             } catch (error) {
                 console.error("Rotation failed:", error);
-                showEvent("error", "Unable to rotate automated service token");
+                show_event("error", "Unable to rotate automated service token");
             } finally {
                 setRotatingAutomatedServiceId(null);
             }
         },
-        [fetchAutomatedServices, patchSvcCredentials, showEvent],
+        [fetchAutomatedServices, patchSvcCredentials, show_event],
     );
 
     const serviceMetaDraftFor = useCallback(
         (t_svc: AutomatedServiceListEntry): { meta: string; description: string } =>
-            serviceMeta.drafts[t_svc.id] ?? { meta: JSON.stringify(t_svc.metadata, null, 2), description: t_svc.description ?? "" },
-        [serviceMeta.drafts],
+            service_meta.drafts[t_svc.id] ?? { meta: JSON.stringify(t_svc.metadata, null, 2), description: t_svc.description ?? "" },
+        [service_meta.drafts],
     );
 
     const setServiceMetaDraft = useCallback((t_svc: AutomatedServiceListEntry, t_patch: Partial<{ meta: string; description: string }>) => {
-        setServiceMeta((prev) => ({
-            ...prev,
+        setServiceMeta((t_prev) => ({
+            ...t_prev,
             drafts: {
-                ...prev.drafts,
+                ...t_prev.drafts,
                 [t_svc.id]: {
-                    ...(prev.drafts[t_svc.id] ?? {
+                    ...(t_prev.drafts[t_svc.id] ?? {
                         meta: JSON.stringify(t_svc.metadata, null, 2),
                         description: t_svc.description ?? "",
                     }),
@@ -188,7 +196,7 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
 
     const saveServiceMetadata = useCallback(
         async (t_svc: AutomatedServiceListEntry) => {
-            const draft = serviceMeta.drafts[t_svc.id] ?? {
+            const draft = service_meta.drafts[t_svc.id] ?? {
                 meta: JSON.stringify(t_svc.metadata, null, 2),
                 description: t_svc.description ?? "",
             };
@@ -196,11 +204,11 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
             try {
                 parsed = JSON.parse(draft.meta || "{}");
             } catch {
-                showEvent("error", `Metadata for ${t_svc.name} must be valid JSON`);
+                show_event("error", `Metadata for ${t_svc.name} must be valid JSON`);
                 return;
             }
             if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-                showEvent("error", "Metadata must be a JSON object");
+                show_event("error", "Metadata must be a JSON object");
                 return;
             }
             patchServiceMeta({ savingId: t_svc.id });
@@ -216,16 +224,16 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                 if (!response.ok) {
                     throw new Error(payload.error || `Failed to update metadata (HTTP ${response.status})`);
                 }
-                showEvent("success", `Configuration updated for ${t_svc.name}`);
+                show_event("success", `Configuration updated for ${t_svc.name}`);
                 await fetchAutomatedServices();
             } catch (error: unknown) {
                 console.error("Metadata update failed:", error);
-                showEvent("error", errorMessage(error, "Unable to update service metadata"));
+                show_event("error", errorMessage(error, "Unable to update service metadata"));
             } finally {
                 patchServiceMeta({ savingId: null });
             }
         },
-        [serviceMeta.drafts, patchServiceMeta, fetchAutomatedServices, showEvent],
+        [service_meta.drafts, patchServiceMeta, fetchAutomatedServices, show_event],
     );
 
     const setServiceStatus = useCallback(
@@ -240,29 +248,29 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                 if (!response.ok) {
                     throw new Error(payload.error || `Failed to set status (HTTP ${response.status})`);
                 }
-                showEvent("success", `${t_svc.name} is now ${t_status}`);
+                show_event("success", `${t_svc.name} is now ${t_status}`);
                 await fetchAutomatedServices();
             } catch (error: unknown) {
                 console.error("Status update failed:", error);
-                showEvent("error", errorMessage(error, "Unable to set service status"));
+                show_event("error", errorMessage(error, "Unable to set service status"));
             } finally {
                 patchServiceMeta({ savingStatusId: null });
             }
         },
-        [patchServiceMeta, fetchAutomatedServices, showEvent],
+        [patchServiceMeta, fetchAutomatedServices, show_event],
     );
 
     const serviceQuotaDraftFor = useCallback(
         (t_svc: AutomatedServiceListEntry): { storageMb: string; entries: string } =>
-            serviceQuota.drafts[t_svc.id] ?? { storageMb: "", entries: "" },
-        [serviceQuota.drafts],
+            service_quota.drafts[t_svc.id] ?? { storageMb: "", entries: "" },
+        [service_quota.drafts],
     );
 
     const setServiceQuotaDraft = useCallback(
         (t_svc: AutomatedServiceListEntry, t_patch: Partial<{ storageMb: string; entries: string }>) => {
-            setServiceQuota((prev) => ({
-                ...prev,
-                drafts: { ...prev.drafts, [t_svc.id]: { ...(prev.drafts[t_svc.id] ?? { storageMb: "", entries: "" }), ...t_patch } },
+            setServiceQuota((t_prev) => ({
+                ...t_prev,
+                drafts: { ...t_prev.drafts, [t_svc.id]: { ...(t_prev.drafts[t_svc.id] ?? { storageMb: "", entries: "" }), ...t_patch } },
             }));
         },
         [],
@@ -270,25 +278,25 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
 
     const saveServiceQuota = useCallback(
         async (t_svc: AutomatedServiceListEntry) => {
-            const draft = serviceQuota.drafts[t_svc.id] ?? { storageMb: "", entries: "" };
+            const draft = service_quota.drafts[t_svc.id] ?? { storageMb: "", entries: "" };
             if (draft.storageMb.trim() === "" && draft.entries.trim() === "") {
-                showEvent("warning", "Enter a storage cap (MB) and/or an entry cap to apply");
+                show_event("warning", "Enter a storage cap (MB) and/or an entry cap to apply");
                 return;
             }
-            let storageBytes: number | undefined;
+            let storage_bytes: number | undefined;
             if (draft.storageMb.trim() !== "") {
                 const bytes = mbToBytes(draft.storageMb);
                 if (bytes === null) {
-                    showEvent("error", "Storage cap must be a non-negative MB value");
+                    show_event("error", "Storage cap must be a non-negative MB value");
                     return;
                 }
-                storageBytes = bytes;
+                storage_bytes = bytes;
             }
             let entries: number | undefined;
             if (draft.entries.trim() !== "") {
                 const n = Number(draft.entries);
                 if (!Number.isInteger(n) || n < 0) {
-                    showEvent("error", "Entry cap must be a non-negative integer");
+                    show_event("error", "Entry cap must be a non-negative integer");
                     return;
                 }
                 entries = n;
@@ -298,27 +306,27 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                 const res = await updateQuota({
                     kind: "service",
                     id: t_svc.id,
-                    storage_limit_bytes: storageBytes,
+                    storage_limit_bytes: storage_bytes,
                     entry_count_limit: entries,
                 });
                 if (res.error) {
                     throw new Error(res.error);
                 }
-                showEvent("success", `Quota updated for ${t_svc.name}`);
-                setServiceQuota((prev) => ({ ...prev, drafts: { ...prev.drafts, [t_svc.id]: { storageMb: "", entries: "" } } }));
+                show_event("success", `Quota updated for ${t_svc.name}`);
+                setServiceQuota((t_prev) => ({ ...t_prev, drafts: { ...t_prev.drafts, [t_svc.id]: { storageMb: "", entries: "" } } }));
             } catch (error: unknown) {
                 console.error("Service quota update failed:", error);
-                showEvent("error", errorMessage(error, "Unable to update service quota"));
+                show_event("error", errorMessage(error, "Unable to update service quota"));
             } finally {
                 patchServiceQuota({ savingId: null });
             }
         },
-        [serviceQuota.drafts, patchServiceQuota, showEvent],
+        [service_quota.drafts, patchServiceQuota, show_event],
     );
 
     const deleteService = useCallback(
         async (t_svc: AutomatedServiceListEntry) => {
-            if (serviceMeta.armingDeleteId !== t_svc.id) {
+            if (service_meta.armingDeleteId !== t_svc.id) {
                 patchServiceMeta({ armingDeleteId: t_svc.id });
                 return;
             }
@@ -331,45 +339,45 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                 if (!response.ok) {
                     throw new Error(payload.error || `Failed to delete service (HTTP ${response.status})`);
                 }
-                showEvent("success", `Service ${t_svc.name} deleted`);
+                show_event("success", `Service ${t_svc.name} deleted`);
                 await fetchAutomatedServices();
             } catch (error: unknown) {
                 console.error("Service delete failed:", error);
-                showEvent("error", errorMessage(error, "Unable to delete service"));
+                show_event("error", errorMessage(error, "Unable to delete service"));
             } finally {
                 patchServiceMeta({ deletingId: null });
             }
         },
-        [serviceMeta.armingDeleteId, patchServiceMeta, fetchAutomatedServices, showEvent],
+        [service_meta.armingDeleteId, patchServiceMeta, fetchAutomatedServices, show_event],
     );
 
     const handleRegisterAutomatedService = useCallback(
         async (t_event: React.FormEvent<HTMLFormElement>) => {
             t_event.preventDefault();
             const form = new FormData(t_event.currentTarget);
-            const formEl = t_event.currentTarget;
+            const form_el = t_event.currentTarget;
 
-            const serviceKind = form.get("service_kind")?.toString().trim() || "";
+            const service_kind = form.get("service_kind")?.toString().trim() || "";
             const payload: RegisterAutomatedServiceRequest = {
                 name: form.get("service_name")?.toString().trim() || "",
                 organisation: form.get("organisation")?.toString() || "",
-                metadata: rawJson(serviceKind ? { kind: serviceKind } : {}),
+                metadata: rawJson(service_kind ? { kind: service_kind } : {}),
                 domain: form.get("domain")?.toString()?.trim() || "",
             };
 
             if (!payload.name) {
-                showEvent("warning", "Please fill in the service name");
+                show_event("warning", "Please fill in the service name");
                 return;
             }
 
-            const storageCapRaw = form.get("storage_cap_mb")?.toString().trim() || "";
-            if (storageCapRaw) {
-                const storageBytes = mbToBytes(storageCapRaw);
-                if (storageBytes === null) {
-                    showEvent("error", "Storage cap must be a non-negative MB value");
+            const storage_cap_raw = form.get("storage_cap_mb")?.toString().trim() || "";
+            if (storage_cap_raw) {
+                const storage_bytes = mbToBytes(storage_cap_raw);
+                if (storage_bytes === null) {
+                    show_event("error", "Storage cap must be a non-negative MB value");
                     return;
                 }
-                payload.storage_limit = storageBytes;
+                payload.storage_limit = storage_bytes;
             }
 
             setSubmitting(true);
@@ -382,29 +390,29 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                 });
                 const result = await readBody<ServiceRegistrationResponse>(response);
                 if (response.ok) {
-                    showEvent("success", `Service ${payload.name} registered!`);
+                    show_event("success", `Service ${payload.name} registered!`);
                     patchSvcCredentials({
                         token: result.token,
                         secret: result.token_secret,
                         statusLabel: `Service ${payload.name} credentials ready`,
                     });
                     void fetchAutomatedServices();
-                    formEl.reset();
+                    form_el.reset();
                 } else {
-                    showEvent("error", result.message || result.error || "Registration failed");
+                    show_event("error", result.message || result.error || "Registration failed");
                 }
             } catch {
-                showEvent("error", "Server error");
+                show_event("error", "Server error");
             } finally {
                 setSubmitting(false);
             }
         },
-        [showEvent, patchSvcCredentials, fetchAutomatedServices],
+        [show_event, patchSvcCredentials, fetchAutomatedServices],
     );
 
-    const copyToClipboard = (text: string) => {
-        navigator.clipboard.writeText(text);
-        showEvent("success", "Copied to clipboard");
+    const copyToClipboard = (t_text: string) => {
+        navigator.clipboard.writeText(t_text);
+        show_event("success", "Copied to clipboard");
     };
 
     const renderOptions = (t_items: IdNamePair[]) =>
@@ -419,11 +427,11 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
             <form onSubmit={handleRegisterAutomatedService} className="reg-form">
                 <div className="reg-input-group">
                     <input name="service_name" placeholder="Service identifier *" className="input-desktop" required />
-                    <select name="organisation" className="input-desktop" defaultValue="" onChange={onOrgChange} required>
+                    <select name="organisation" className="input-desktop" defaultValue="" onChange={t_on_org_change} required>
                         <option value="" disabled>
                             Select organisation *
                         </option>
-                        {renderOptions(organisations)}
+                        {renderOptions(t_organisations)}
                     </select>
                 </div>
                 <div className="reg-input-group-3">
@@ -435,11 +443,11 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                         <option value="service">C++ Industrial Module</option>
                         <option value="integration">External Cloud Hub</option>
                     </select>
-                    <select name="domain" className="input-desktop" defaultValue="" required disabled={!selectedOrg}>
+                    <select name="domain" className="input-desktop" defaultValue="" required disabled={!t_selected_org}>
                         <option value="" disabled>
                             Network domain *
                         </option>
-                        {renderOptions(domains)}
+                        {renderOptions(t_domains)}
                     </select>
                     <input
                         name="storage_cap_mb"
@@ -455,26 +463,26 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                 </div>
             </form>
 
-            {svcCredentials.token && (
+            {svc_credentials.token && (
                 <div className="credentials-card">
                     <div className="credentials-header">
-                        <Check size={16} /> {svcCredentials.statusLabel}
+                        <Check size={16} /> {svc_credentials.statusLabel}
                     </div>
                     <div className="credential-field">
                         <label>Token</label>
                         <div className="credential-value">
-                            <code>{svcCredentials.token}</code>
-                            <button onClick={() => copyToClipboard(svcCredentials.token!)}>
+                            <code>{svc_credentials.token}</code>
+                            <button onClick={() => copyToClipboard(svc_credentials.token!)}>
                                 <Copy size={14} />
                             </button>
                         </div>
                     </div>
-                    {svcCredentials.secret && (
+                    {svc_credentials.secret && (
                         <div className="credential-field">
                             <label>Secret</label>
                             <div className="credential-value">
-                                <code>{svcCredentials.secret}</code>
-                                <button onClick={() => copyToClipboard(svcCredentials.secret!)}>
+                                <code>{svc_credentials.secret}</code>
+                                <button onClick={() => copyToClipboard(svc_credentials.secret!)}>
                                     <Copy size={14} />
                                 </button>
                             </div>
@@ -487,10 +495,10 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                 <div className="roster-toolbar">
                     <h3 className="roster-title">Service Inventory</h3>
                     <button onClick={fetchAutomatedServices} className="btn-desktop">
-                        <RefreshCw size={14} className={loadingAutomatedServices ? "drive-spin" : ""} />
+                        <RefreshCw size={14} className={loading_automated_services ? "drive-spin" : ""} />
                     </button>
                 </div>
-                {automatedServiceListError && <div className="admin-service-error">{automatedServiceListError}</div>}
+                {automated_service_list_error && <div className="admin-service-error">{automated_service_list_error}</div>}
                 <div className="panel">
                     <table className="datagrid-industrial">
                         <thead>
@@ -505,7 +513,7 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                             </tr>
                         </thead>
                         <tbody>
-                            {automatedServices.map((svc) => (
+                            {automated_services.map((svc) => (
                                 <tr key={svc.id}>
                                     <td className="admin-cell-bold">{svc.name}</td>
                                     <td className="admin-cell-primary">{svc.domain || "Global"}</td>
@@ -515,8 +523,8 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                                             <select
                                                 className="input-desktop w-36"
                                                 value={svc.status}
-                                                disabled={serviceMeta.savingStatusId === svc.id}
-                                                onChange={(e) => setServiceStatus(svc, e.target.value)}
+                                                disabled={service_meta.savingStatusId === svc.id}
+                                                onChange={(t_e) => setServiceStatus(svc, t_e.target.value)}
                                                 title="Operational status — non-active services lose credential access immediately"
                                             >
                                                 <option value="active">Active</option>
@@ -524,7 +532,7 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                                                 <option value="maintenance">Maintenance</option>
                                                 <option value="offline">Offline</option>
                                             </select>
-                                            {serviceMeta.savingStatusId === svc.id && <Loader2 size={14} className="drive-spin" />}
+                                            {service_meta.savingStatusId === svc.id && <Loader2 size={14} className="drive-spin" />}
                                         </div>
                                     </td>
                                     <td>
@@ -535,23 +543,23 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                                                     placeholder="Description"
                                                     maxLength={256}
                                                     value={serviceMetaDraftFor(svc).description}
-                                                    onChange={(e) => setServiceMetaDraft(svc, { description: e.target.value })}
+                                                    onChange={(t_e) => setServiceMetaDraft(svc, { description: t_e.target.value })}
                                                 />
                                                 <textarea
                                                     className="input-desktop font-mono admin-input-wide"
                                                     rows={2}
                                                     value={serviceMetaDraftFor(svc).meta}
-                                                    onChange={(e) => setServiceMetaDraft(svc, { meta: e.target.value })}
+                                                    onChange={(t_e) => setServiceMetaDraft(svc, { meta: t_e.target.value })}
                                                     spellCheck={false}
                                                 />
                                             </div>
                                             <button
                                                 className="btn-desktop h-7 px-3"
                                                 onClick={() => saveServiceMetadata(svc)}
-                                                disabled={serviceMeta.savingId === svc.id}
+                                                disabled={service_meta.savingId === svc.id}
                                                 title="Save description + metadata (merged into the service record)"
                                             >
-                                                {serviceMeta.savingId === svc.id ? (
+                                                {service_meta.savingId === svc.id ? (
                                                     <Loader2 size={14} className="drive-spin" />
                                                 ) : (
                                                     <Save size={14} />
@@ -569,7 +577,7 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                                                 placeholder="MB"
                                                 title="Storage cap in MB — empty = unchanged"
                                                 value={serviceQuotaDraftFor(svc).storageMb}
-                                                onChange={(e) => setServiceQuotaDraft(svc, { storageMb: e.target.value })}
+                                                onChange={(t_e) => setServiceQuotaDraft(svc, { storageMb: t_e.target.value })}
                                             />
                                             <input
                                                 className="input-desktop w-20"
@@ -579,15 +587,15 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                                                 placeholder="Entries"
                                                 title="Entry count cap — empty = unchanged"
                                                 value={serviceQuotaDraftFor(svc).entries}
-                                                onChange={(e) => setServiceQuotaDraft(svc, { entries: e.target.value })}
+                                                onChange={(t_e) => setServiceQuotaDraft(svc, { entries: t_e.target.value })}
                                             />
                                             <button
                                                 className="btn-desktop h-7 px-3"
                                                 onClick={() => saveServiceQuota(svc)}
-                                                disabled={serviceQuota.savingId === svc.id}
+                                                disabled={service_quota.savingId === svc.id}
                                                 title="Apply quota caps (empty fields are left unchanged)"
                                             >
-                                                {serviceQuota.savingId === svc.id ? (
+                                                {service_quota.savingId === svc.id ? (
                                                     <Loader2 size={14} className="drive-spin" />
                                                 ) : (
                                                     <Save size={14} />
@@ -600,24 +608,24 @@ export function AutomatedServicesPanel({ organisations, domains, selectedOrg, on
                                             <button
                                                 className="btn-desktop h-7 px-3"
                                                 onClick={() => rotateAutomatedServiceToken(svc.id, svc.name)}
-                                                disabled={rotatingAutomatedServiceId === svc.id}
+                                                disabled={rotating_automated_service_id === svc.id}
                                             >
-                                                {rotatingAutomatedServiceId === svc.id ? "Rotating..." : "Rotate Key"}
+                                                {rotating_automated_service_id === svc.id ? "Rotating..." : "Rotate Key"}
                                             </button>
                                             <button
                                                 className={`btn-desktop h-7 px-3 ${
-                                                    serviceMeta.armingDeleteId === svc.id ? "btn-desktop-primary btn-desktop--danger" : ""
+                                                    service_meta.armingDeleteId === svc.id ? "btn-desktop-primary btn-desktop--danger" : ""
                                                 }`}
                                                 onClick={() => deleteService(svc)}
                                                 onBlur={() => {
-                                                    if (serviceMeta.armingDeleteId === svc.id) patchServiceMeta({ armingDeleteId: null });
+                                                    if (service_meta.armingDeleteId === svc.id) patchServiceMeta({ armingDeleteId: null });
                                                 }}
-                                                disabled={serviceMeta.deletingId === svc.id}
+                                                disabled={service_meta.deletingId === svc.id}
                                                 title="Soft-delete this service and revoke its credentials"
                                             >
-                                                {serviceMeta.deletingId === svc.id ? (
+                                                {service_meta.deletingId === svc.id ? (
                                                     <Loader2 size={14} className="drive-spin" />
-                                                ) : serviceMeta.armingDeleteId === svc.id ? (
+                                                ) : service_meta.armingDeleteId === svc.id ? (
                                                     "Confirm Delete"
                                                 ) : (
                                                     <Trash2 size={14} />

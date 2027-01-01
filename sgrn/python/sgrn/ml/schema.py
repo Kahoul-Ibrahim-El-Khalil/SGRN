@@ -85,9 +85,9 @@ def inferDimensionFromName(name: str) -> str:
     return "General"
 
 
-def _extractEnum(ftype_str: str) -> List[str]:
+def _extractEnum(t_ftype_str: str) -> List[str]:
     """Extract ``#ENUM(...)`` category names in source order (``NAME=val`` -> ``NAME``)."""
-    m = re.search(r"#enum\(\s*([^)]+)\)", ftype_str, re.IGNORECASE)
+    m = re.search(r"#enum\(\s*([^)]+)\)", t_ftype_str, re.IGNORECASE)
     if not m:
         return []
     cats = []
@@ -98,20 +98,20 @@ def _extractEnum(ftype_str: str) -> List[str]:
     return cats
 
 
-def _extractPragmas(ftype_str: str) -> Dict[str, Any]:
+def _extractPragmas(t_ftype_str: str) -> Dict[str, Any]:
     """Extract #UNIT / #RANGE / #MIN / #MAX pragmas case-insensitively."""
-    unit_m = re.search(r'#unit\(\"([^\"]+)\"\)', ftype_str, re.IGNORECASE)
+    unit_m = re.search(r'#unit\(\"([^\"]+)\"\)', t_ftype_str, re.IGNORECASE)
     unit = unit_m.group(1) if unit_m else None
     min_v = max_v = None
-    range_m = re.search(r'#range\(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\)', ftype_str, re.IGNORECASE)
+    range_m = re.search(r'#range\(\s*([-\d.eE+]+)\s*,\s*([-\d.eE+]+)\s*\)', t_ftype_str, re.IGNORECASE)
     if range_m:
         try:
             min_v, max_v = float(range_m.group(1)), float(range_m.group(2))
         except ValueError:
             pass
     else:
-        min_m = re.search(r'#min\(\s*([-\d.eE+]+)\s*\)', ftype_str, re.IGNORECASE)
-        max_m = re.search(r'#max\(\s*([-\d.eE+]+)\s*\)', ftype_str, re.IGNORECASE)
+        min_m = re.search(r'#min\(\s*([-\d.eE+]+)\s*\)', t_ftype_str, re.IGNORECASE)
+        max_m = re.search(r'#max\(\s*([-\d.eE+]+)\s*\)', t_ftype_str, re.IGNORECASE)
         if min_m:
             try:
                 min_v = float(min_m.group(1))
@@ -193,12 +193,12 @@ def parseSclSchema(schemaSource: Union[str, Path, Dict[str, Any]]) -> Dict[str, 
                     "enum": _extractEnum(enum_part or ""),
                 }
 
-    def _resolveAlias(clean_type: str) -> tuple[str, List[str]]:
+    def _resolveAlias(t_clean_type: str) -> tuple[str, List[str]]:
         """Resolve a named scalar alias to (base_type, enum_categories)."""
-        alias = type_aliases.get(clean_type.strip().strip('"'))
+        alias = type_aliases.get(t_clean_type.strip().strip('"'))
         if alias is not None:
             return alias["base"], list(alias["enum"])
-        return clean_type, []
+        return t_clean_type, []
 
     # 2. Parse DATA_BLOCKs (DB number may be glued: "DB1" or spaced: "DB 1")
     db_blocks = re.findall(
@@ -352,25 +352,25 @@ def signalsFromRegistry(registry: Dict[str, Any]) -> Dict[str, Any]:
     signals: Dict[str, Dict[str, Any]] = {}
     dbs: Dict[str, int] = {}
 
-    def _enum_cats(enum_node: Any) -> List[str]:
-        if isinstance(enum_node, dict):
+    def _enumCats(t_enum_node: Any) -> List[str]:
+        if isinstance(t_enum_node, dict):
             try:
-                order = sorted(enum_node.keys(), key=lambda k: int(k))
+                order = sorted(t_enum_node.keys(), key=lambda k: int(k))
             except (TypeError, ValueError):
-                order = sorted(enum_node.keys())
-            return [str(enum_node[k]) for k in order]
-        if isinstance(enum_node, list):
-            return [str(c) for c in enum_node]
+                order = sorted(t_enum_node.keys())
+            return [str(t_enum_node[k]) for k in order]
+        if isinstance(t_enum_node, list):
+            return [str(c) for c in t_enum_node]
         return []
 
-    def _emit(db_name: str, db_num: int, path: str, node: Dict[str, Any],
+    def _emit(t_db_name: str, t_db_num: int, t_path: str, t_node: Dict[str, Any],
               inherited_unit: Optional[str] = None) -> None:
-        ftype = str(node.get("type", "Real"))
-        unit = node.get("unit", inherited_unit)
-        enum_cats = _enum_cats(node.get("enum"))
-        dim = node.get("dimension") or inferPhysicalDimension(unit)
-        min_v = node.get("min", node.get("min_val", node.get("min_value")))
-        max_v = node.get("max", node.get("max_val", node.get("max_value")))
+        ftype = str(t_node.get("type", "Real"))
+        unit = t_node.get("unit", inherited_unit)
+        enum_cats = _enumCats(t_node.get("enum"))
+        dim = t_node.get("dimension") or inferPhysicalDimension(unit)
+        min_v = t_node.get("min", t_node.get("min_val", t_node.get("min_value")))
+        max_v = t_node.get("max", t_node.get("max_val", t_node.get("max_value")))
         try:
             min_v = float(min_v) if min_v is not None else None
         except (TypeError, ValueError):
@@ -383,25 +383,25 @@ def signalsFromRegistry(registry: Dict[str, Any]) -> Dict[str, Any]:
         kind = "continuous" if tu in ("REAL", "LREAL") else (
             "timestamp" if tu in ("DTL", "LDTL", "LDT", "DT", "DATE", "TOD") else "discrete"
         )
-        sig_key = f"{db_name}.{path}"
+        sig_key = f"{t_db_name}.{t_path}"
         signals[sig_key] = {
-            "db": db_name,
-            "db_number": db_num,
-            "name": path,
+            "db": t_db_name,
+            "db_number": t_db_num,
+            "name": t_path,
             "unit": unit,
             "dimension": dim,
             "type": ftype,
             "min_value": min_v,
             "max_value": max_v,
             "enum": enum_cats,
-            "read_only": bool(node.get("read_only", node.get("is_read_only", False))),
+            "read_only": bool(t_node.get("read_only", t_node.get("is_read_only", False))),
             "kind": kind,
-            "comment": str(node.get("description", node.get("comment", "") or "")),
+            "comment": str(t_node.get("description", t_node.get("comment", "") or "")),
         }
 
-    def _walk(db_name: str, db_num: int, fields: List[Dict[str, Any]], prefix: str,
+    def _walk(t_db_name: str, t_db_num: int, t_fields: List[Dict[str, Any]], t_prefix: str,
               inherited_unit: Optional[str] = None) -> None:
-        for f in fields:
+        for f in t_fields:
             if not isinstance(f, dict):
                 continue
             if f.get("is_transient"):
@@ -409,7 +409,7 @@ def signalsFromRegistry(registry: Dict[str, Any]) -> Dict[str, Any]:
             fname = str(f.get("name", ""))
             if not fname:
                 continue
-            path = f"{prefix}.{fname}" if prefix else fname
+            path = f"{t_prefix}.{fname}" if t_prefix else fname
             children = f.get("children") or []
             udt_name = f.get("udt_name")
             udt = udt_map.get(udt_name) if udt_name else None
@@ -419,7 +419,7 @@ def signalsFromRegistry(registry: Dict[str, Any]) -> Dict[str, Any]:
             elif isinstance(udt, dict):
                 sub_fields = udt.get("fields", [])
             if sub_fields:
-                _walk(db_name, db_num, sub_fields, path,
+                _walk(t_db_name, t_db_num, sub_fields, path,
                       inherited_unit=f.get("unit", inherited_unit))
                 continue
             count = 0
@@ -429,10 +429,10 @@ def signalsFromRegistry(registry: Dict[str, Any]) -> Dict[str, Any]:
                 count = 1
             if count > 1 and not children and udt is None:
                 for i in range(count):
-                    _emit(db_name, db_num, f"{path}[{i}]", f,
+                    _emit(t_db_name, t_db_num, f"{path}[{i}]", f,
                           inherited_unit=inherited_unit)
             else:
-                _emit(db_name, db_num, path, f, inherited_unit=inherited_unit)
+                _emit(t_db_name, t_db_num, path, f, inherited_unit=inherited_unit)
 
     for db in db_list:
         if not isinstance(db, dict):
@@ -472,18 +472,18 @@ _EXCLUDE_SUBSTRINGS = (
 )
 
 
-def _isExcludedSignal(base_name: str, extra_exclude: Optional[List[str]] = None) -> bool:
+def _isExcludedSignal(t_base_name: str, t_extra_exclude: Optional[List[str]] = None) -> bool:
     """True when a leaf field name is a non-process / feedback register."""
-    n = base_name.strip().lower()
+    n = t_base_name.strip().lower()
     if n in _EXCLUDE_EXACT:
         return True
     if n.startswith(_EXCLUDE_PREFIXES):
         return True
     if any(s in n for s in _EXCLUDE_SUBSTRINGS):
         return True
-    if extra_exclude:
-        lowered = {e.strip().lower() for e in extra_exclude}
-        if n in lowered or base_name in (extra_exclude or []):
+    if t_extra_exclude:
+        lowered = {e.strip().lower() for e in t_extra_exclude}
+        if n in lowered or t_base_name in (t_extra_exclude or []):
             return True
     return False
 
@@ -568,13 +568,13 @@ def configureModelFromSchema(
 
     extra_lower = {e.strip().lower() for e in (excludeSignals or [])}
 
-    def _excluded(sig_name: str, base_name: str) -> bool:
+    def _excluded(t_sig_name: str, t_base_name: str) -> bool:
         return (
-            base_name in (excludeSignals or [])
-            or sig_name in (excludeSignals or [])
-            or base_name.lower() in extra_lower
-            or sig_name.lower() in extra_lower
-            or _isExcludedSignal(base_name)
+            t_base_name in (excludeSignals or [])
+            or t_sig_name in (excludeSignals or [])
+            or t_base_name.lower() in extra_lower
+            or t_sig_name.lower() in extra_lower
+            or _isExcludedSignal(t_base_name)
         )
 
     selected_features: List[str] = []
@@ -586,14 +586,14 @@ def configureModelFromSchema(
     context_specs: Dict[str, Dict[str, Any]] = {}
     timestamp_fields: List[str] = []
 
-    _TIMESTAMP_TYPES = frozenset({"DTL", "LDTL", "LDT", "DT", "DATE", "TOD"})
+    _timestamp_types = frozenset({"DTL", "LDTL", "LDT", "DT", "DATE", "TOD"})
 
     for sig_name, sig_meta in signals.items():
         base_name = sig_meta["name"].split("[")[0].split(".")[-1]
         sig_type = str(sig_meta.get("type", "")).upper().strip().strip('"')
         kind = sig_meta.get("kind")
         if kind is None:
-            kind = "timestamp" if sig_type in _TIMESTAMP_TYPES else (
+            kind = "timestamp" if sig_type in _timestamp_types else (
                 "continuous" if sig_type in ("REAL", "LREAL") else "discrete")
 
         db = sig_meta["db"]

@@ -15,33 +15,33 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
+export function AuthProvider({ children: t_children }: { children: React.ReactNode }) {
     const [user, setUser] = useState<User | null>(null);
     const [token, setToken] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
+    const [is_loading, setIsLoading] = useState(true);
 
     // Initialize state from storage on application load
     useEffect(() => {
         async function restore() {
             try {
-                const storedUser = sessionStorage.getItem("user_info") || localStorage.getItem("user_info");
-                const storedToken =
+                const stored_user = sessionStorage.getItem("user_info") || localStorage.getItem("user_info");
+                const stored_token =
                     sessionStorage.getItem("SGRN-TOKEN") ||
                     localStorage.getItem("SGRN-TOKEN") ||
                     document.cookie
                         .split(";")
-                        .map((part) => part.trim())
-                        .find((part) => part.startsWith("SGRN_SESSION="))
+                        .map((t_part) => t_part.trim())
+                        .find((t_part) => t_part.startsWith("SGRN_SESSION="))
                         ?.slice("SGRN_SESSION=".length);
 
-                if (storedToken) {
-                    const token = decodeURIComponent(storedToken);
-                    let userData: User | null = storedUser ? JSON.parse(storedUser) : null;
+                if (stored_token) {
+                    const token = decodeURIComponent(stored_token);
+                    let user_data: User | null = stored_user ? JSON.parse(stored_user) : null;
 
                     // A session created by another SGRN application may only have
                     // the shared cookie. Resolve enough identity to enter Drive;
                     // the datastore remains authoritative for every API request.
-                    if (!userData) {
+                    if (!user_data) {
                         const response = await fetch("/api/v1/auth/introspect", {
                             headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
                             credentials: "include",
@@ -55,7 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                             admin_level?: number;
                             is_platform_admin?: boolean;
                         };
-                        userData = {
+                        user_data = {
                             id: claims.id ?? 0,
                             first_name: "",
                             family_name: "",
@@ -71,11 +71,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         };
                     }
 
-                    if (userData) {
-                        setUser(userData);
+                    if (user_data) {
+                        setUser(user_data);
                         setToken(token);
                         sessionStorage.setItem("SGRN-TOKEN", token);
-                        sessionStorage.setItem("user_info", JSON.stringify(userData));
+                        sessionStorage.setItem("user_info", JSON.stringify(user_data));
                         saveSessionCookie(token);
                     }
                 }
@@ -108,11 +108,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
     const value = useMemo(
-        () => ({ user, token, isAuthenticated: !!user, isLoading, login, logout }),
-        [user, token, isLoading, login, logout],
+        () => ({ user, token, isAuthenticated: !!user, isLoading: is_loading, login, logout }),
+        [user, token, is_loading, login, logout],
     );
 
-    return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+    return <AuthContext.Provider value={value}>{t_children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

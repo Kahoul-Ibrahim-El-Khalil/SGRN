@@ -1,6 +1,6 @@
 declare module "*?worker" {
-    const workerConstructor: {
+    const worker_constructor: {
         new (): Worker;
     };
-    export default workerConstructor;
+    export default worker_constructor;
 }

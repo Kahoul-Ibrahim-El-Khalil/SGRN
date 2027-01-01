@@ -10,19 +10,19 @@ import type { DriveMoveItem } from "@/pages/drive/types";
 const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
 /** Human-readable file size, e.g. 1.4 KB. */
-export function formatFileSize(bytes: number): string {
-    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+export function formatFileSize(t_bytes: number): string {
+    if (!Number.isFinite(t_bytes) || t_bytes <= 0) return "0 B";
 
-    const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), SIZE_UNITS.length - 1);
-    return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${SIZE_UNITS[index]}`;
+    const index = Math.min(Math.floor(Math.log(t_bytes) / Math.log(1024)), SIZE_UNITS.length - 1);
+    return `${(t_bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${SIZE_UNITS[index]}`;
 }
 
 /** Locale date + time; falls back to the raw string when unparseable. */
-export function formatDate(dateString: string | null | undefined): string {
-    if (!dateString) return "Unknown";
+export function formatDate(t_date_string: string | null | undefined): string {
+    if (!t_date_string) return "Unknown";
     try {
-        const date = new Date(dateString);
-        if (Number.isNaN(date.getTime())) return dateString;
+        const date = new Date(t_date_string);
+        if (Number.isNaN(date.getTime())) return t_date_string;
 
         return date.toLocaleDateString(undefined, {
             year: "numeric",
@@ -32,31 +32,31 @@ export function formatDate(dateString: string | null | undefined): string {
             minute: "2-digit",
         });
     } catch {
-        return dateString;
+        return t_date_string;
     }
 }
 
 /** Display label for a folder, preferring the server-provided display name. */
-export function getFolderLabel(folder: DriveFolder): string {
-    return folder.display_name || folder.name;
+export function getFolderLabel(t_folder: DriveFolder): string {
+    return t_folder.display_name || t_folder.name;
 }
 
-export function toFolderMoveItem(folder: DriveFolder): DriveMoveItem | null {
-    if (folder.id == null) return null;
+export function toFolderMoveItem(t_folder: DriveFolder): DriveMoveItem | null {
+    if (t_folder.id == null) return null;
 
     return {
-        id: folder.id,
+        id: t_folder.id,
         type: "folder",
-        source_path: folder.path,
-        name: getFolderLabel(folder),
+        source_path: t_folder.path,
+        name: getFolderLabel(t_folder),
     };
 }
 
-export function toFileMoveItem(file: DriveFile): DriveMoveItem {
+export function toFileMoveItem(t_file: DriveFile): DriveMoveItem {
     return {
-        id: file.id,
+        id: t_file.id,
         type: "file",
-        source_path: file.path,
-        name: file.name,
+        source_path: t_file.path,
+        name: t_file.name,
     };
 }

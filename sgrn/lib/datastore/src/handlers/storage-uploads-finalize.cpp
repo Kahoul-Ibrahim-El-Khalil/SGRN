@@ -16,6 +16,7 @@
 #include <sgrn/utils/file-signature.hpp>
 #include <sgrn/utils/hashing.hpp>
 #include <sgrn/utils/mime.hpp>
+#include <sgrn/utils/parse.hpp>
 #include <sgrn/utils/strings.hpp>
 #include <algorithm>
 #include <cctype>
@@ -23,6 +24,7 @@
 #include <fstream>
 #include <json/value.h>
 #include <map>
+#include <mutex>
 #include <openssl/evp.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -72,20 +74,159 @@ constexpr char kSegmentQuery[] = "SELECT uc.object_id, o.key "
                                  "WHERE uc.upload_id = $1 AND uc.object_id IS NOT NULL";
 
 /// Parses the "pending/<upload_id>/<seg_idx>" object rows into seg_idx -> object_id.
-std::map<int32_t, int64_t> parseExistingSegments(const drogon::orm::Result& t_seg_rows) {
+/// nullopt if any key is malformed: dropping a segment would truncate the file.
+std::optional<std::map<int32_t, int64_t>> parseExistingSegments(const drogon::orm::Result& t_seg_rows) {
     std::map<int32_t, int64_t> existing_segs;
     for (const ExistingSegmentRow& row : sgrn::orm::fromResult<ExistingSegmentRow, kSegmentQuery>(t_seg_rows)) {
-        const std::string& key = row.key;
-        const int64_t oid = row.object_id;
-        const size_t slash = key.rfind('/');
-        if (slash != std::string::npos) {
-            try {
-                existing_segs.emplace(std::stoi(key.substr(slash + 1)), oid);
-            } catch (...) {
-            }
-        }
+        const size_t slash = row.key.rfind('/');
+        if (slash == std::string::npos)
+            return std::nullopt;
+        const std::optional<int32_t> idx = sgrn::utils::parseInt<int32_t>(std::string_view(row.key).substr(slash + 1));
+        if (!idx)
+            return std::nullopt;
+        existing_segs.emplace(*idx, row.object_id);
     }
     return existing_segs;
+}
+
+/// Only one request at a time may finalize a given upload (per process).
+class CompletionClaim {
+public:
+    explicit CompletionClaim(std::string t_id)
+        : id_(std::move(t_id)) {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        owned_ = active_.insert(id_).second;
+    }
+    ~CompletionClaim() {
+        if (!owned_)
+            return;
+        const std::lock_guard<std::mutex> lock(mutex_);
+        active_.erase(id_);
+    }
+    CompletionClaim(const CompletionClaim&) = delete;
+    CompletionClaim& operator=(const CompletionClaim&) = delete;
+    bool owned() const {
+        return owned_;
+    }
+
+private:
+    static inline std::mutex mutex_;
+    static inline std::unordered_set<std::string> active_;
+    std::string id_;
+    bool owned_{false};
+};
+
+/// Ends the zstd stream into state.seg_buf. Returns an error message on failure.
+template <typename State>
+std::optional<std::string> endCompressionStream(State& t_state) {
+    if (!t_state.server_compressed || !t_state.cstream)
+        return std::nullopt;
+    std::vector<char> out_buf(ZSTD_CStreamOutSize());
+    size_t remaining = 0;
+    do {
+        ZSTD_outBuffer zstd_out{out_buf.data(), out_buf.size(), 0};
+        remaining = ZSTD_endStream(t_state.cstream, &zstd_out);
+        if (ZSTD_isError(remaining))
+            return fmt::format("Compression flush error: {}", ZSTD_getErrorName(remaining));
+        t_state.seg_buf.insert(t_state.seg_buf.end(), out_buf.data(), out_buf.data() + zstd_out.pos);
+    } while (remaining != 0);
+    return std::nullopt;
+}
+
+std::string toLower(std::string t_text) {
+    std::transform(t_text.begin(), t_text.end(), t_text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return t_text;
+}
+
+/// Message when the first bytes clearly belong to another known format than the declared one.
+Task<std::optional<std::string>> findContentMismatch(drogon::orm::DbClientPtr db, sgrn::datastore::plugins::aws::S3Client* s3,
+    std::string bucket, std::string upload_id, std::string declared_ext) {
+    Result<sgrn::datastore::plugins::aws::S3Response, BackendError> content_res =
+        co_await s3->getObjectResponse(bucket, "pending/" + upload_id + "/0", 4096);
+    if (!content_res.has_value())
+        co_return std::nullopt;
+    const std::string_view preview = std::string_view(content_res->body).substr(0, 4096);
+    const std::optional<std::string> sniffed = sgrn::utils::file_signature::sniffExtension(preview);
+    if (!sniffed || sniffed->empty())
+        co_return std::nullopt;
+
+    const std::string declared_lower = toLower(std::move(declared_ext));
+    const std::string sniffed_lower = toLower(*sniffed);
+    if (sgrn::utils::file_signature::isCompatibleSniffedFormat(declared_lower, sniffed_lower))
+        co_return std::nullopt;
+    if (!(co_await services::storage::helpers::getFormat(db, sniffed_lower)).has_value())
+        co_return std::nullopt;
+    co_return fmt::format("Content type mismatch: file content appears to be '{}' but was declared as '{}'", sniffed_lower, declared_lower);
+}
+
+using Segments = std::vector<std::pair<int32_t, int64_t>>;
+
+/// Moves "pending/" segments to their content-addressed keys, reusing objects that already exist.
+Task<Result<Segments, std::string>> promoteSegments(sgrn::datastore::plugins::aws::S3Client* s3, drogon::orm::DbClientPtr db,
+    std::string bucket, std::string upload_id, std::string file_hash, std::map<int32_t, int64_t> existing_segs) {
+    Segments segments;
+    // Resolve every dedup candidate in one round-trip: final keys are
+    // deterministic ("uploads/<hash>/<part>"), so the old per-part
+    // SELECT is unnecessary.
+    std::vector<std::string> final_keys;
+    final_keys.reserve(existing_segs.size());
+    for (size_t i = 0; i < existing_segs.size(); ++i)
+        final_keys.push_back("uploads/" + file_hash + "/" + std::to_string(i));
+
+    std::unordered_map<std::string, int64_t> dedup_by_key;
+    if (!final_keys.empty()) {
+        drogon::orm::Result dedup_rows = co_await sgrn::datastore::core::execSqlCoroVec(db,
+            "SELECT id, key FROM storage.objects WHERE bucket = $1 AND key = ANY($2::text[])",
+            {bucket, sgrn::datastore::core::pgTextArray(final_keys)});
+        dedup_by_key.reserve(dedup_rows.size() * 2 + 16);
+        for (const drogon::orm::Row& row : dedup_rows)
+            dedup_by_key.emplace(row["key"].as<std::string>(), row["id"].as<int64_t>());
+    }
+
+    // Defer S3 deletes / row deletes / hash stamping until the whole
+    // part loop has succeeded; each is then a single batched call.
+    std::vector<std::string> prov_keys_to_delete;
+    std::vector<int64_t> old_ids_to_delete;
+    std::vector<int64_t> final_ids_to_stamp;
+    prov_keys_to_delete.reserve(existing_segs.size());
+    old_ids_to_delete.reserve(existing_segs.size());
+    final_ids_to_stamp.reserve(existing_segs.size());
+
+    int32_t part_idx = 0;
+    for (const auto& [old_seg_idx, old_obj_id] : existing_segs) {
+        const std::string prov_key = "pending/" + upload_id + "/" + std::to_string(old_seg_idx);
+        // final_keys has one entry per existing_segs element; part_idx increments once per iteration.
+        // cppcheck-suppress containerOutOfBounds
+        const std::string& final_key = final_keys[static_cast<size_t>(part_idx)];
+
+        int64_t final_obj_id = 0;
+        auto dedup_it = dedup_by_key.find(final_key);
+        if (dedup_it != dedup_by_key.end()) {
+            final_obj_id = dedup_it->second;
+            prov_keys_to_delete.push_back(prov_key);
+            old_ids_to_delete.push_back(old_obj_id);
+        } else {
+            Result<void, BackendError> copy_res = co_await s3->copyFile(bucket, prov_key, bucket, final_key);
+            if (copy_res.hasError())
+                co_return Error(fmt::format("Failed to rename segment {}: {}", part_idx, copy_res.error().message));
+            prov_keys_to_delete.push_back(prov_key);
+            co_await db->execSqlCoro("UPDATE storage.objects SET key = $1 WHERE id = $2", final_key, old_obj_id);
+            final_obj_id = old_obj_id;
+        }
+        final_ids_to_stamp.push_back(final_obj_id);
+        segments.emplace_back(part_idx, final_obj_id);
+        ++part_idx;
+    }
+
+    if (!prov_keys_to_delete.empty())
+        (void)co_await s3->deleteFiles(bucket, std::move(prov_keys_to_delete));
+    if (!old_ids_to_delete.empty())
+        co_await sgrn::datastore::core::execSqlCoroVec(
+            db, "DELETE FROM storage.objects WHERE id = ANY($1::bigint[])", {sgrn::datastore::core::pgBigintArray(old_ids_to_delete)});
+    if (!final_ids_to_stamp.empty())
+        co_await sgrn::datastore::core::execSqlCoroVec(db, "UPDATE storage.objects SET sha512 = $1 WHERE id = ANY($2::bigint[])",
+            {file_hash, sgrn::datastore::core::pgBigintArray(final_ids_to_stamp)});
+    co_return segments;
 }
 
 /// Joins the session's target directory and filename into the virtual path.
@@ -106,6 +247,9 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
     const std::string upload_id = uploadIdFromRequest(tsp_req, UploadIdSource::JsonBody);
 
     CO_RETURN_IF(upload_id.empty(), createTypedResponse(BackendErrorResponse{"upload_id is required", k400BadRequest}));
+
+    const CompletionClaim claim(upload_id);
+    CO_RETURN_IF(!claim.owned(), createTypedResponse(BackendErrorResponse{"Upload is already being completed", k409Conflict}));
 
     try {
         Result<drogon::orm::DbClientPtr, BackendError> db_res = sgrn::datastore::core::getDbClient();
@@ -174,24 +318,14 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
 
         // -- 3. Collect already-flushed segments from DB
         drogon::orm::Result seg_rows = co_await db->execSqlCoro(kSegmentQuery, upload_id);
-        std::map<int32_t, int64_t> existing_segs = parseExistingSegments(seg_rows);
+        std::optional<std::map<int32_t, int64_t>> parsed_segs = parseExistingSegments(seg_rows);
+        CO_RETURN_IF(!parsed_segs, createTypedResponse(BackendErrorResponse{"Corrupt upload segment key", k500InternalServerError}));
+        std::map<int32_t, int64_t> existing_segs = std::move(*parsed_segs);
 
         // -- 4. Flush remaining compressed bytes (zstd endStream)
-        if (state->server_compressed && state->cstream) {
-            const size_t out_buf_size = ZSTD_CStreamOutSize();
-            std::vector<char> out_buf(out_buf_size);
-            bool done = false;
-            while (!done) {
-                ZSTD_outBuffer zstd_out{out_buf.data(), out_buf_size, 0};
-                size_t ret = ZSTD_endStream(state->cstream, &zstd_out);
-                if (ZSTD_isError(ret)) {
-                    removeUploadState(upload_id);
-                    co_return createTypedResponse(
-                        BackendErrorResponse{fmt::format("Compression flush error: {}", ZSTD_getErrorName(ret)), k500InternalServerError});
-                }
-                state->seg_buf.insert(state->seg_buf.end(), out_buf.data(), out_buf.data() + zstd_out.pos);
-                done = (ret == 0);
-            }
+        if (const std::optional<std::string> flush_error = endCompressionStream(*state)) {
+            removeUploadState(upload_id);
+            co_return createTypedResponse(BackendErrorResponse{*flush_error, k500InternalServerError});
         }
 
         if (!state->seg_buf.empty()) {
@@ -234,44 +368,9 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
         std::string ext(sgrn::utils::strings::extractExtension(filename));
 
         // -- 5b. Content sniffing (skipped when the server compressed the payload)
-        std::string sniffed_ext;
         if (!server_compressed) {
-            Result<sgrn::datastore::plugins::aws::S3Client*, BackendError> s3_res2 = storage_service_.S3Client();
-            if (s3_res2.has_value()) {
-                sgrn::datastore::plugins::aws::S3Client* s3_sniff = s3_res2.value();
-                std::string first_key = existing_segs.empty() ? "" : "pending/" + upload_id + "/0";
-                if (!first_key.empty()) {
-                    Result<sgrn::datastore::plugins::aws::S3Response, BackendError> content_res =
-                        co_await s3_sniff->getObjectResponse(bucket, first_key, 4096);
-                    if (content_res.has_value()) {
-                        std::string_view preview = content_res->body.substr(0, std::min<size_t>(content_res->body.size(), 4096));
-                        std::optional<std::string> sniff_res = sgrn::utils::file_signature::sniffExtension(preview);
-                        if (sniff_res.has_value()) {
-                            sniffed_ext = *sniff_res;
-                        }
-                    }
-                }
-            }
-        }
-
-        // -- 5c. Validate sniffed extension against declared extension
-        if (!sniffed_ext.empty()) {
-            std::string declared_lower = ext;
-            std::transform(declared_lower.begin(), declared_lower.end(), declared_lower.begin(),
-                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            std::string sniffed_lower = sniffed_ext;
-            std::transform(sniffed_lower.begin(), sniffed_lower.end(), sniffed_lower.begin(),
-                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (!sgrn::utils::file_signature::isCompatibleSniffedFormat(declared_lower, sniffed_lower)) {
-                std::optional<drogon_model::sgrn::storage::Formats> format_res =
-                    co_await services::storage::helpers::getFormat(db, sniffed_lower);
-                if (format_res.has_value()) {
-                    co_return createTypedResponse(
-                        BackendErrorResponse{fmt::format("Content type mismatch: file content appears to be '{}' but was declared as '{}'",
-                                                 sniffed_lower, declared_lower),
-                            k422UnprocessableEntity});
-                }
-            }
+            const std::optional<std::string> mismatch = co_await findContentMismatch(db, s3, bucket, upload_id, ext);
+            CO_RETURN_IF(mismatch.has_value(), createTypedResponse(BackendErrorResponse{*mismatch, k422UnprocessableEntity}));
         }
 
         // -- 6. Prepare final objects (encrypt if policy requested, else dedup & rename)
@@ -355,68 +454,9 @@ Task<HttpResponsePtr> StorageApiHandler::handleCompleteUploadSession(HttpRequest
                 comp_lvl);
             final_segments.emplace_back(0, sgrn::orm::fromRowByName<ObjectIdRow>(obj_res[0]).id);
         } else {
-            // Resolve every dedup candidate in one round-trip: final keys are
-            // deterministic ("uploads/<hash>/<part>"), so the old per-part
-            // SELECT is unnecessary.
-            std::vector<std::string> final_keys;
-            final_keys.reserve(existing_segs.size());
-            for (size_t i = 0; i < existing_segs.size(); ++i)
-                final_keys.push_back("uploads/" + file_hash + "/" + std::to_string(i));
-
-            std::unordered_map<std::string, int64_t> dedup_by_key;
-            if (!final_keys.empty()) {
-                drogon::orm::Result dedup_rows = co_await sgrn::datastore::core::execSqlCoroVec(db,
-                    "SELECT id, key FROM storage.objects WHERE bucket = $1 AND key = ANY($2::text[])",
-                    {bucket, sgrn::datastore::core::pgTextArray(final_keys)});
-                dedup_by_key.reserve(dedup_rows.size() * 2 + 16);
-                for (const drogon::orm::Row& row : dedup_rows)
-                    dedup_by_key.emplace(row["key"].as<std::string>(), row["id"].as<int64_t>());
-            }
-
-            // Defer S3 deletes / row deletes / hash stamping until the whole
-            // part loop has succeeded; each is then a single batched call.
-            std::vector<std::string> prov_keys_to_delete;
-            std::vector<int64_t> old_ids_to_delete;
-            std::vector<int64_t> final_ids_to_stamp;
-            prov_keys_to_delete.reserve(existing_segs.size());
-            old_ids_to_delete.reserve(existing_segs.size());
-            final_ids_to_stamp.reserve(existing_segs.size());
-
-            int32_t part_idx = 0;
-            for (const auto& [old_seg_idx, old_obj_id] : existing_segs) {
-                const std::string prov_key = "pending/" + upload_id + "/" + std::to_string(old_seg_idx);
-                // final_keys has one entry per existing_segs element; part_idx increments once per iteration.
-                // cppcheck-suppress containerOutOfBounds
-                const std::string& final_key = final_keys[static_cast<size_t>(part_idx)];
-
-                int64_t final_obj_id = 0;
-                auto dedup_it = dedup_by_key.find(final_key);
-                if (dedup_it != dedup_by_key.end()) {
-                    final_obj_id = dedup_it->second;
-                    prov_keys_to_delete.push_back(prov_key);
-                    old_ids_to_delete.push_back(old_obj_id);
-                } else {
-                    Result<void, BackendError> copy_res = co_await s3->copyFile(bucket, prov_key, bucket, final_key);
-                    CO_RETURN_IF(copy_res.hasError(),
-                        createTypedResponse(BackendErrorResponse{
-                            fmt::format("Failed to rename segment {}: {}", part_idx, copy_res.error().message), k500InternalServerError}));
-                    prov_keys_to_delete.push_back(prov_key);
-                    co_await db->execSqlCoro("UPDATE storage.objects SET key = $1 WHERE id = $2", final_key, old_obj_id);
-                    final_obj_id = old_obj_id;
-                }
-                final_ids_to_stamp.push_back(final_obj_id);
-                final_segments.emplace_back(part_idx, final_obj_id);
-                ++part_idx;
-            }
-
-            if (!prov_keys_to_delete.empty())
-                (void)co_await s3->deleteFiles(bucket, std::move(prov_keys_to_delete));
-            if (!old_ids_to_delete.empty())
-                co_await sgrn::datastore::core::execSqlCoroVec(db, "DELETE FROM storage.objects WHERE id = ANY($1::bigint[])",
-                    {sgrn::datastore::core::pgBigintArray(old_ids_to_delete)});
-            if (!final_ids_to_stamp.empty())
-                co_await sgrn::datastore::core::execSqlCoroVec(db, "UPDATE storage.objects SET sha512 = $1 WHERE id = ANY($2::bigint[])",
-                    {file_hash, sgrn::datastore::core::pgBigintArray(final_ids_to_stamp)});
+            Result<Segments, std::string> moved = co_await promoteSegments(s3, db, bucket, upload_id, file_hash, existing_segs);
+            CO_RETURN_IF(moved.hasError(), createTypedResponse(BackendErrorResponse{moved.error(), k500InternalServerError}));
+            final_segments = std::move(moved.value());
         }
 
         // -- 7. Write DB records (only after all S3 operations confirmed)

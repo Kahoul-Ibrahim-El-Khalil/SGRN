@@ -35,31 +35,31 @@ export function createInitialDriveListingState(): DriveListingState {
     };
 }
 
-export function driveListingReducer(state: DriveListingState, action: DriveListingAction): DriveListingState {
-    switch (action.type) {
+export function driveListingReducer(t_state: DriveListingState, t_action: DriveListingAction): DriveListingState {
+    switch (t_action.type) {
         case "init":
-            return state.initialized ? state : { ...state, initialized: true };
+            return t_state.initialized ? t_state : { ...t_state, initialized: true };
         case "load/start":
-            return { ...state, loading: true };
+            return { ...t_state, loading: true };
         case "load/done":
-            return { ...state, loading: false, listing: action.listing };
+            return { ...t_state, loading: false, listing: t_action.listing };
         case "page/set":
-            return state.currentPage === action.page ? state : { ...state, currentPage: action.page };
+            return t_state.currentPage === t_action.page ? t_state : { ...t_state, currentPage: t_action.page };
         case "search/input":
-            return { ...state, searchQuery: action.query };
+            return { ...t_state, searchQuery: t_action.query };
         case "search/commit":
-            return { ...state, debouncedSearch: action.query, currentPage: 1 };
+            return { ...t_state, debouncedSearch: t_action.query, currentPage: 1 };
         case "sort/toggle":
-            if (action.key === state.sortBy) {
+            if (t_action.key === t_state.sortBy) {
                 return {
-                    ...state,
-                    sortOrder: state.sortOrder === "asc" ? "desc" : "asc",
+                    ...t_state,
+                    sortOrder: t_state.sortOrder === "asc" ? "desc" : "asc",
                     currentPage: 1,
                 };
             }
             return {
-                ...state,
-                sortBy: action.key,
+                ...t_state,
+                sortBy: t_action.key,
                 sortOrder: "asc",
                 currentPage: 1,
             };
@@ -91,17 +91,17 @@ export function createInitialDriveUiState(): DriveUiState {
     };
 }
 
-export function driveUiReducer(state: DriveUiState, action: DriveUiAction): DriveUiState {
-    switch (action.type) {
+export function driveUiReducer(t_state: DriveUiState, t_action: DriveUiAction): DriveUiState {
+    switch (t_action.type) {
         case "scope/switch":
-            return { ...state, scope: action.scope, path: "/" };
+            return { ...t_state, scope: t_action.scope, path: "/" };
         case "path/navigate":
-            return { ...state, path: action.path };
+            return { ...t_state, path: t_action.path };
         case "view/set":
-            return { ...state, viewMode: action.mode };
+            return { ...t_state, viewMode: t_action.mode };
         case "preview/set":
-            return { ...state, previewFile: action.file };
+            return { ...t_state, previewFile: t_action.file };
         case "copyModal/set":
-            return { ...state, copyModalOpen: action.open };
+            return { ...t_state, copyModalOpen: t_action.open };
     }
 }

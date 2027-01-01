@@ -1,7 +1,7 @@
 export type HighlightLanguage = "json" | "scl" | "policy";
 
-function escapeHtml(text: string): string {
-  return text
+function escapeHtml(t_text: string): string {
+  return t_text
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
@@ -98,80 +98,83 @@ const AS_KEYWORDS = new Set([
   "auto",
 ]);
 
-function highlightJson(code: string): string {
-  const escaped = escapeHtml(code);
+function highlightJson(t_code: string): string {
+  const escaped = escapeHtml(t_code);
   return escaped.replace(
     /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,
-    (match, str?: string, colon?: string, kw?: string) => {
-      if (str !== undefined) {
-        if (colon) {
-          return `<span class="tok-key">${str}</span>${colon}`;
+    (t_match, t_str?: string, t_colon?: string, t_kw?: string) => {
+      if (t_str !== undefined) {
+        if (t_colon) {
+          return `<span class="tok-key">${t_str}</span>${t_colon}`;
         }
-        return `<span class="tok-str">${str}</span>`;
+        return `<span class="tok-str">${t_str}</span>`;
       }
-      if (kw !== undefined) {
-        return `<span class="tok-kw">${kw}</span>`;
+      if (t_kw !== undefined) {
+        return `<span class="tok-kw">${t_kw}</span>`;
       }
-      return `<span class="tok-num">${match}</span>`;
+      return `<span class="tok-num">${t_match}</span>`;
     },
   );
 }
 
-function highlightScl(code: string): string {
-  const escaped = escapeHtml(code);
+function highlightScl(t_code: string): string {
+  const escaped = escapeHtml(t_code);
   return escaped.replace(
     /(\/\/[^\n]*|\(\*[\s\S]*?\*\)|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\b[A-Za-z_][A-Za-z0-9_]*\b|\b\d+(?:\.\d+)?\b)/g,
-    (match) => {
-      if (match.startsWith("//") || match.startsWith("(*")) {
-        return `<span class="tok-com">${match}</span>`;
+    (t_match) => {
+      if (t_match.startsWith("//") || t_match.startsWith("(*")) {
+        return `<span class="tok-com">${t_match}</span>`;
       }
-      if (match.startsWith("'") || match.startsWith('"')) {
-        return `<span class="tok-str">${match}</span>`;
+      if (t_match.startsWith("'") || t_match.startsWith('"')) {
+        return `<span class="tok-str">${t_match}</span>`;
       }
-      if (/^\d/.test(match)) {
-        return `<span class="tok-num">${match}</span>`;
+      if (/^\d/.test(t_match)) {
+        return `<span class="tok-num">${t_match}</span>`;
       }
-      const upper = match.toUpperCase();
+      const upper = t_match.toUpperCase();
       if (SCL_KEYWORDS.has(upper)) {
-        return `<span class="tok-kw">${match}</span>`;
+        return `<span class="tok-kw">${t_match}</span>`;
       }
       if (SCL_TYPES.has(upper)) {
-        return `<span class="tok-type">${match}</span>`;
+        return `<span class="tok-type">${t_match}</span>`;
       }
-      return match;
+      return t_match;
     },
   );
 }
 
-function highlightPolicy(code: string): string {
-  const escaped = escapeHtml(code);
+function highlightPolicy(t_code: string): string {
+  const escaped = escapeHtml(t_code);
   return escaped.replace(
     /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b[A-Za-z_][A-Za-z0-9_]*\b(?=\s*\()|\b[A-Za-z_][A-Za-z0-9_]*\b|\b\d+(?:\.\d+)?\b)/g,
-    (match, _group, offset: number, full: string) => {
-      if (match.startsWith("//") || match.startsWith("/*")) {
-        return `<span class="tok-com">${match}</span>`;
+    (t_match, _group, t_offset: number, t_full: string) => {
+      if (t_match.startsWith("//") || t_match.startsWith("/*")) {
+        return `<span class="tok-com">${t_match}</span>`;
       }
-      if (match.startsWith('"') || match.startsWith("'")) {
-        return `<span class="tok-str">${match}</span>`;
+      if (t_match.startsWith('"') || t_match.startsWith("'")) {
+        return `<span class="tok-str">${t_match}</span>`;
       }
-      if (/^\d/.test(match)) {
-        return `<span class="tok-num">${match}</span>`;
+      if (/^\d/.test(t_match)) {
+        return `<span class="tok-num">${t_match}</span>`;
       }
-      if (AS_KEYWORDS.has(match)) {
-        return `<span class="tok-kw">${match}</span>`;
+      if (AS_KEYWORDS.has(t_match)) {
+        return `<span class="tok-kw">${t_match}</span>`;
       }
-      const after = full.slice(offset + match.length);
+      const after = t_full.slice(t_offset + t_match.length);
       if (/^\s*\(/.test(after)) {
-        return `<span class="tok-fn">${match}</span>`;
+        return `<span class="tok-fn">${t_match}</span>`;
       }
-      return match;
+      return t_match;
     },
   );
 }
 
-export function highlightCode(code: string, lang: HighlightLanguage): string {
-  if (!code) return "";
-  if (lang === "json") return highlightJson(code);
-  if (lang === "scl") return highlightScl(code);
-  return highlightPolicy(code);
+export function highlightCode(
+  t_code: string,
+  t_lang: HighlightLanguage,
+): string {
+  if (!t_code) return "";
+  if (t_lang === "json") return highlightJson(t_code);
+  if (t_lang === "scl") return highlightScl(t_code);
+  return highlightPolicy(t_code);
 }

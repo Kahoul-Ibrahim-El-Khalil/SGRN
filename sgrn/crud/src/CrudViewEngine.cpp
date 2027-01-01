@@ -7,10 +7,12 @@
 #include <drogon/orm/DbClient.h>
 #include <drogon/orm/Exception.h>
 #include <sgrn/drogon_compat.hpp>
+#include <sgrn/utils/parse.hpp>
 #include <trantor/utils/Logger.h>
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string_view>
 
@@ -340,21 +342,21 @@ drogon::Task<drogon::HttpResponsePtr> CrudViewEngine::executeList(
     uint32_t limit = spec.policy.max_limit;
     std::string limit_str = req->getParameter("limit");
     if (!limit_str.empty()) {
-        try {
-            uint32_t req_limit = std::stoul(limit_str);
-            limit = std::min(req_limit, spec.policy.max_limit);
-        } catch (...) {
+        const std::optional<uint32_t> requested = sgrn::utils::parseInt<uint32_t>(limit_str);
+        if (!requested) {
+            co_return makeError("Invalid limit: " + limit_str, drogon::k400BadRequest, "Query");
         }
+        limit = std::min(*requested, spec.policy.max_limit);
     }
     sql << " LIMIT " << limit;
 
     std::string offset_str = req->getParameter("offset");
     if (!offset_str.empty()) {
-        try {
-            uint32_t offset = std::stoul(offset_str);
-            sql << " OFFSET " << offset;
-        } catch (...) {
+        const std::optional<uint32_t> offset = sgrn::utils::parseInt<uint32_t>(offset_str);
+        if (!offset) {
+            co_return makeError("Invalid offset: " + offset_str, drogon::k400BadRequest, "Query");
         }
+        sql << " OFFSET " << *offset;
     }
 
     try {

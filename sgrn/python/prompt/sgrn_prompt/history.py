@@ -50,13 +50,13 @@ CREATE INDEX IF NOT EXISTS traces_thread ON traces(thread_id, started_at DESC);
 """
 
 
-def _j(raw: str | None, default: Any) -> Any:
-    if raw is None:
-        return default
+def _j(t_raw: str | None, t_default: Any) -> Any:
+    if t_raw is None:
+        return t_default
     try:
-        return json.loads(raw)
+        return json.loads(t_raw)
     except ValueError:
-        return default
+        return t_default
 
 
 class HarnessStore:
@@ -162,15 +162,15 @@ class HarnessStore:
         q += " ORDER BY started_at DESC LIMIT ?"
         args.append(lim)
         rows = self._db.execute(q, args).fetchall()
-        return [self._row_trace(r) for r in rows]
+        return [self._rowTrace(r) for r in rows]
 
     def get_trace(self, trace_id: str) -> dict | None:
         r = self._db.execute("SELECT * FROM traces WHERE id=?", (trace_id,)).fetchone()
-        return self._row_trace(r) if r else None
+        return self._rowTrace(r) if r else None
 
     @staticmethod
-    def _row_trace(r: sqlite3.Row) -> dict:
-        d = dict(r)
+    def _rowTrace(t_r: sqlite3.Row) -> dict:
+        d = dict(t_r)
         d["tool_calls"] = _j(d.pop("tool_calls_json", None), [])
         d["proposal_ids"] = _j(d.pop("proposal_ids_json", None), [])
         return d

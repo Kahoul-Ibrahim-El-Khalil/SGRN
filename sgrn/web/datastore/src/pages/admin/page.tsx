@@ -18,15 +18,15 @@ import type { ContextualHelpKey } from "@/docs/docsCatalog";
 import { fetchOrganisations, fetchDomains, fetchStatuses } from "@/pages/signin/backend";
 import { UserConfigPanel } from "@/pages/admin/accounts_users";
 
-const DomainConfigPanel = lazy(() => import("@/pages/admin/accounts_domains").then((m) => ({ default: m.DomainConfigPanel })));
+const DomainConfigPanel = lazy(() => import("@/pages/admin/accounts_domains").then((t_m) => ({ default: t_m.DomainConfigPanel })));
 const SystemConfigPanel = lazy(() => import("@/pages/admin/system_config"));
 const PermissionsPanel = lazy(() => import("@/pages/admin/access"));
 const AnalyticsPanel = lazy(() => import("@/pages/admin/analytics"));
-const OrganisationsPanel = lazy(() => import("@/pages/admin/organisations").then((m) => ({ default: m.OrganisationsPanel })));
-const IndexingQueuePanel = lazy(() => import("@/pages/admin/admin_indexing").then((m) => ({ default: m.IndexingQueuePanel })));
-const QueryBuilderPanel = lazy(() => import("@/pages/admin/admin_query_builder").then((m) => ({ default: m.QueryBuilderPanel })));
-const StorageCensusPanel = lazy(() => import("@/pages/admin/admin_storage_census").then((m) => ({ default: m.StorageCensusPanel })));
-const AutomatedServicesPanel = lazy(() => import("@/pages/admin/admin_services").then((m) => ({ default: m.AutomatedServicesPanel })));
+const OrganisationsPanel = lazy(() => import("@/pages/admin/organisations").then((t_m) => ({ default: t_m.OrganisationsPanel })));
+const IndexingQueuePanel = lazy(() => import("@/pages/admin/admin_indexing").then((t_m) => ({ default: t_m.IndexingQueuePanel })));
+const QueryBuilderPanel = lazy(() => import("@/pages/admin/admin_query_builder").then((t_m) => ({ default: t_m.QueryBuilderPanel })));
+const StorageCensusPanel = lazy(() => import("@/pages/admin/admin_storage_census").then((t_m) => ({ default: t_m.StorageCensusPanel })));
+const AutomatedServicesPanel = lazy(() => import("@/pages/admin/admin_services").then((t_m) => ({ default: t_m.AutomatedServicesPanel })));
 import { useQueryTab } from "@/pages/admin/hooks/useQueryTab";
 
 import type { IdNamePair } from "@/types/IdNamePair";
@@ -135,25 +135,25 @@ const ADMIN_MODES: readonly RegistrationMode[] = [
 ];
 
 export default function AdminTab() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const { user } = useAuth();
     const [mode, setMode] = useQueryTab<RegistrationMode>("tab", "user", ADMIN_MODES);
     const isPlatformAdmin = user?.is_platform_admin === true || user?.admin_level === 3;
     // Bumped after a registration so the UserConfigPanel remounts and refetches.
-    const [userRefreshKey, setUserRefreshKey] = useState(0);
+    const [user_refresh_key, setUserRefreshKey] = useState(0);
 
     // User State
     const [organisations, setOrganisations] = useState<IdNamePair[]>([]);
-    const [selectedOrg, setSelectedOrg] = useState<string | null>(null);
-    const { domains, statuses } = useOrgDependencies(selectedOrg);
+    const [selected_org, setSelectedOrg] = useState<string | null>(null);
+    const { domains, statuses } = useOrgDependencies(selected_org);
 
     const [submitting, setSubmitting] = useState(false);
-    const fetchedOrgsRef = useRef(false);
+    const fetched_orgs_ref = useRef(false);
 
     useEffect(() => {
-        if (fetchedOrgsRef.current) return;
+        if (fetched_orgs_ref.current) return;
         if (mode !== "user" && mode !== "automated_service") return;
-        fetchedOrgsRef.current = true;
+        fetched_orgs_ref.current = true;
         fetchOrganisations().then(setOrganisations);
     }, [mode]);
 
@@ -165,7 +165,7 @@ export default function AdminTab() {
         async (t_event: React.FormEvent<HTMLFormElement>) => {
             t_event.preventDefault();
             const form = new FormData(t_event.currentTarget);
-            const formEl = t_event.currentTarget;
+            const form_el = t_event.currentTarget;
 
             const payload: RegisterUserRequest = {
                 first_name: form.get("first_name")?.toString().trim() || "",
@@ -187,7 +187,7 @@ export default function AdminTab() {
                 !payload.organisation ||
                 !payload.status
             ) {
-                showEvent("warning", "Please fill in all required fields");
+                show_event("warning", "Please fill in all required fields");
                 return;
             }
 
@@ -199,20 +199,20 @@ export default function AdminTab() {
                 });
                 const result = await readBody<{ message?: string }>(response);
                 if (response.ok) {
-                    showEvent("success", `User ${payload.email} registered!`);
-                    formEl.reset();
+                    show_event("success", `User ${payload.email} registered!`);
+                    form_el.reset();
                     setSelectedOrg(null);
-                    setUserRefreshKey((k) => k + 1);
+                    setUserRefreshKey((t_k) => t_k + 1);
                 } else {
-                    showEvent("error", errorMessage(result, "Registration failed"));
+                    show_event("error", errorMessage(result, "Registration failed"));
                 }
             } catch {
-                showEvent("error", "Server error");
+                show_event("error", "Server error");
             } finally {
                 setSubmitting(false);
             }
         },
-        [showEvent],
+        [show_event],
     );
 
     const renderOptions = (t_items: IdNamePair[]) =>
@@ -228,23 +228,23 @@ export default function AdminTab() {
                 <div className="reg-card">
                     <div className="admin-workspace">
                         <aside className="admin-sidebar" aria-label="Admin sections">
-                            {ADMIN_NAV_GROUPS.map((grp) => {
-                                const visibleItems = grp.items.filter((it) => !it.platformOnly || isPlatformAdmin);
-                                if (visibleItems.length === 0) return null;
+                            {ADMIN_NAV_GROUPS.map((t_grp) => {
+                                const visible_items = t_grp.items.filter((t_it) => !t_it.platformOnly || isPlatformAdmin);
+                                if (visible_items.length === 0) return null;
                                 return (
-                                    <div key={grp.group} className="admin-nav-group">
-                                        <div className="admin-nav-group-label">{grp.group}</div>
-                                        {visibleItems.map((it) => {
-                                            const Icon = it.icon;
+                                    <div key={t_grp.group} className="admin-nav-group">
+                                        <div className="admin-nav-group-label">{t_grp.group}</div>
+                                        {visible_items.map((t_it) => {
+                                            const Icon = t_it.icon;
                                             return (
                                                 <button
-                                                    key={it.id}
+                                                    key={t_it.id}
                                                     type="button"
-                                                    className={`admin-nav-btn ${mode === it.id ? "admin-nav-btn-active" : ""}`}
-                                                    onClick={() => setMode(it.id)}
+                                                    className={`admin-nav-btn ${mode === t_it.id ? "admin-nav-btn-active" : ""}`}
+                                                    onClick={() => setMode(t_it.id)}
                                                 >
                                                     <Icon size={15} />
-                                                    <span>{it.label}</span>
+                                                    <span>{t_it.label}</span>
                                                 </button>
                                             );
                                         })}
@@ -254,13 +254,13 @@ export default function AdminTab() {
                         </aside>
                         <div className="admin-main">
                             {(() => {
-                                const activeItem = ADMIN_NAV_GROUPS.flatMap((g) => g.items).find((it) => it.id === mode);
-                                const ActiveIcon = activeItem?.icon ?? Shield;
+                                const active_item = ADMIN_NAV_GROUPS.flatMap((t_g) => t_g.items).find((t_it) => t_it.id === mode);
+                                const ActiveIcon = active_item?.icon ?? Shield;
                                 return (
                                     <div className="reg-header flex items-center justify-between gap-2">
                                         <div className="flex items-center gap-2">
                                             <ActiveIcon size={20} className="text-primary" />
-                                            <h2 className="reg-title">{activeItem?.label ?? "Admin"}</h2>
+                                            <h2 className="reg-title">{active_item?.label ?? "Admin"}</h2>
                                         </div>
                                         <HelpLink topic={ADMIN_HELP_TOPICS[mode]} label="Docs" compact={false} />
                                     </div>
@@ -324,7 +324,7 @@ export default function AdminTab() {
                                                 className="input-desktop"
                                                 defaultValue=""
                                                 required
-                                                disabled={!selectedOrg}
+                                                disabled={!selected_org}
                                             >
                                                 <option value="" disabled>
                                                     User status *
@@ -336,20 +336,20 @@ export default function AdminTab() {
                                                 className="input-desktop"
                                                 defaultValue=""
                                                 required
-                                                disabled={!selectedOrg}
+                                                disabled={!selected_org}
                                             >
                                                 <option value="" disabled>
                                                     Network domain *
                                                 </option>
                                                 {renderOptions(domains)}
                                             </select>
-                                            <button type="submit" className="btn-desktop-primary" disabled={submitting || !selectedOrg}>
+                                            <button type="submit" className="btn-desktop-primary" disabled={submitting || !selected_org}>
                                                 {submitting ? "Processing..." : "Register User"}
                                             </button>
                                         </div>
                                     </form>
 
-                                    <UserConfigPanel key={userRefreshKey} />
+                                    <UserConfigPanel key={user_refresh_key} />
                                 </>
                             )}
 
@@ -362,7 +362,7 @@ export default function AdminTab() {
                                     <AutomatedServicesPanel
                                         organisations={organisations}
                                         domains={domains}
-                                        selectedOrg={selectedOrg}
+                                        selectedOrg={selected_org}
                                         onOrgChange={handleOrgChange}
                                     />
                                 )}

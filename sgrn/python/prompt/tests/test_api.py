@@ -17,8 +17,8 @@ async def test_requires_token(client):
     assert (await client.get("/v1/proposals", headers={"Authorization": "Bearer nope"})).status_code == 401
 
 
-def _seed(client, by="user:alice@x", tag="Valve"):
-    return client.app.state.proposals.create(tag=tag, value=1, reason="r", observed=0, created_by=by)
+def _seed(t_client, by="user:alice@x", t_tag="Valve"):
+    return t_client.app.state.proposals.create(tag=t_tag, value=1, reason="r", observed=0, created_by=by)
 
 
 async def test_visibility(client):

@@ -15,12 +15,16 @@ pipeline as a first-class feature. This enables:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+if TYPE_CHECKING:
+    from .manifold import WindowAutoencoder
+
 try:
     import torch
+    import torch.nn as nn
     from torch.utils.data import DataLoader, TensorDataset
     HAS_TORCH = True
 except ImportError:
@@ -186,37 +190,37 @@ class ManifoldFeatureExtractor:
             # Need to reshape for autoencoder: add window dim
             # Autoencoder expects (batch, window_size, n_features) or similar
             # We'll process with stride=1 and window_size=1 effectively
-            processed_X = X.reshape(n_samples, -1, 1) if X.shape[1] > 0 else X.reshape(n_samples, 1, -1)
+            processed_x = X.reshape(n_samples, -1, 1) if X.shape[1] > 0 else X.reshape(n_samples, 1, -1)
             actual_window_size = 1
         elif X.ndim == 3:
             # (n_samples, window_size, n_features) -> use as-is
-            processed_X = X
+            processed_x = X
             actual_window_size = X.shape[1] if X.shape[1] > 0 else 1
         else:
             raise ValueError(f"Unexpected X ndim: {X.ndim}")
 
         # Create DataLoader for batch processing
         dataset = TensorDataset(
-            torch.from_numpy(processed_X.astype(np.float32))
+            torch.from_numpy(processed_x.astype(np.float32))
         )
         loader = DataLoader(dataset, batch_size=64, shuffle=False)
 
         features_list: List[Dict[str, float]] = []
 
         with torch.no_grad():
-            for batch_X in loader:
-                batch_X = batch_X[0].to(self.device)  # remove dataset wrapper dim
+            for batch_x in loader:
+                batch_x = batch_x[0].to(self.device)  # remove dataset wrapper dim
 
                 # Forward pass
                 try:
-                    reconstruction, latent = self.autoencoder(batch_X, return_latent=True)
+                    reconstruction, latent = self.autoencoder(batch_x, return_latent=True)
                 except TypeError:
-                    reconstruction = self.autoencoder(batch_X)
+                    reconstruction = self.autoencoder(batch_x)
                     latent = None
 
                 # Process each sample in the batch
-                for i in range(batch_X.shape[0]):
-                    sample_window = batch_X[i].cpu().numpy()
+                for i in range(batch_x.shape[0]):
+                    sample_window = batch_x[i].cpu().numpy()
 
                     # Extract per-sample features
                     feats = self.extract_window_features(sample_window)

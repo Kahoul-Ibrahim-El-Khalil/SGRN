@@ -11,25 +11,25 @@ interface HighlightProps {
  * Uses a theme-aware CSS class instead of hard-coded colours so it stays
  * readable in both light and dark themes.
  */
-export const Highlight = React.memo(function Highlight({ text, query }: HighlightProps) {
-    if (!query.trim()) {
-        return <>{text}</>;
+export const Highlight = React.memo(function Highlight({ text: t_text, query: t_query }: HighlightProps) {
+    if (!t_query.trim()) {
+        return <>{t_text}</>;
     }
 
     // Escape regex special characters
-    const escapedQuery = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const parts = text.split(new RegExp(`(${escapedQuery})`, "gi"));
-    const lowerQuery = query.toLowerCase();
+    const escaped_query = t_query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const parts = t_text.split(new RegExp(`(${escaped_query})`, "gi"));
+    const lower_query = t_query.toLowerCase();
 
     return (
         <>
-            {parts.map((part, i) =>
-                part.toLowerCase() === lowerQuery ? (
-                    <mark key={i} className="drive-highlight">
-                        {part}
+            {parts.map((t_part, t_i) =>
+                t_part.toLowerCase() === lower_query ? (
+                    <mark key={t_i} className="drive-highlight">
+                        {t_part}
                     </mark>
                 ) : (
-                    part
+                    t_part
                 ),
             )}
         </>

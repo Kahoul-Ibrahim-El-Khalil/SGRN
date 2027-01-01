@@ -1,4 +1,5 @@
 #include <sgrn/scl/schema/PlcSchemaStore.hpp>
+#include <sgrn/utils/parse.hpp>
 
 #include <sgrn/scl/schema/SchemaSerializer.hpp>
 #include <sgrn/scl/schema/SclCompiler.hpp>
@@ -185,21 +186,11 @@ std::optional<uint16_t> PlcSchemaStore::resolveDbRef(std::string_view t_token) c
     if (s.empty())
         return std::nullopt;
 
-    if (s.size() > 2 && s[0] == 'd' && s[1] == 'b') {
-        try {
-            int num = std::stoi(s.substr(2));
-            if (num > 0 && num <= 65535 && hasDb(static_cast<uint16_t>(num)))
-                return static_cast<uint16_t>(num);
-        } catch (...) {
-        }
-    }
-
-    try {
-        int num = std::stoi(s);
-        if (num > 0 && num <= 65535 && hasDb(static_cast<uint16_t>(num)))
-            return static_cast<uint16_t>(num);
-    } catch (...) {
-    }
+    // Whole-token parse: a name such as "1_motor" must not resolve to DB 1.
+    const bool has_prefix = s.size() > 2 && s[0] == 'd' && s[1] == 'b';
+    const std::string_view digits = has_prefix ? std::string_view(s).substr(2) : std::string_view(s);
+    if (const std::optional<uint16_t> num = sgrn::utils::parseInt<uint16_t>(digits); num && *num > 0 && hasDb(*num))
+        return *num;
 
     auto it = dbs_by_name_.find(std::string(t_token));
     if (it != dbs_by_name_.end())

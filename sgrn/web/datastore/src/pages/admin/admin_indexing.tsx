@@ -27,16 +27,16 @@ const INITIAL_INDEXING_QUEUE: IndexingQueueState = {
 };
 
 export function IndexingQueuePanel() {
-    const { showEvent } = useEvent();
-    const [indexingQueue, setIndexingQueue] = useState<IndexingQueueState>(INITIAL_INDEXING_QUEUE);
+    const { showEvent: show_event } = useEvent();
+    const [indexing_queue, setIndexingQueue] = useState<IndexingQueueState>(INITIAL_INDEXING_QUEUE);
     const patchIndexingQueue = useCallback(
-        (t_patch: Partial<IndexingQueueState>) => setIndexingQueue((prev) => ({ ...prev, ...t_patch })),
+        (t_patch: Partial<IndexingQueueState>) => setIndexingQueue((t_prev) => ({ ...t_prev, ...t_patch })),
         [],
     );
 
     const refreshIndexingJobs = useCallback(async () => {
         patchIndexingQueue({ loading: true, error: null });
-        const result = await fetchIndexingQueue({ status: indexingQueue.statusFilter, limit: 50 });
+        const result = await fetchIndexingQueue({ status: indexing_queue.statusFilter, limit: 50 });
         if (result.data) {
             patchIndexingQueue({
                 jobs: result.data.jobs,
@@ -46,27 +46,27 @@ export function IndexingQueuePanel() {
         } else {
             patchIndexingQueue({ error: result.error ?? null, loading: false });
         }
-    }, [indexingQueue.statusFilter, patchIndexingQueue]);
+    }, [indexing_queue.statusFilter, patchIndexingQueue]);
 
     const loadMoreJobs = useCallback(async () => {
-        if (!indexingQueue.nextCursor || indexingQueue.loadingMore) return;
+        if (!indexing_queue.nextCursor || indexing_queue.loadingMore) return;
         patchIndexingQueue({ loadingMore: true });
         const result = await fetchIndexingQueue({
-            status: indexingQueue.statusFilter,
+            status: indexing_queue.statusFilter,
             limit: 50,
-            cursor: indexingQueue.nextCursor,
+            cursor: indexing_queue.nextCursor,
         });
         if (result.data) {
-            setIndexingQueue((prev) => ({
-                ...prev,
-                jobs: [...prev.jobs, ...result.data!.jobs],
+            setIndexingQueue((t_prev) => ({
+                ...t_prev,
+                jobs: [...t_prev.jobs, ...result.data!.jobs],
                 nextCursor: result.data!.next_cursor ?? 0,
                 loadingMore: false,
             }));
         } else {
             patchIndexingQueue({ error: result.error ?? null, loadingMore: false });
         }
-    }, [indexingQueue.nextCursor, indexingQueue.loadingMore, indexingQueue.statusFilter, patchIndexingQueue]);
+    }, [indexing_queue.nextCursor, indexing_queue.loadingMore, indexing_queue.statusFilter, patchIndexingQueue]);
 
     useEffect(() => {
         let active = true;
@@ -89,8 +89,8 @@ export function IndexingQueuePanel() {
                 <div className="flex items-center gap-2">
                     <select
                         className="input-desktop"
-                        value={indexingQueue.statusFilter}
-                        onChange={(e) => patchIndexingQueue({ statusFilter: e.target.value })}
+                        value={indexing_queue.statusFilter}
+                        onChange={(t_e) => patchIndexingQueue({ statusFilter: t_e.target.value })}
                         aria-label="Filter jobs by status"
                     >
                         <option value="all">All statuses</option>
@@ -100,32 +100,32 @@ export function IndexingQueuePanel() {
                         <option value="failed">Failed</option>
                     </select>
                     <span className="text-xs text-muted-foreground">
-                        {indexingQueue.jobs.length} job{indexingQueue.jobs.length === 1 ? "" : "s"}
+                        {indexing_queue.jobs.length} job{indexing_queue.jobs.length === 1 ? "" : "s"}
                     </span>
                 </div>
                 <div className="flex items-center gap-2">
                     <button
                         type="button"
-                        className={`btn-desktop ${indexingQueue.armingClear ? "btn-desktop-primary btn-desktop--danger" : ""}`}
+                        className={`btn-desktop ${indexing_queue.armingClear ? "btn-desktop-primary btn-desktop--danger" : ""}`}
                         onClick={async () => {
-                            if (!indexingQueue.armingClear) {
+                            if (!indexing_queue.armingClear) {
                                 patchIndexingQueue({ armingClear: true });
                                 return;
                             }
                             patchIndexingQueue({ armingClear: false, clearing: true });
                             try {
-                                const targetStatus =
-                                    indexingQueue.statusFilter === "completed" || indexingQueue.statusFilter === "failed"
-                                        ? indexingQueue.statusFilter
+                                const target_status =
+                                    indexing_queue.statusFilter === "completed" || indexing_queue.statusFilter === "failed"
+                                        ? indexing_queue.statusFilter
                                         : "all";
                                 const res = await clearIndexingQueue({
-                                    status: targetStatus,
-                                    include_pending: targetStatus === "all",
+                                    status: target_status,
+                                    include_pending: target_status === "all",
                                 });
                                 if (res.error || !res.data) {
-                                    showEvent("error", res.error || "Failed to empty indexing queue");
+                                    show_event("error", res.error || "Failed to empty indexing queue");
                                 } else {
-                                    showEvent("success", `Cleared ${res.data.deleted_count} indexing task(s)`);
+                                    show_event("success", `Cleared ${res.data.deleted_count} indexing task(s)`);
                                     await refreshIndexingJobs();
                                 }
                             } finally {
@@ -133,24 +133,24 @@ export function IndexingQueuePanel() {
                             }
                         }}
                         onBlur={() => patchIndexingQueue({ armingClear: false })}
-                        disabled={indexingQueue.clearing || indexingQueue.jobs.every((j) => j.status === "running")}
+                        disabled={indexing_queue.clearing || indexing_queue.jobs.every((t_j) => t_j.status === "running")}
                         title="Delete non-running tasks from indexing.jobs"
                     >
                         <Trash2 size={14} />
-                        <span>{indexingQueue.armingClear ? "Confirm Empty" : "Empty Queue"}</span>
+                        <span>{indexing_queue.armingClear ? "Confirm Empty" : "Empty Queue"}</span>
                     </button>
                     <button
                         type="button"
                         className="btn-secondary-desktop flex items-center gap-1"
                         onClick={() => void refreshIndexingJobs()}
-                        disabled={indexingQueue.loading}
+                        disabled={indexing_queue.loading}
                     >
-                        {indexingQueue.loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+                        {indexing_queue.loading ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                         <span>Refresh</span>
                     </button>
                 </div>
             </div>
-            {indexingQueue.error && <div className="p-3 text-sm text-destructive">{indexingQueue.error}</div>}
+            {indexing_queue.error && <div className="p-3 text-sm text-destructive">{indexing_queue.error}</div>}
             <div className="panel overflow-x-auto">
                 <table className="datagrid-industrial w-full">
                     <thead>
@@ -166,34 +166,34 @@ export function IndexingQueuePanel() {
                         </tr>
                     </thead>
                     <tbody>
-                        {indexingQueue.jobs.length === 0 ? (
+                        {indexing_queue.jobs.length === 0 ? (
                             <tr>
                                 <td colSpan={8} className="text-center text-muted-foreground">
-                                    {indexingQueue.loading ? "Loading jobs..." : "No indexing jobs found."}
+                                    {indexing_queue.loading ? "Loading jobs..." : "No indexing jobs found."}
                                 </td>
                             </tr>
                         ) : (
-                            indexingQueue.jobs.map((j) => (
-                                <tr key={j.id}>
-                                    <td>{j.id}</td>
-                                    <td>{j.full_path ? `${j.full_path} (#${j.file_id})` : `#${j.file_id}`}</td>
-                                    <td>{j.domain || "-"}</td>
-                                    <td>{j.status}</td>
-                                    <td>{j.attempts}</td>
-                                    <td>{j.created_at || "-"}</td>
-                                    <td>{j.completed_at || "-"}</td>
-                                    <td>{j.last_error || "-"}</td>
+                            indexing_queue.jobs.map((t_j) => (
+                                <tr key={t_j.id}>
+                                    <td>{t_j.id}</td>
+                                    <td>{t_j.full_path ? `${t_j.full_path} (#${t_j.file_id})` : `#${t_j.file_id}`}</td>
+                                    <td>{t_j.domain || "-"}</td>
+                                    <td>{t_j.status}</td>
+                                    <td>{t_j.attempts}</td>
+                                    <td>{t_j.created_at || "-"}</td>
+                                    <td>{t_j.completed_at || "-"}</td>
+                                    <td>{t_j.last_error || "-"}</td>
                                 </tr>
                             ))
                         )}
                     </tbody>
                 </table>
             </div>
-            {indexingQueue.nextCursor > 0 && (
+            {indexing_queue.nextCursor > 0 && (
                 <div className="p-3 flex justify-center">
-                    <button type="button" className="btn-desktop" onClick={() => void loadMoreJobs()} disabled={indexingQueue.loadingMore}>
-                        {indexingQueue.loadingMore ? <Loader2 size={14} className="animate-spin" /> : null}
-                        <span>{indexingQueue.loadingMore ? "Loading..." : "Load More"}</span>
+                    <button type="button" className="btn-desktop" onClick={() => void loadMoreJobs()} disabled={indexing_queue.loadingMore}>
+                        {indexing_queue.loadingMore ? <Loader2 size={14} className="animate-spin" /> : null}
+                        <span>{indexing_queue.loadingMore ? "Loading..." : "Load More"}</span>
                     </button>
                 </div>
             )}

@@ -1,21 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchIndexingQueue, type IndexingJob } from "@/backend/api/indexing";
 
-export function useIndexingQueue(status = "all", domain = "") {
+export function useIndexingQueue(t_status = "all", t_domain = "") {
     const [jobs, setJobs] = useState<IndexingJob[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const timer = useRef<number | undefined>(undefined);
     const load = useCallback(async () => {
         if (document.hidden) return;
-        const result = await fetchIndexingQueue({ status, domain });
+        const result = await fetchIndexingQueue({ status: t_status, domain: t_domain });
         if (result.error || !result.data || !Array.isArray(result.data.jobs)) {
             setError(result.error ?? "Invalid indexing queue response");
             return;
         }
         setError(null);
         setJobs(result.data.jobs);
-    }, [status, domain]);
+    }, [t_status, t_domain]);
     useEffect(() => {
         let active = true;
         let es: EventSource | null = null;

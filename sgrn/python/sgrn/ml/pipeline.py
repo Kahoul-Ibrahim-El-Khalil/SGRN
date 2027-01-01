@@ -78,24 +78,24 @@ def classifyFaultOnset(faultOnset: Optional[Any]) -> Tuple[str, Any]:
     return ("none", None)
 
 
-def _timeToEpochMs(value: Any) -> int:
+def _timeToEpochMs(t_value: Any) -> int:
     """Convert an ISO string / datetime / pandas Timestamp to UTC epoch ms."""
     import datetime as _dt
 
     if HAS_PANDAS:
         try:
-            return int(pd.to_datetime(value).value // 1_000_000)
+            return int(pd.to_datetime(t_value).value // 1_000_000)
         except Exception:
             pass
-    if isinstance(value, _dt.datetime):
-        dt = value
-    elif isinstance(value, _dt.date):
-        dt = _dt.datetime(value.year, value.month, value.day)
-    elif isinstance(value, str):
-        text = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+    if isinstance(t_value, _dt.datetime):
+        dt = t_value
+    elif isinstance(t_value, _dt.date):
+        dt = _dt.datetime(t_value.year, t_value.month, t_value.day)
+    elif isinstance(t_value, str):
+        text = t_value[:-1] + "+00:00" if t_value.endswith(("Z", "z")) else t_value
         dt = _dt.datetime.fromisoformat(text)
     else:
-        raise ValueError(f"Cannot interpret timestamp {value!r}")
+        raise ValueError(f"Cannot interpret timestamp {t_value!r}")
     if dt.tzinfo is not None:
         dt = dt.astimezone(_dt.timezone.utc).replace(tzinfo=None)
     return int((dt - _dt.datetime(1970, 1, 1)).total_seconds() * 1000)
@@ -447,40 +447,40 @@ def fitManifoldPipeline(
         else:
             print(f"[stratify] {len(strata_stats)} mode strata over {stratify_fields}")
 
-    def _standardise(raw_mat: np.ndarray, ctx_raw: Any) -> np.ndarray:
-        if strata_stats and stratify_fields and ctx_raw is not None:
+    def _standardise(t_raw_mat: np.ndarray, t_ctx_raw: Any) -> np.ndarray:
+        if strata_stats and stratify_fields and t_ctx_raw is not None:
             from .transform import applyStratifiedStats as _apply2, contextRowKeys as _keys2
-            keys = _keys2(np.asarray(ctx_raw, dtype=object),
+            keys = _keys2(np.asarray(t_ctx_raw, dtype=object),
                           contextFeatures, context_specs, fields=stratify_fields)
-            scaled, _ = _apply2(np.asarray(raw_mat, dtype=np.float32), keys, strata_stats,
+            scaled, _ = _apply2(np.asarray(t_raw_mat, dtype=np.float32), keys, strata_stats,
                                 {"mean": scaler.mean.tolist(), "std": scaler.std.tolist()})
             return scaled
-        return scaler.transform(raw_mat)
+        return scaler.transform(t_raw_mat)
 
     train_mat = _standardise(splits["trainRaw"], ctx_train_raw)
     cal_mat = _standardise(splits["calRaw"], ctx_cal_raw)
 
-    X_train = createSlidingWindows(train_mat, windowSize=windowSize, stride=stride)
-    X_cal = createSlidingWindows(cal_mat, windowSize=windowSize, stride=stride)
+    x_train = createSlidingWindows(train_mat, windowSize=windowSize, stride=stride)
+    x_cal = createSlidingWindows(cal_mat, windowSize=windowSize, stride=stride)
 
-    splits["X_train"] = X_train
-    splits["X_cal"] = X_cal
+    splits["X_train"] = x_train
+    splits["X_cal"] = x_cal
 
-    X_ctx_train = X_ctx_cal = X_ctx_test = None
+    x_ctx_train = x_ctx_cal = x_ctx_test = None
     if contextFeatures:
-        C_train, _ = encodeContextMatrix(
+        c_train, _ = encodeContextMatrix(
             np.asarray(ctx_train_raw, dtype=object), contextFeatures, context_specs
         )
-        C_cal, _ = encodeContextMatrix(
+        c_cal, _ = encodeContextMatrix(
             np.asarray(ctx_cal_raw, dtype=object), contextFeatures, context_specs
         )
-        X_ctx_train = createSlidingWindows(C_train, windowSize=windowSize, stride=stride)
-        X_ctx_cal = createSlidingWindows(C_cal, windowSize=windowSize, stride=stride)
+        x_ctx_train = createSlidingWindows(c_train, windowSize=windowSize, stride=stride)
+        x_ctx_cal = createSlidingWindows(c_cal, windowSize=windowSize, stride=stride)
         splits["contextTrainRaw"] = ctx_train_raw
         splits["contextCalRaw"] = ctx_cal_raw
         splits["contextTestRaw"] = ctx_test_raw
-        splits["X_ctx_train"] = X_ctx_train
-        splits["X_ctx_cal"] = X_ctx_cal
+        splits["X_ctx_train"] = x_ctx_train
+        splits["X_ctx_cal"] = x_ctx_cal
 
     if len(splits["testRaw"]) > 0:
         test_mat = _standardise(splits["testRaw"], ctx_test_raw)
@@ -500,22 +500,22 @@ def fitManifoldPipeline(
         # double-normalise. Use splits["testRaw"] with
         # evaluateManifoldSequence for the raw path.
         if contextFeatures:
-            C_test, _ = encodeContextMatrix(
+            c_test, _ = encodeContextMatrix(
                 np.asarray(ctx_test_raw, dtype=object), contextFeatures, context_specs
             )
-            if windowSize > 1 and len(C_cal) > 0:
-                _cctx = C_cal[max(0, len(C_cal) - (windowSize - 1)) :]
-                C_test_context = np.vstack([_cctx, C_test])
+            if windowSize > 1 and len(c_cal) > 0:
+                _cctx = c_cal[max(0, len(c_cal) - (windowSize - 1)) :]
+                c_test_context = np.vstack([_cctx, c_test])
             else:
-                C_test_context = C_test
+                c_test_context = c_test
             # NOTE: encoded context is NOT z-scored, so X_ctx_test aligns
             # row-for-row with the normalised X_test above by construction.
-            X_ctx_test = createSlidingWindows(C_test_context, windowSize=windowSize, stride=stride)
-            assert len(X_ctx_test) == len(splits["X_test"]), (
-                f"context test windows ({len(X_ctx_test)}) != continuous "
+            x_ctx_test = createSlidingWindows(c_test_context, windowSize=windowSize, stride=stride)
+            assert len(x_ctx_test) == len(splits["X_test"]), (
+                f"context test windows ({len(x_ctx_test)}) != continuous "
                 f"({len(splits['X_test'])}); windowing diverged"
             )
-            splits["X_ctx_test"] = X_ctx_test
+            splits["X_ctx_test"] = x_ctx_test
     else:
         splits["X_test"] = np.empty((0, windowSize, len(features)), dtype=np.float32)
         if contextFeatures:
@@ -528,8 +528,8 @@ def fitManifoldPipeline(
         calibrationStride = calibration_stride
     eff_cal_stride = calibrationStride if calibrationStride is not None else windowSize
     detector = trainManifoldDetector(
-        X_train=X_train,
-        X_cal=X_cal,
+        X_train=x_train,
+        X_cal=x_cal,
         scaler=scaler,
         features=features,
         config=modelConfig,
@@ -538,8 +538,8 @@ def fitManifoldPipeline(
         featureDimensions=feature_dimensions,
         featureSubsystems=feature_subsystems,
         calibrationStride=eff_cal_stride,
-        X_ctx_train=X_ctx_train,
-        X_ctx_cal=X_ctx_cal,
+        X_ctx_train=x_ctx_train,
+        X_ctx_cal=x_ctx_cal,
         context_features=contextFeatures if contextFeatures else None,
         context_specs=context_specs or None,
         stratify_fields=stratify_fields or None,
@@ -547,7 +547,7 @@ def fitManifoldPipeline(
         trainModeHead=trainModeHead,
         modeHeadConfig=modeHeadConfig,
     )
-    n_cal_effective = len(X_cal[:: max(1, int(eff_cal_stride))]) if len(X_cal) else 0
+    n_cal_effective = len(x_cal[:: max(1, int(eff_cal_stride))]) if len(x_cal) else 0
     train_config = {
         "epochs": modelConfig.get("model", {}).get("epochs", 50),
         "seed": seed,
@@ -555,7 +555,7 @@ def fitManifoldPipeline(
         "window_size": windowSize,
         "stride": stride,
         "calibration_stride": eff_cal_stride,
-        "n_train_windows": len(X_train),
+        "n_train_windows": len(x_train),
         "n_cal_effective": n_cal_effective,
         "n_features": len(features),
         "n_context": len(contextFeatures or []),
@@ -618,20 +618,20 @@ def evaluateManifoldSequence(
     return detector.detectBatch(windows, ctx_windows, batchSize=batchSize)
 
 
-def _targetTimestampMs(timestamp: Any) -> int:
+def _targetTimestampMs(t_timestamp: Any) -> int:
     """Normalise a query timestamp to integer ms since the epoch."""
-    if isinstance(timestamp, bool):
+    if isinstance(t_timestamp, bool):
         raise ValueError("timestamp must not be a boolean")
-    if isinstance(timestamp, int) and not isinstance(timestamp, bool):
-        return timestamp if timestamp < 10**14 else int(timestamp // 1_000_000)
-    if isinstance(timestamp, float):
-        return int(timestamp if timestamp < 10**14 else timestamp / 1e6)
+    if isinstance(t_timestamp, int) and not isinstance(t_timestamp, bool):
+        return t_timestamp if t_timestamp < 10**14 else int(t_timestamp // 1_000_000)
+    if isinstance(t_timestamp, float):
+        return int(t_timestamp if t_timestamp < 10**14 else t_timestamp / 1e6)
     if HAS_PANDAS:
         try:
-            return int(pd.to_datetime(timestamp).value // 1_000_000)
+            return int(pd.to_datetime(t_timestamp).value // 1_000_000)
         except Exception:
             pass
-    raise ValueError(f"Cannot interpret timestamp {timestamp!r}; pass ms int or a datetime")
+    raise ValueError(f"Cannot interpret timestamp {t_timestamp!r}; pass ms int or a datetime")
 
 
 def inferStateAt(
@@ -797,22 +797,22 @@ def predictFeature(
     }
 
 
-def _rowTimestampMs(frame_ts_ms: int, col_value: Any) -> int:
+def _rowTimestampMs(t_frame_ts_ms: int, t_col_value: Any) -> int:
     """Effective row time: DTL/timestamp column wins, else the frame clock."""
-    if col_value is None:
-        return int(frame_ts_ms)
-    if isinstance(col_value, bool):
-        return int(frame_ts_ms)
-    if isinstance(col_value, int):
-        return int(col_value // 1_000_000) if col_value > 10**14 else int(col_value)
-    if isinstance(col_value, float):
-        return int(col_value if col_value < 10**14 else col_value / 1e6)
+    if t_col_value is None:
+        return int(t_frame_ts_ms)
+    if isinstance(t_col_value, bool):
+        return int(t_frame_ts_ms)
+    if isinstance(t_col_value, int):
+        return int(t_col_value // 1_000_000) if t_col_value > 10**14 else int(t_col_value)
+    if isinstance(t_col_value, float):
+        return int(t_col_value if t_col_value < 10**14 else t_col_value / 1e6)
     if HAS_PANDAS:
         try:
-            return int(pd.to_datetime(col_value).value // 1_000_000)
+            return int(pd.to_datetime(t_col_value).value // 1_000_000)
         except Exception:
             pass
-    return int(frame_ts_ms)
+    return int(t_frame_ts_ms)
 
 
 def fitManifoldPipelineStream(
@@ -962,9 +962,9 @@ def fitManifoldPipelineStream(
     # Strata accumulators now that specs exist.
     from .transform import contextRowKeys as _keys
 
-    def _rowKeys(raw_vals: List[Any]) -> tuple:
+    def _rowKeys(t_raw_vals: List[Any]) -> tuple:
         arr = np.empty((1, len(contextFeatures or [])), dtype=object)
-        arr[0, :] = raw_vals
+        arr[0, :] = t_raw_vals
         return _keys(arr, contextFeatures or [], context_specs, fields=stratify_fields or None)[0]
 
     # Second half of pass B: strata means need keys per row — re-iterate train region.
@@ -1041,10 +1041,10 @@ def fitManifoldPipelineStream(
     last_good = [float(v) for v in np.asarray(scaler.mean, dtype=np.float64)]
     gap_runs = [0] * F
 
-    def _decodeRow(row: Dict[str, Any]):
+    def _decodeRow(t_row: Dict[str, Any]):
         cont = []
         for j, f in enumerate(features):
-            v = row.get(f)
+            v = t_row.get(f)
             try:
                 fv = float(v)
                 if not np.isfinite(fv):
@@ -1060,40 +1060,40 @@ def fitManifoldPipelineStream(
             gap_runs[j] = 0
             last_good[j] = fv
             cont.append(fv)
-        raw_vals = [row.get(f) for f in (contextFeatures or [])]
+        raw_vals = [t_row.get(f) for f in (contextFeatures or [])]
         return cont, raw_vals
 
-    def _scaleRows(cont_rows: List[List[float]], ctx_raw_rows: List[List[Any]]):
+    def _scaleRows(t_cont_rows: List[List[float]], t_ctx_raw_rows: List[List[Any]]):
         import json as _json
 
-        arr = np.asarray(cont_rows, dtype=np.float32)
+        arr = np.asarray(t_cont_rows, dtype=np.float32)
         if strata_stats and stratify_fields:
             from .transform import applyStratifiedStats as _apply
 
-            keys = _keys(np.asarray(ctx_raw_rows, dtype=object), contextFeatures or [],
+            keys = _keys(np.asarray(t_ctx_raw_rows, dtype=object), contextFeatures or [],
                          context_specs, fields=stratify_fields)
             scaled, _ = _apply(arr, keys, strata_stats,
                                {"mean": scaler.mean.tolist(), "std": scaler.std.tolist()})
             return np.asarray(scaled, dtype=np.float32)
         return scaler.transform(arr)
 
-    def _encodeCtxRows(ctx_raw_rows: List[List[Any]]):
+    def _encodeCtxRows(t_ctx_raw_rows: List[List[Any]]):
         from .transform import encodeContextMatrix as _enc
 
         if not (contextFeatures or []):
             return None
-        enc, _ = _enc(np.asarray(ctx_raw_rows, dtype=object), contextFeatures or [], context_specs)
+        enc, _ = _enc(np.asarray(t_ctx_raw_rows, dtype=object), contextFeatures or [], context_specs)
         return np.asarray(enc, dtype=np.float32)
 
     # ---- Passes C (train x epochs): ring windows -> shuffle buffer -> steps --
     from collections import deque
 
-    def _trainStep(buf: List[tuple], batch_size: int) -> None:
+    def _trainStep(t_buf: List[tuple], t_batch_size: int) -> None:
         import random as _random
 
-        _random.shuffle(buf)
-        for s in range(0, len(buf), batch_size):
-            chunk = buf[s : s + batch_size]
+        _random.shuffle(t_buf)
+        for s in range(0, len(t_buf), t_batch_size):
+            chunk = t_buf[s : s + t_batch_size]
             xc = torch.from_numpy(np.stack([c[0] for c in chunk])).float()
             parts = [xc] + ([torch.from_numpy(np.stack([c[1] for c in chunk])).float()]
                             if chunk[0][1] is not None else [])

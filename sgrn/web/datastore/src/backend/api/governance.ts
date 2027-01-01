@@ -122,37 +122,37 @@ export interface QuotaRow {
 }
 
 export async function fetchQuotas(t_kind: QuotaKind, t_search = "", t_limit = 100): Promise<SgrnResult<QuotasList>> {
-    const quotaParams = new URLSearchParams({
+    const quota_params = new URLSearchParams({
         kind: t_kind,
         limit: String(t_limit),
     });
     if (t_search.trim()) {
-        quotaParams.set("search", t_search.trim());
+        quota_params.set("search", t_search.trim());
     }
-    const rawRes = await request<{ kind: QuotaKind; rows: BackendQuotaRow[]; count: number }>(
-        `${AdminBackendApiEndpoints.QUOTAS}?${quotaParams.toString()}`,
+    const raw_res = await request<{ kind: QuotaKind; rows: BackendQuotaRow[]; count: number }>(
+        `${AdminBackendApiEndpoints.QUOTAS}?${quota_params.toString()}`,
     );
-    if (rawRes.error || !rawRes.data) {
-        return { error: rawRes.error || "Failed to load quotas", scope: rawRes.scope };
+    if (raw_res.error || !raw_res.data) {
+        return { error: raw_res.error || "Failed to load quotas", scope: raw_res.scope };
     }
 
     // The backend returns a unified row shape for every kind (usage,
     // limits, and per-kind extras like `path` for domains). Pass the
     // rows straight through — QuotaRow is structurally compatible.
-    const rows: QuotaRow[] = rawRes.data.rows.map((r: BackendQuotaRow) => ({
-        id: r.id,
-        email: r.email,
-        name: r.name,
-        path: r.path,
-        organisation: r.organisation ?? null,
-        storage_used_bytes: r.storage_used_bytes ?? 0,
-        storage_limit_bytes: r.storage_limit_bytes ?? null,
-        entries_used: r.entries_used ?? 0,
-        entry_count_limit: r.entry_count_limit ?? null,
-        max_file_size_mb: r.max_file_size_mb ?? null,
-        preferred_chunk_size_mb: r.preferred_chunk_size_mb ?? null,
-        rate_limit_upload_rpm: r.rate_limit_upload_rpm ?? null,
-        rate_limit_rpm: r.rate_limit_rpm ?? null,
+    const rows: QuotaRow[] = raw_res.data.rows.map((t_r: BackendQuotaRow) => ({
+        id: t_r.id,
+        email: t_r.email,
+        name: t_r.name,
+        path: t_r.path,
+        organisation: t_r.organisation ?? null,
+        storage_used_bytes: t_r.storage_used_bytes ?? 0,
+        storage_limit_bytes: t_r.storage_limit_bytes ?? null,
+        entries_used: t_r.entries_used ?? 0,
+        entry_count_limit: t_r.entry_count_limit ?? null,
+        max_file_size_mb: t_r.max_file_size_mb ?? null,
+        preferred_chunk_size_mb: t_r.preferred_chunk_size_mb ?? null,
+        rate_limit_upload_rpm: t_r.rate_limit_upload_rpm ?? null,
+        rate_limit_rpm: t_r.rate_limit_rpm ?? null,
     }));
 
     return {

@@ -48,9 +48,9 @@ class SchemaChecker:
         # Append process-specific interlocks here. See `Interlock` for the two
         # accepted shapes.
         self.relational_interlocks: List[Interlock] = []
-        self._init_default_interlocks()
+        self._initDefaultInterlocks()
 
-    def _init_default_interlocks(self) -> None:
+    def _initDefaultInterlocks(self) -> None:
         """Default T2 process interlocks for plant safety envelopes."""
         # Rule: If Supervisor.plant_estop is True (1), plant_mode cannot be set to RUNNING (2)
         self.relational_interlocks.append((

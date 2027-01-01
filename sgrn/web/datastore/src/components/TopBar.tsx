@@ -1,3 +1,4 @@
+import { CommandPalette } from "@/components/CommandPalette";
 // @/components/TopBar.tsx
 // Combined desktop top bar: horizontally merges the navigation links
 // (previously the sidebar) with the header actions (previously the top bar).
@@ -16,12 +17,9 @@ export const TopBar = () => {
     const location = useLocation();
     const { user, logout } = useAuth();
 
-    const isAdmin = user
-        ? user.is_platform_admin === true ||
-          (user.admin_level ?? 0) >= 2 ||
-          (typeof user.role === "string" ? user.role === "admin" : user.role?.name === "admin")
-        : false;
-    const visibleItems = APP_NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
+    // Same rule as ProtectedRoute, so nav never shows a page that would redirect.
+    const is_admin = user?.is_platform_admin === true || (user?.admin_level ?? 0) >= 2;
+    const visible_items = APP_NAV_ITEMS.filter((t_item) => !t_item.adminOnly || is_admin);
 
     const handleSignOutClick = async () => {
         try {
@@ -41,21 +39,21 @@ export const TopBar = () => {
                     <div className="topbar-logo-area">
                         <LayoutDashboard className="sidebar-logo-icon" size={16} />
                     </div>
-                    {visibleItems.map((item) => {
-                        const Icon = item.icon;
-                        const isActive = location.pathname === item.path || location.pathname.startsWith(`${item.path}/`);
+                    {visible_items.map((t_item) => {
+                        const Icon = t_item.icon;
+                        const is_active = location.pathname === t_item.path || location.pathname.startsWith(`${t_item.path}/`);
 
                         return (
                             <button
-                                key={item.path}
+                                key={t_item.path}
                                 type="button"
-                                onClick={() => navigate(item.path)}
-                                title={item.label}
-                                className={`topbar-link ${isActive ? "active" : ""}`}
-                                aria-current={isActive ? "page" : undefined}
+                                onClick={() => navigate(t_item.path)}
+                                title={t_item.label}
+                                className={`topbar-link ${is_active ? "active" : ""}`}
+                                aria-current={is_active ? "page" : undefined}
                             >
                                 <Icon size={20} className="shrink-0" />
-                                <span className="topbar-label">{item.label}</span>
+                                <span className="topbar-label">{t_item.label}</span>
                             </button>
                         );
                     })}
@@ -69,6 +67,7 @@ export const TopBar = () => {
 
                 <div className="header-actions">
                     <div className="header-utility-group">
+                        <CommandPalette isAdmin={is_admin} />
                         <ThemeToggle />
                     </div>
                     <div className="header-toolbar-sep" aria-hidden="true" />
@@ -77,7 +76,7 @@ export const TopBar = () => {
                             <span className="header-user-name">
                                 {user?.first_name} {user?.family_name}
                             </span>
-                            <span className="header-user-role">{isAdmin ? "Admin Access" : "Standard User"}</span>
+                            <span className="header-user-role">{is_admin ? "Admin Access" : "Standard User"}</span>
                         </div>
                         <button onClick={handleSignOutClick} className="header-signout-btn" title="Sign Out">
                             <LogOut size={18} />

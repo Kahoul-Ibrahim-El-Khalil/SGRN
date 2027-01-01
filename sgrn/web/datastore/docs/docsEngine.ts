@@ -81,7 +81,7 @@ export const DOC_SECTIONS: readonly DocSectionMeta[] = [
     },
 ];
 
-const VALID_SECTIONS = new Set<string>(DOC_SECTIONS.map((s) => s.id));
+const VALID_SECTIONS = new Set<string>(DOC_SECTIONS.map((t_s) => t_s.id));
 const VALID_AUDIENCES = new Set<string>(["user", "admin", "developer", "operator"]);
 
 const IMAGE_MIME_MAP: Record<string, string> = {
@@ -93,8 +93,8 @@ const IMAGE_MIME_MAP: Record<string, string> = {
     ".webp": "image/webp",
 };
 
-export function slugifyHeading(text: string): string {
-    let cleaned = text.toLowerCase().replace(/`([^`]*)`/g, "$1");
+export function slugifyHeading(t_text: string): string {
+    let cleaned = t_text.toLowerCase().replace(/`([^`]*)`/g, "$1");
     let prev: string;
     do {
         prev = cleaned;
@@ -107,55 +107,55 @@ export function slugifyHeading(text: string): string {
         .replace(/-+/g, "-");
 }
 
-function stripQuotes(val: string): string {
-    const trimmed = val.trim();
+function stripQuotes(t_val: string): string {
+    const trimmed = t_val.trim();
     if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
         return trimmed.slice(1, -1);
     }
     return trimmed;
 }
 
-export function parseFrontmatter(raw: string): { data: Record<string, unknown>; body: string; hasFrontmatter: boolean } {
-    const normalized = raw.replace(/\r\n/g, "\n");
+export function parseFrontmatter(t_raw: string): { data: Record<string, unknown>; body: string; hasFrontmatter: boolean } {
+    const normalized = t_raw.replace(/\r\n/g, "\n");
     if (!normalized.startsWith("---\n")) {
         return { data: {}, body: normalized, hasFrontmatter: false };
     }
-    const endIdx = normalized.indexOf("\n---\n", 4);
-    if (endIdx === -1) {
+    const end_idx = normalized.indexOf("\n---\n", 4);
+    if (end_idx === -1) {
         return { data: {}, body: normalized, hasFrontmatter: false };
     }
 
-    const yamlBlock = normalized.slice(4, endIdx);
-    const body = normalized.slice(endIdx + 5);
+    const yaml_block = normalized.slice(4, end_idx);
+    const body = normalized.slice(end_idx + 5);
     const data: Record<string, unknown> = {};
 
-    const lines = yamlBlock.split("\n");
-    let currentArrayKey: string | null = null;
+    const lines = yaml_block.split("\n");
+    let current_array_key: string | null = null;
 
     for (const line of lines) {
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith("#")) continue;
 
-        if (trimmed.startsWith("- ") && currentArrayKey) {
-            const arr = (data[currentArrayKey] as unknown[]) ?? [];
+        if (trimmed.startsWith("- ") && current_array_key) {
+            const arr = (data[current_array_key] as unknown[]) ?? [];
             arr.push(stripQuotes(trimmed.slice(2)));
-            data[currentArrayKey] = arr;
+            data[current_array_key] = arr;
             continue;
         }
 
-        const colonIdx = line.indexOf(":");
-        if (colonIdx === -1) continue;
+        const colon_idx = line.indexOf(":");
+        if (colon_idx === -1) continue;
 
-        const key = line.slice(0, colonIdx).trim();
-        const rest = line.slice(colonIdx + 1).trim();
-        currentArrayKey = null;
+        const key = line.slice(0, colon_idx).trim();
+        const rest = line.slice(colon_idx + 1).trim();
+        current_array_key = null;
 
         if (!rest) {
             data[key] = [];
-            currentArrayKey = key;
+            current_array_key = key;
         } else if (rest.startsWith("[") && rest.endsWith("]")) {
             const inner = rest.slice(1, -1).trim();
-            data[key] = inner ? inner.split(",").map((item) => stripQuotes(item)) : [];
+            data[key] = inner ? inner.split(",").map((t_item) => stripQuotes(t_item)) : [];
         } else if (rest === "true") {
             data[key] = true;
         } else if (rest === "false") {
@@ -170,27 +170,27 @@ export function parseFrontmatter(raw: string): { data: Record<string, unknown>; 
     return { data, body, hasFrontmatter: true };
 }
 
-export function extractHeadings(markdown: string): DocHeading[] {
+export function extractHeadings(t_markdown: string): DocHeading[] {
     const headings: DocHeading[] = [];
     const seen = new Map<string, number>();
-    const lines = markdown.split("\n");
-    let inFence = false;
-    let fenceChar = "";
+    const lines = t_markdown.split("\n");
+    let in_fence = false;
+    let fence_char = "";
 
     for (const line of lines) {
         const trimmed = line.trim();
         if (/^(`{3,}|~{3,})/.test(trimmed)) {
             const marker = trimmed[0];
-            if (!inFence) {
-                inFence = true;
-                fenceChar = marker;
-            } else if (marker === fenceChar) {
-                inFence = false;
-                fenceChar = "";
+            if (!in_fence) {
+                in_fence = true;
+                fence_char = marker;
+            } else if (marker === fence_char) {
+                in_fence = false;
+                fence_char = "";
             }
             continue;
         }
-        if (inFence) continue;
+        if (in_fence) continue;
 
         const match = /^(#{1,4})\s+(.+?)(?:\s+#+)?$/.exec(trimmed);
         if (!match) continue;
@@ -208,8 +208,8 @@ export function extractHeadings(markdown: string): DocHeading[] {
     return headings;
 }
 
-function stripMarkdownForSearch(markdown: string): string {
-    return markdown
+function stripMarkdownForSearch(t_markdown: string): string {
+    return t_markdown
         .replace(/```[\s\S]*?```/g, " ")
         .replace(/`([^`]+)`/g, "$1")
         .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
@@ -220,52 +220,52 @@ function stripMarkdownForSearch(markdown: string): string {
         .trim();
 }
 
-export function relPathToArticleId(relPosix: string): string {
-    const noExt = relPosix.replace(/\.md$/i, "");
-    if (noExt === "README" || noExt === "index") {
+export function relPathToArticleId(t_rel_posix: string): string {
+    const no_ext = t_rel_posix.replace(/\.md$/i, "");
+    if (no_ext === "README" || no_ext === "index") {
         return "overview";
     }
-    if (noExt.endsWith("/README")) {
-        return noExt.slice(0, -"/README".length);
+    if (no_ext.endsWith("/README")) {
+        return no_ext.slice(0, -"/README".length);
     }
-    return noExt;
+    return no_ext;
 }
 
-function walkMarkdownFiles(dir: string, baseDir: string, out: string[]): void {
-    if (!fs.existsSync(dir)) return;
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
+function walkMarkdownFiles(t_dir: string, t_base_dir: string, t_out: string[]): void {
+    if (!fs.existsSync(t_dir)) return;
+    const entries = fs.readdirSync(t_dir, { withFileTypes: true });
     for (const entry of entries) {
         if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-        const full = path.join(dir, entry.name);
+        const full = path.join(t_dir, entry.name);
         if (entry.isDirectory()) {
-            walkMarkdownFiles(full, baseDir, out);
+            walkMarkdownFiles(full, t_base_dir, t_out);
         } else if (entry.isFile() && entry.name.endsWith(".md")) {
-            out.push(path.relative(baseDir, full).replace(/\\/g, "/"));
+            t_out.push(path.relative(t_base_dir, full).replace(/\\/g, "/"));
         }
     }
 }
 
-function stripCodeForLinkScan(markdown: string): string {
-    const lines = markdown.split("\n");
+function stripCodeForLinkScan(t_markdown: string): string {
+    const lines = t_markdown.split("\n");
     const out: string[] = [];
-    let inFence = false;
-    let fenceChar = "";
+    let in_fence = false;
+    let fence_char = "";
 
     for (const line of lines) {
         const trimmed = line.trim();
         if (/^(`{3,}|~{3,})/.test(trimmed)) {
             const marker = trimmed[0];
-            if (!inFence) {
-                inFence = true;
-                fenceChar = marker;
-            } else if (marker === fenceChar) {
-                inFence = false;
-                fenceChar = "";
+            if (!in_fence) {
+                in_fence = true;
+                fence_char = marker;
+            } else if (marker === fence_char) {
+                in_fence = false;
+                fence_char = "";
             }
             out.push("");
             continue;
         }
-        if (inFence) {
+        if (in_fence) {
             out.push("");
         } else {
             out.push(line.replace(/`[^`]*`/g, ""));
@@ -274,23 +274,23 @@ function stripCodeForLinkScan(markdown: string): string {
     return out.join("\n");
 }
 
-export function compileDatastoreDocs(docsRootDir: string): DocCompileResult {
+export function compileDatastoreDocs(t_docs_root_dir: string): DocCompileResult {
     const errors: DocValidationError[] = [];
-    const relFiles: string[] = [];
-    walkMarkdownFiles(docsRootDir, docsRootDir, relFiles);
-    relFiles.sort();
+    const rel_files: string[] = [];
+    walkMarkdownFiles(t_docs_root_dir, t_docs_root_dir, rel_files);
+    rel_files.sort();
 
     const articles: DocArticle[] = [];
-    const seenIds = new Set<string>();
+    const seen_ids = new Set<string>();
     const assets: Record<string, string> = {};
 
-    for (const relPosix of relFiles) {
-        const absPath = path.join(docsRootDir, relPosix);
-        const raw = fs.readFileSync(absPath, "utf-8");
-        const { data, body, hasFrontmatter } = parseFrontmatter(raw);
+    for (const rel_posix of rel_files) {
+        const abs_path = path.join(t_docs_root_dir, rel_posix);
+        const raw = fs.readFileSync(abs_path, "utf-8");
+        const { data, body, hasFrontmatter: has_frontmatter } = parseFrontmatter(raw);
 
-        if (!hasFrontmatter) {
-            errors.push({ file: relPosix, message: "Missing YAML frontmatter block (--- ... ---)." });
+        if (!has_frontmatter) {
+            errors.push({ file: rel_posix, message: "Missing YAML frontmatter block (--- ... ---)." });
             continue;
         }
 
@@ -303,36 +303,36 @@ export function compileDatastoreDocs(docsRootDir: string): DocCompileResult {
         const relatedRoute = typeof data.related_route === "string" ? data.related_route.trim() : undefined;
         const hidden = data.hidden === true;
 
-        if (!title) errors.push({ file: relPosix, message: "Frontmatter missing required 'title'." });
-        if (!description) errors.push({ file: relPosix, message: "Frontmatter missing required 'description'." });
+        if (!title) errors.push({ file: rel_posix, message: "Frontmatter missing required 'title'." });
+        if (!description) errors.push({ file: rel_posix, message: "Frontmatter missing required 'description'." });
         if (!VALID_SECTIONS.has(section)) {
-            errors.push({ file: relPosix, message: `Invalid or missing 'section': '${section}'.` });
+            errors.push({ file: rel_posix, message: `Invalid or missing 'section': '${section}'.` });
         }
         if (Number.isNaN(order)) {
-            errors.push({ file: relPosix, message: "Frontmatter missing numeric 'order'." });
+            errors.push({ file: rel_posix, message: "Frontmatter missing numeric 'order'." });
         }
         if (audience.length === 0) {
-            errors.push({ file: relPosix, message: "Frontmatter missing non-empty 'audience' list." });
+            errors.push({ file: rel_posix, message: "Frontmatter missing non-empty 'audience' list." });
         } else {
             for (const a of audience) {
                 if (!VALID_AUDIENCES.has(a)) {
-                    errors.push({ file: relPosix, message: `Invalid audience '${a}' in frontmatter.` });
+                    errors.push({ file: rel_posix, message: `Invalid audience '${a}' in frontmatter.` });
                 }
             }
         }
 
-        const id = relPathToArticleId(relPosix);
-        if (seenIds.has(id)) {
-            errors.push({ file: relPosix, message: `Duplicate article identifier '${id}'.` });
+        const id = relPathToArticleId(rel_posix);
+        if (seen_ids.has(id)) {
+            errors.push({ file: rel_posix, message: `Duplicate article identifier '${id}'.` });
             continue;
         }
-        seenIds.add(id);
+        seen_ids.add(id);
 
         const headings = extractHeadings(body);
         articles.push({
             id,
             slug: id,
-            sourcePath: relPosix,
+            sourcePath: rel_posix,
             meta: {
                 title: title || id,
                 description,
@@ -349,129 +349,131 @@ export function compileDatastoreDocs(docsRootDir: string): DocCompileResult {
         });
     }
 
-    const articleMap = new Map<string, DocArticle>(articles.map((a) => [a.id, a]));
-    const sourcePathToId = new Map<string, string>(articles.map((a) => [a.sourcePath, a.id]));
+    const article_map = new Map<string, DocArticle>(articles.map((t_a) => [t_a.id, t_a]));
+    const source_path_to_id = new Map<string, string>(articles.map((t_a) => [t_a.sourcePath, t_a.id]));
 
     // Validate internal markdown links & bundle local image assets
-    const linkRe = /(!?)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+    const link_re = /(!?)\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
     for (const article of articles) {
         const scanned = stripCodeForLinkScan(article.content);
-        const currentDir = path.posix.dirname(article.sourcePath);
+        const current_dir = path.posix.dirname(article.sourcePath);
         let match: RegExpExecArray | null;
-        linkRe.lastIndex = 0;
+        link_re.lastIndex = 0;
 
-        while ((match = linkRe.exec(scanned)) !== null) {
-            const isImage = match[1] === "!";
-            const rawTarget = match[2];
+        while ((match = link_re.exec(scanned)) !== null) {
+            const is_image = match[1] === "!";
+            const raw_target = match[2];
 
-            if (/^(https?:|mailto:|tel:|data:)/i.test(rawTarget)) {
+            if (/^(https?:|mailto:|tel:|data:)/i.test(raw_target)) {
                 continue;
             }
 
-            if (rawTarget.startsWith("#")) {
-                const anchor = rawTarget.slice(1);
-                if (!article.headings.some((h) => h.id === anchor)) {
+            if (raw_target.startsWith("#")) {
+                const anchor = raw_target.slice(1);
+                if (!article.headings.some((t_h) => t_h.id === anchor)) {
                     errors.push({
                         file: article.sourcePath,
-                        message: `Broken local heading anchor '${rawTarget}'.`,
+                        message: `Broken local heading anchor '${raw_target}'.`,
                     });
                 }
                 continue;
             }
 
-            const [targetPathPart, hashPart] = rawTarget.split("#");
-            const resolvedRel = path.posix.normalize(currentDir === "." ? targetPathPart : path.posix.join(currentDir, targetPathPart));
+            const [target_path_part, hash_part] = raw_target.split("#");
+            const resolved_rel = path.posix.normalize(
+                current_dir === "." ? target_path_part : path.posix.join(current_dir, target_path_part),
+            );
 
-            if (isImage) {
-                const absDocsRoot = path.resolve(docsRootDir);
-                const absImg = path.resolve(absDocsRoot, resolvedRel);
-                const ext = path.extname(absImg).toLowerCase();
-                let loadedB64: string | null = null;
-                if (absImg.startsWith(absDocsRoot + path.sep) && IMAGE_MIME_MAP[ext]) {
+            if (is_image) {
+                const abs_docs_root = path.resolve(t_docs_root_dir);
+                const abs_img = path.resolve(abs_docs_root, resolved_rel);
+                const ext = path.extname(abs_img).toLowerCase();
+                let loaded_b64: string | null = null;
+                if (abs_img.startsWith(abs_docs_root + path.sep) && IMAGE_MIME_MAP[ext]) {
                     let fd: number | null = null;
                     try {
-                        fd = fs.openSync(absImg, "r");
+                        fd = fs.openSync(abs_img, "r");
                         if (fs.fstatSync(fd).isFile()) {
-                            const key = `asset://${resolvedRel}`;
+                            const key = `asset://${resolved_rel}`;
                             if (!assets[key]) {
-                                loadedB64 = fs.readFileSync(fd).toString("base64");
-                                assets[key] = `data:${IMAGE_MIME_MAP[ext]};base64,${loadedB64}`;
+                                loaded_b64 = fs.readFileSync(fd).toString("base64");
+                                assets[key] = `data:${IMAGE_MIME_MAP[ext]};base64,${loaded_b64}`;
                             } else {
-                                loadedB64 = "";
+                                loaded_b64 = "";
                             }
                         }
                     } catch {
-                        loadedB64 = null;
+                        loaded_b64 = null;
                     } finally {
                         if (fd !== null) {
                             fs.closeSync(fd);
                         }
                     }
                 }
-                if (loadedB64 === null) {
+                if (loaded_b64 === null) {
                     errors.push({
                         file: article.sourcePath,
-                        message: `Missing or unsupported image asset '${rawTarget}' (resolved: '${resolvedRel}').`,
+                        message: `Missing or unsupported image asset '${raw_target}' (resolved: '${resolved_rel}').`,
                     });
                 }
                 continue;
             }
 
-            if (targetPathPart.endsWith(".md")) {
-                if (resolvedRel.startsWith("..")) {
+            if (target_path_part.endsWith(".md")) {
+                if (resolved_rel.startsWith("..")) {
                     // Link outside documentation/datastore/ (e.g., to sgrn/lib/...): verify file exists on disk
-                    const absTarget = path.resolve(docsRootDir, resolvedRel);
-                    if (!fs.existsSync(absTarget)) {
+                    const abs_target = path.resolve(t_docs_root_dir, resolved_rel);
+                    if (!fs.existsSync(abs_target)) {
                         errors.push({
                             file: article.sourcePath,
-                            message: `Broken external-repo Markdown link '${rawTarget}'.`,
+                            message: `Broken external-repo Markdown link '${raw_target}'.`,
                         });
                     }
                     continue;
                 }
-                const targetId = sourcePathToId.get(resolvedRel);
-                const targetArticle = targetId ? articleMap.get(targetId) : undefined;
-                if (!targetArticle) {
+                const target_id = source_path_to_id.get(resolved_rel);
+                const target_article = target_id ? article_map.get(target_id) : undefined;
+                if (!target_article) {
                     errors.push({
                         file: article.sourcePath,
-                        message: `Broken internal Markdown link '${rawTarget}' (resolved: '${resolvedRel}').`,
+                        message: `Broken internal Markdown link '${raw_target}' (resolved: '${resolved_rel}').`,
                     });
                     continue;
                 }
-                if (hashPart && !targetArticle.headings.some((h) => h.id === hashPart)) {
+                if (hash_part && !target_article.headings.some((t_h) => t_h.id === hash_part)) {
                     errors.push({
                         file: article.sourcePath,
-                        message: `Broken heading anchor '#${hashPart}' in link '${rawTarget}'.`,
+                        message: `Broken heading anchor '#${hash_part}' in link '${raw_target}'.`,
                     });
                 }
             } else {
                 // Non-md relative file (e.g. openapi.yaml)
-                const absOther = path.resolve(docsRootDir, resolvedRel);
-                if (!fs.existsSync(absOther)) {
+                const abs_other = path.resolve(t_docs_root_dir, resolved_rel);
+                if (!fs.existsSync(abs_other)) {
                     errors.push({
                         file: article.sourcePath,
-                        message: `Broken relative file link '${rawTarget}' (resolved: '${resolvedRel}').`,
+                        message: `Broken relative file link '${raw_target}' (resolved: '${resolved_rel}').`,
                     });
                 }
             }
         }
     }
 
-    const sectionOrderMap = new Map<string, number>(DOC_SECTIONS.map((s) => [s.id, s.order]));
-    const visibleArticles = articles
-        .filter((a) => !a.meta.hidden)
-        .sort((a, b) => {
-            const sa = sectionOrderMap.get(a.meta.section) ?? 99;
-            const sb = sectionOrderMap.get(b.meta.section) ?? 99;
+    const section_order_map = new Map<string, number>(DOC_SECTIONS.map((t_s) => [t_s.id, t_s.order]));
+    const visible_articles = articles
+        .filter((t_a) => !t_a.meta.hidden)
+        .sort((t_a, t_b) => {
+            const sa = section_order_map.get(t_a.meta.section) ?? 99;
+            const sb = section_order_map.get(t_b.meta.section) ?? 99;
             if (sa !== sb) return sa - sb;
-            if (a.meta.order !== b.meta.order) return a.meta.order - b.meta.order;
-            return a.meta.title.localeCompare(b.meta.title);
+            if (t_a.meta.order !== t_b.meta.order) return t_a.meta.order - t_b.meta.order;
+            return t_a.meta.title.localeCompare(t_b.meta.title);
         });
 
     return {
         bundle: {
             sections: [...DOC_SECTIONS],
-            articles: visibleArticles,
+            articles: visible_articles,
             assets,
         },
         errors,

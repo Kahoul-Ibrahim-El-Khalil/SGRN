@@ -65,12 +65,9 @@ Result<void> DatastoreShell::cmdWebhookAdd(const std::vector<std::string>& t_arg
 
 Result<void> DatastoreShell::cmdWebhookDel(const std::vector<std::string>& t_args) {
     RETURN_ERROR_IF(t_args.empty(), "missing webhook ID");
-    int32_t id = 0;
-    try {
-        id = std::stoi(t_args[0]);
-    } catch (...) {
-        RETURN_ERROR("ID must be an integer");
-    }
+    const std::optional<int32_t> parsed = parseInt<int32_t>(t_args[0]);
+    RETURN_ERROR_IF(!parsed, "ID must be an integer");
+    const int32_t id = *parsed;
     RETURN_ERROR_IF(!client_, "not connected");
     Result<std::string, std::string> r = client_->deleteWebhookJson(id);
     RETURN_IF(r.hasError(), r.error());

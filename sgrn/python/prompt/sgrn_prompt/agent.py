@@ -43,7 +43,7 @@ class AgentContext:
 
 
 @lru_cache(maxsize=8)
-def _cached_chat_model(provider: str, model: str, base_url: str | None, api_key: str | None, num_ctx: int):
+def _cachedChatModel(provider: str, model: str, base_url: str | None, api_key: str | None, num_ctx: int):
     """Reuse the provider client/model object across agent requests."""
     if provider == "ollama":
         from langchain_ollama import ChatOllama
@@ -58,24 +58,24 @@ def _cached_chat_model(provider: str, model: str, base_url: str | None, api_key:
 
 
 def make_chat_model(s: Settings):
-    return _cached_chat_model(s.llm_provider, s.llm_model, s.llm_base_url, s.llm_api_key, s.num_ctx)
+    return _cachedChatModel(s.llm_provider, s.llm_model, s.llm_base_url, s.llm_api_key, s.num_ctx)
 
 
-def _clip(obj: Any, limit: int) -> str:
-    s = obj if isinstance(obj, str) else json.dumps(obj, default=str)
-    return s if len(s) <= limit else s[:limit] + "...[truncated]"
+def _clip(t_obj: Any, t_limit: int) -> str:
+    s = t_obj if isinstance(t_obj, str) else json.dumps(t_obj, default=str)
+    return s if len(s) <= t_limit else s[:t_limit] + "...[truncated]"
 
 
-def _err(exc: Exception) -> str:
-    if isinstance(exc, httpx.HTTPStatusError):
-        if exc.response.status_code == 401:
+def _err(t_exc: Exception) -> str:
+    if isinstance(t_exc, httpx.HTTPStatusError):
+        if t_exc.response.status_code == 401:
             return "ERROR: session expired or authentication failed (401)."
-        if exc.response.status_code == 403:
+        if t_exc.response.status_code == 403:
             return "ERROR: forbidden; you are not allowed to read these documents (403)."
-        if exc.response.status_code >= 500:
-            return f"ERROR: datastore unavailable (upstream {exc.response.status_code})."
-        return f"ERROR {exc.response.status_code} from upstream"
-    return f"ERROR {type(exc).__name__}: {exc}"
+        if t_exc.response.status_code >= 500:
+            return f"ERROR: datastore unavailable (upstream {t_exc.response.status_code})."
+        return f"ERROR {t_exc.response.status_code} from upstream"
+    return f"ERROR {type(t_exc).__name__}: {t_exc}"
 
 
 def build_tools(ctx: AgentContext) -> list:
@@ -84,8 +84,8 @@ def build_tools(ctx: AgentContext) -> list:
     tok = ctx.identity.token
     profile = ctx.profile or get_profile(None)
 
-    async def _run_with_timeout(coro):
-        return await asyncio.wait_for(coro, timeout=timeout)
+    async def _runWithTimeout(t_coro):
+        return await asyncio.wait_for(t_coro, timeout=timeout)
 
     @tool
     async def search_documents(query: str, k: int = 4) -> str:
@@ -93,7 +93,7 @@ def build_tools(ctx: AgentContext) -> list:
         if ctx.vs is None:
             return "Knowledge base not available."
         try:
-            hits = await _run_with_timeout(retrieve(ctx.vs, ctx.ds, ctx.identity, query, k=k))
+            hits = await _runWithTimeout(retrieve(ctx.vs, ctx.ds, ctx.identity, query, k=k))
         except asyncio.TimeoutError:
             return f"ERROR: search_documents timed out after {timeout:.1f}s."
         except Exception as exc:  # noqa: BLE001
@@ -173,7 +173,7 @@ def build_tools(ctx: AgentContext) -> list:
         if ctx.gw is None:
             return "Gateway not configured."
         try:
-            return _clip(await _run_with_timeout(ctx.gw.alarms(tok)), lim)
+            return _clip(await _runWithTimeout(ctx.gw.alarms(tok)), lim)
         except asyncio.TimeoutError:
             return f"ERROR: read_alarms timed out after {timeout:.1f}s."
         except Exception as exc:  # noqa: BLE001
@@ -185,7 +185,7 @@ def build_tools(ctx: AgentContext) -> list:
         if ctx.gw is None:
             return "Gateway not configured; cannot propose actions."
         try:  # the tag must exist and be readable by this user: blocks invented tag names
-            observed = await _run_with_timeout(ctx.gw.tag(tok, tag))
+            observed = await _runWithTimeout(ctx.gw.tag(tok, tag))
         except asyncio.TimeoutError:
             return f"Cannot propose: reading tag '{tag}' timed out after {timeout:.1f}s."
         except Exception as exc:  # noqa: BLE001
@@ -214,12 +214,12 @@ def build_tools(ctx: AgentContext) -> list:
     return [t for t in all_tools if t.name in allowed]
 
 
-def _text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
-    return str(content)
+def _text(t_content: Any) -> str:
+    if isinstance(t_content, str):
+        return t_content
+    if isinstance(t_content, list):
+        return "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in t_content)
+    return str(t_content)
 
 
 async def stream_agent(ctx: AgentContext, history: list[dict[str, str]]) -> AsyncIterator[dict]:

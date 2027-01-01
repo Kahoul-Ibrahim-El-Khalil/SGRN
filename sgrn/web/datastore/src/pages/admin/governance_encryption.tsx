@@ -15,11 +15,11 @@ interface DomainRecord {
 }
 
 export function EncryptionPoliciesPanel() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const [domains, setDomains] = useState<DomainRecord[]>([]);
     const [policies, setPolicies] = useState<Record<number, string>>({});
     const [loading, setLoading] = useState(false);
-    const [savingId, setSavingId] = useState<number | null>(null);
+    const [saving_id, setSavingId] = useState<number | null>(null);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -39,38 +39,38 @@ export function EncryptionPoliciesPanel() {
             }
         } catch (err: unknown) {
             console.error("Failed to load domain encryption policies:", err);
-            showEvent("error", errorMessage(err, "Unable to load domain encryption policies"));
+            show_event("error", errorMessage(err, "Unable to load domain encryption policies"));
         } finally {
             setLoading(false);
         }
-    }, [showEvent]);
+    }, [show_event]);
 
     useEffect(() => {
         load();
     }, [load]);
 
     const handleSave = useCallback(
-        async (domain: DomainRecord) => {
-            const newPolicy = policies[domain.id] || "optional";
-            setSavingId(domain.id);
+        async (t_domain: DomainRecord) => {
+            const new_policy = policies[t_domain.id] || "optional";
+            setSavingId(t_domain.id);
             try {
-                const res = await authenticatedFetch(`/api/v1/domains/${domain.id}`, {
+                const res = await authenticatedFetch(`/api/v1/domains/${t_domain.id}`, {
                     method: "PATCH",
-                    ...jsonBody<DomainsUpdateRequest>({ encryption_policy: newPolicy }),
+                    ...jsonBody<DomainsUpdateRequest>({ encryption_policy: new_policy }),
                 });
                 if (!res.ok) {
                     const err = await readBody<ApiErrorBody>(res, {});
                     throw new Error(err.message || `Failed to update policy (HTTP ${res.status})`);
                 }
-                showEvent("success", `Domain "${domain.name}" encryption policy set to: ${newPolicy}`);
+                show_event("success", `Domain "${t_domain.name}" encryption policy set to: ${new_policy}`);
                 await load();
             } catch (err: unknown) {
-                showEvent("error", errorMessage(err, "Failed to update encryption policy"));
+                show_event("error", errorMessage(err, "Failed to update encryption policy"));
             } finally {
                 setSavingId(null);
             }
         },
-        [policies, load, showEvent],
+        [policies, load, show_event],
     );
 
     return (
@@ -107,21 +107,21 @@ export function EncryptionPoliciesPanel() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {domains.map((d) => {
-                                    const currentPolicy = policies[d.id] ?? (d.encryption_policy || "optional");
-                                    const hasChanged = currentPolicy !== (d.encryption_policy || "optional");
+                                {domains.map((t_d) => {
+                                    const current_policy = policies[t_d.id] ?? (t_d.encryption_policy || "optional");
+                                    const has_changed = current_policy !== (t_d.encryption_policy || "optional");
                                     return (
-                                        <tr key={d.id}>
-                                            <td className="admin-cell-primary">{d.name}</td>
-                                            <td className="font-mono text-xs text-muted-foreground">{d.path || "/"}</td>
+                                        <tr key={t_d.id}>
+                                            <td className="admin-cell-primary">{t_d.name}</td>
+                                            <td className="font-mono text-xs text-muted-foreground">{t_d.path || "/"}</td>
                                             <td>
                                                 <select
                                                     className="input-desktop text-xs py-1 px-2 h-7"
-                                                    value={currentPolicy}
-                                                    onChange={(e) =>
-                                                        setPolicies((prev) => ({
-                                                            ...prev,
-                                                            [d.id]: e.target.value,
+                                                    value={current_policy}
+                                                    onChange={(t_e) =>
+                                                        setPolicies((t_prev) => ({
+                                                            ...t_prev,
+                                                            [t_d.id]: t_e.target.value,
                                                         }))
                                                     }
                                                 >
@@ -131,12 +131,12 @@ export function EncryptionPoliciesPanel() {
                                                 </select>
                                             </td>
                                             <td>
-                                                {currentPolicy === "required" ? (
+                                                {current_policy === "required" ? (
                                                     <span className="badge-status badge-status--active">
                                                         <Lock size={10} className="inline mr-1" />
                                                         ENFORCED
                                                     </span>
-                                                ) : currentPolicy === "optional" ? (
+                                                ) : current_policy === "optional" ? (
                                                     <span className="badge-status">OPTIONAL</span>
                                                 ) : (
                                                     <span className="badge-status text-muted-foreground">DISABLED</span>
@@ -145,12 +145,12 @@ export function EncryptionPoliciesPanel() {
                                             <td>
                                                 <div className="admin-actions-right">
                                                     <button
-                                                        className={`btn-desktop h-7 px-3 ${hasChanged ? "btn-desktop-primary" : ""}`}
-                                                        onClick={() => handleSave(d)}
-                                                        disabled={savingId === d.id || !hasChanged}
-                                                        title={hasChanged ? "Save policy changes" : "No changes to save"}
+                                                        className={`btn-desktop h-7 px-3 ${has_changed ? "btn-desktop-primary" : ""}`}
+                                                        onClick={() => handleSave(t_d)}
+                                                        disabled={saving_id === t_d.id || !has_changed}
+                                                        title={has_changed ? "Save policy changes" : "No changes to save"}
                                                     >
-                                                        {savingId === d.id ? (
+                                                        {saving_id === t_d.id ? (
                                                             <Loader2 className="animate-spin" size={14} />
                                                         ) : (
                                                             <Save size={14} />

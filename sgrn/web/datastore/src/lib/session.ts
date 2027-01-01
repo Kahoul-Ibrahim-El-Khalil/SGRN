@@ -1,8 +1,8 @@
 // Single place that persists/forgets a session cookie. Kept local so the
 // datastore dashboard builds and deploys without the platform's shared/ dir.
-export function saveSessionCookie(token: string): void {
+export function saveSessionCookie(t_token: string): void {
     const secure = window.location.protocol === "https:" ? "; Secure" : "";
-    document.cookie = `SGRN_SESSION=${encodeURIComponent(token)}; Path=/; SameSite=Strict${secure}`;
+    document.cookie = `SGRN_SESSION=${encodeURIComponent(t_token)}; Path=/; SameSite=Strict${secure}`;
 }
 
 export function clearSession(): void {

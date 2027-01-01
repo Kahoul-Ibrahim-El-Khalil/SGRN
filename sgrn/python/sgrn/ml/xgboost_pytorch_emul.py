@@ -177,7 +177,7 @@ class PyXGBoostBooster:
 
             # Early stopping check if eval provided
             if eval_set is not None and verbose:
-                X_eval, y_eval = eval_set
+                x_eval, y_eval = eval_set
                 y_pred_eval = np.zeros_like(y_eval.astype(np.float64))
                 for _ in range(i + 1):
                     # Re-evaluate all rounds' contributions (simplified)
@@ -209,7 +209,7 @@ class PyXGBoostBooster:
 
     # ── Feature Importances (gradient-based approximation) ───────────
 
-    def _computeFeatureImportances(self, X: np.ndarray) -> None:
+    def _computeFeatureImportances(self, t_x: np.ndarray) -> None:
         """Compute approximate feature importances via gradient magnitudes.
 
         For each feature, compute the average absolute gradient of the loss
@@ -222,8 +222,8 @@ class PyXGBoostBooster:
             return
 
         self.model.eval()
-        X = np.asarray(X, dtype=np.float32)
-        mean_x = np.mean(X, axis=0, keepdims=True)  # (1, n_features)
+        t_x = np.asarray(t_x, dtype=np.float32)
+        mean_x = np.mean(t_x, axis=0, keepdims=True)  # (1, n_features)
 
         # Create tensor from mean input, enable grad
         x_t = torch.from_numpy(mean_x).requires_grad_(True)

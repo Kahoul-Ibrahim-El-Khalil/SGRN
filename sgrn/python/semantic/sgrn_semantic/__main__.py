@@ -13,8 +13,8 @@ from langchain_ollama import OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
-def _vector(values: list[float]) -> str:
-    return "[" + ",".join(format(float(value), ".9g") for value in values) + "]"
+def _vector(t_values: list[float]) -> str:
+    return "[" + ",".join(format(float(value), ".9g") for value in t_values) + "]"
 
 
 def main() -> int:

@@ -134,32 +134,32 @@ class GatewayTelemetry:
         sub = (t_db, t_offset, t_size)
         self.binary_subscriptions.add(sub)
         if self.connected:
-            self._send_command("subscribe_binary", db=t_db, offset=t_offset, size=t_size)
+            self._sendCommand("subscribe_binary", db=t_db, offset=t_offset, size=t_size)
 
     def unsubscribeBinary(self, t_db: int, t_offset: int = 0, t_size: Optional[int] = None) -> None:
         sub = (t_db, t_offset, t_size)
         self.binary_subscriptions.discard(sub)
         if self.connected:
-            self._send_command("unsubscribe_binary", db=t_db, offset=t_offset, size=t_size)
+            self._sendCommand("unsubscribe_binary", db=t_db, offset=t_offset, size=t_size)
 
     def subscribe(self, t_path: str) -> None:
         """Register a local JSON subscription and push it to the gateway."""
         self.subscriptions.add(t_path)
         if self.connected:
-            self._send_command("subscribe", path=t_path)
+            self._sendCommand("subscribe", path=t_path)
 
     def unsubscribe(self, t_path: str) -> None:
         self.subscriptions.discard(t_path)
         if self.connected:
-            self._send_command("unsubscribe", path=t_path)
+            self._sendCommand("unsubscribe", path=t_path)
 
     def clearSubscriptions(self) -> None:
         self.subscriptions.clear()
         self.binary_subscriptions.clear()
         if self.connected:
-            self._send_command("clearSubscriptions")
+            self._sendCommand("clearSubscriptions")
 
-    def _send_command(
+    def _sendCommand(
         self,
         t_command: str,
         *,
@@ -216,17 +216,17 @@ class GatewayTelemetry:
     async def _run(self) -> None:
         while self._running:
             try:
-                await self._connect_once()
+                await self._connectOnce()
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001 — drive the reconnect policy
                 log.debug("telemetry connection error: %s", e)
-                self._report_status("DISCONNECTED")
+                self._reportStatus("DISCONNECTED")
             if not self._running:
                 break
             await asyncio.sleep(self.reconnect_seconds)
 
-    async def _connect_once(self) -> None:
+    async def _connectOnce(self) -> None:
         async with websockets.connect(
             self.url,
             additional_headers=self.headers or None,
@@ -234,7 +234,7 @@ class GatewayTelemetry:
             open_timeout=self.open_timeout,
         ) as ws:
             self._ws = ws
-            self._report_status("CONNECTED")
+            self._reportStatus("CONNECTED")
 
             # Re-seed the server with our subscription set after every (re)connect.
             for path in sorted(self.subscriptions):
@@ -283,9 +283,9 @@ class GatewayTelemetry:
                     except Exception:  # noqa: BLE001 — never kill the stream
                         log.exception("on_message callback failed")
         self._ws = None
-        self._report_status("DISCONNECTED")
+        self._reportStatus("DISCONNECTED")
 
-    def _report_status(self, t_status: str) -> None:
+    def _reportStatus(self, t_status: str) -> None:
         self._status = t_status
         if self._on_status is not None:
             try:
@@ -447,7 +447,7 @@ class TelemetryEngine:
             self._flush_timer.cancel()
         if self._buffer and self._loop is not None:
             delay = self.flush_interval_ms / 1000.0
-            self._flush_timer = self._loop.create_task(self._delayed_flush(delay))
+            self._flush_timer = self._loop.create_task(self._delayedFlush(delay))
 
     def _flatten(self, t_db: str, t_path: str, t_value: Any, t_ts: float) -> None:
         if t_value is None:
@@ -478,7 +478,7 @@ class TelemetryEngine:
     def _stage(self, t_db: str, t_path: str, t_value: Any, t_ts: float) -> None:
         self._buffer[f"{t_db}-{t_path}"] = {"value": t_value, "ts": t_ts}
 
-    async def _delayed_flush(self, t_delay: float) -> None:
+    async def _delayedFlush(self, t_delay: float) -> None:
         try:
             await asyncio.sleep(t_delay)
         except asyncio.CancelledError:

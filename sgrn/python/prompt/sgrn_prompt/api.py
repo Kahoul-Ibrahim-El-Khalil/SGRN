@@ -105,12 +105,12 @@ def create_app(settings: Settings | None = None, *, http: httpx.AsyncClient | No
                 "dashboard": app.state.dashboard_available,
                 "execution_enabled": s.execution_enabled}
 
-    async def _ollama_json(path: str, method: str = "GET") -> tuple[dict | None, str | None]:
+    async def _ollamaJson(t_path: str, t_method: str = "GET") -> tuple[dict | None, str | None]:
         if s.llm_provider != "ollama":
             return None, None
         base = (s.llm_base_url or "http://127.0.0.1:11434").rstrip("/")
         try:
-            r = await app.state.http.request(method, f"{base}{path}")
+            r = await app.state.http.request(t_method, f"{base}{t_path}")
             if r.status_code >= 400:
                 return None, f"HTTP {r.status_code}"
             return r.json(), None
@@ -120,8 +120,8 @@ def create_app(settings: Settings | None = None, *, http: httpx.AsyncClient | No
     @app.get("/v1/status")
     async def detailed_status(request: Request, ident: Identity = Depends(current_identity)) -> dict:
         del request, ident
-        tags, tags_error = await _ollama_json("/api/tags")
-        running, running_error = await _ollama_json("/api/ps")
+        tags, tags_error = await _ollamaJson("/api/tags")
+        running, running_error = await _ollamaJson("/api/ps")
         available = [m.get("name") for m in (tags or {}).get("models", [])]
         loaded = [m.get("name") for m in (running or {}).get("models", [])]
         loaded_match = s.llm_model in loaded or any(str(name).split(":", 1)[0] == s.llm_model.split(":", 1)[0] for name in loaded)
@@ -332,8 +332,8 @@ def create_app(settings: Settings | None = None, *, http: httpx.AsyncClient | No
         except Exception as exc:
             raise HTTPException(503, f"embedding provider unavailable: {type(exc).__name__}: {exc}") from exc
 
-    def _visible(ident: Identity, created_by: str) -> bool:
-        return ident.is_platform_admin or ident.admin_level >= 2 or created_by == ident.label
+    def _visible(t_ident: Identity, t_created_by: str) -> bool:
+        return t_ident.is_platform_admin or t_ident.admin_level >= 2 or t_created_by == t_ident.label
 
     @app.get("/v1/proposals")
     async def list_proposals(status: str | None = None, ident: Identity = Depends(current_identity)) -> dict:

@@ -14,7 +14,7 @@ interface Copy<T> {
 
 export function useWorkingCopy<T>(
     t_source: T,
-    t_clone: (t_value: T) => T = (v) => structuredClone(v),
+    t_clone: (t_value: T) => T = (t_v) => structuredClone(t_v),
 ): [T, Dispatch<SetStateAction<T>>, () => void] {
     const [copy, setCopy] = useState<Copy<T>>(() => ({ source: t_source, draft: t_clone(t_source) }));
 

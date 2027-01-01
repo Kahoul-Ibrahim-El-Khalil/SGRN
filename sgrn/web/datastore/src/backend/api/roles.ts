@@ -60,7 +60,7 @@ export async function fetchRoleAssignments(): Promise<SgrnResult<RoleAssignments
     }
 }
 
-export async function createRole(role: {
+export async function createRole(t_role: {
     name: string;
     description?: string;
     permissions?: string[];
@@ -69,9 +69,9 @@ export async function createRole(role: {
         const res = await authenticatedFetch(AdminBackendApiEndpoints.ROLES, {
             method: "POST",
             ...jsonBody<CreateRoleRequest>({
-                name: role.name,
-                description: role.description,
-                permissions: role.permissions !== undefined ? rawJson(role.permissions) : undefined,
+                name: t_role.name,
+                description: t_role.description,
+                permissions: t_role.permissions !== undefined ? rawJson(t_role.permissions) : undefined,
             }),
         });
         return await processResponse<GenericRoleResult>(res);
@@ -84,15 +84,15 @@ export async function createRole(role: {
 }
 
 export async function updateRole(
-    id: number,
-    role: { description?: string; permissions?: string[] },
+    t_id: number,
+    t_role: { description?: string; permissions?: string[] },
 ): Promise<SgrnResult<GenericRoleResult>> {
     try {
-        const res = await authenticatedFetch(AdminBackendApiEndpoints.ROLES_ITEM(id), {
+        const res = await authenticatedFetch(AdminBackendApiEndpoints.ROLES_ITEM(t_id), {
             method: "PUT",
             ...jsonBody<UpdateRoleRequest>({
-                description: role.description,
-                permissions: role.permissions !== undefined ? rawJson(role.permissions) : undefined,
+                description: t_role.description,
+                permissions: t_role.permissions !== undefined ? rawJson(t_role.permissions) : undefined,
             }),
         });
         return await processResponse<GenericRoleResult>(res);
@@ -104,9 +104,9 @@ export async function updateRole(
     }
 }
 
-export async function deleteRole(id: number): Promise<SgrnResult<GenericRoleResult>> {
+export async function deleteRole(t_id: number): Promise<SgrnResult<GenericRoleResult>> {
     try {
-        const res = await authenticatedFetch(AdminBackendApiEndpoints.ROLES_ITEM(id), {
+        const res = await authenticatedFetch(AdminBackendApiEndpoints.ROLES_ITEM(t_id), {
             method: "DELETE",
         });
         return await processResponse<GenericRoleResult>(res);
@@ -118,7 +118,7 @@ export async function deleteRole(id: number): Promise<SgrnResult<GenericRoleResu
     }
 }
 
-export async function assignRole(payload: {
+export async function assignRole(t_payload: {
     role_id: number;
     user_id?: number;
     automated_service_id?: number;
@@ -126,7 +126,7 @@ export async function assignRole(payload: {
     try {
         const res = await authenticatedFetch(AdminBackendApiEndpoints.ROLES_ASSIGN, {
             method: "POST",
-            ...jsonBody<RoleTargetRequest>(payload),
+            ...jsonBody<RoleTargetRequest>(t_payload),
         });
         return await processResponse<GenericRoleResult>(res);
     } catch (e) {
@@ -137,7 +137,7 @@ export async function assignRole(payload: {
     }
 }
 
-export async function revokeRole(payload: {
+export async function revokeRole(t_payload: {
     role_id: number;
     user_id?: number;
     automated_service_id?: number;
@@ -145,7 +145,7 @@ export async function revokeRole(payload: {
     try {
         const res = await authenticatedFetch(AdminBackendApiEndpoints.ROLES_REVOKE, {
             method: "POST",
-            ...jsonBody<RoleTargetRequest>(payload),
+            ...jsonBody<RoleTargetRequest>(t_payload),
         });
         return await processResponse<GenericRoleResult>(res);
     } catch (e) {

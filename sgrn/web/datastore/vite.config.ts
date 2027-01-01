@@ -7,7 +7,7 @@ import { datastoreDocsPlugin } from "./vite-plugin-datastore-docs.ts";
 // ===========================
 // ⚙️ Vite Configuration
 // ===========================
-export default defineConfig(({ command }): UserConfig => {
+export default defineConfig(({ command: t_command }): UserConfig => {
     // `bun run dev` serves the dashboard at the server root — NOT behind
     // nginx's /datastore prefix — so the router must mount with basename "/".
     // src/lib/appPath.ts falls back to "/datastore" (the production contract),
@@ -16,8 +16,8 @@ export default defineConfig(({ command }): UserConfig => {
     // VITE_BASE_PATH env if one was exported). Production builds are
     // unaffected: `define` is empty outside serve, so the CMake-injected
     // VITE_BASE_PATH still rules.
-    const serveOnlyDefine: UserConfig["define"] | undefined =
-        command === "serve" ? { "import.meta.env.VITE_BASE_PATH": JSON.stringify(process.env.VITE_BASE_PATH ?? "/") } : undefined;
+    const serve_only_define: UserConfig["define"] | undefined =
+        t_command === "serve" ? { "import.meta.env.VITE_BASE_PATH": JSON.stringify(process.env.VITE_BASE_PATH ?? "/") } : undefined;
 
     return {
         plugins: [
@@ -29,7 +29,7 @@ export default defineConfig(({ command }): UserConfig => {
             datastoreDocsPlugin(path.resolve(__dirname, "../../../documentation/datastore")),
             viteSingleFile(),
         ],
-        define: serveOnlyDefine,
+        define: serve_only_define,
         resolve: {
             alias: {
                 "@": path.resolve(__dirname, "./src"),

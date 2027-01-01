@@ -10,7 +10,7 @@ export interface BrowserApiOptions {
   onUnauthorized?: (response: Response) => void;
 }
 
-const defaultOptions: Required<Omit<BrowserApiOptions, "onUnauthorized">> = {
+const default_options: Required<Omit<BrowserApiOptions, "onUnauthorized">> = {
   tokenStorageKey: "SGRN-TOKEN",
   credentials: "include",
 };
@@ -20,20 +20,20 @@ export async function authenticatedFetch(
   t_http_options: RequestInit = {},
   t_options: BrowserApiOptions = {},
 ): Promise<Response> {
-  const options = { ...defaultOptions, ...t_options };
+  const options = { ...default_options, ...t_options };
   // SGRN dashboards share one browser session. Prefer the active tab token,
   // then the persisted token, and finally the platform session cookie so a
   // dashboard opened from /sgrn/ does not ask the operator to sign in again.
-  const storedToken =
+  const stored_token =
     sessionStorage.getItem(options.tokenStorageKey) ||
     localStorage.getItem(options.tokenStorageKey);
-  const cookieToken = document.cookie
+  const cookie_token = document.cookie
     .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith("SGRN_SESSION="))
+    .map((t_part) => t_part.trim())
+    .find((t_part) => t_part.startsWith("SGRN_SESSION="))
     ?.slice("SGRN_SESSION=".length);
   const token =
-    storedToken || (cookieToken ? decodeURIComponent(cookieToken) : null);
+    stored_token || (cookie_token ? decodeURIComponent(cookie_token) : null);
   const headers = new Headers(t_http_options.headers || {});
 
   if (token) {
@@ -54,6 +54,7 @@ export async function authenticatedFetch(
 
   if (response.status === 401) {
     sessionStorage.removeItem(options.tokenStorageKey);
+    localStorage.removeItem(options.tokenStorageKey);
     options.onUnauthorized?.(response);
   }
 
@@ -63,7 +64,7 @@ export async function authenticatedFetch(
 export async function processResponse<T>(
   t_response: Response,
 ): Promise<SgrnResult<T>> {
-  const contentType = t_response.headers.get("Content-Type") || "";
+  const content_type = t_response.headers.get("Content-Type") || "";
 
   if ([502, 503, 504].includes(t_response.status)) {
     return {
@@ -79,7 +80,7 @@ export async function processResponse<T>(
       return { data: undefined as T };
     }
 
-    if (contentType.includes("application/json")) {
+    if (content_type.includes("application/json")) {
       const text = await t_response.text();
       if (!text) {
         return t_response.ok
@@ -114,7 +115,7 @@ export async function processResponse<T>(
     }
     return {
       error: t_response.ok
-        ? `Expected a JSON response but received ${contentType || "an unknown format"}`
+        ? `Expected a JSON response but received ${content_type || "an unknown format"}`
         : text.slice(0, 100),
       scope: t_response.ok ? ErrorScope.Runtime : ErrorScope.Unknown,
     };
@@ -131,12 +132,12 @@ export const AdminBackendApiEndpoints = {
   LIST_USERS: "/api/v1/admin/users",
   REGISTER_AUTOMATED_SERVICE: "/api/v1/admin/automated-services/register",
   LIST_AUTOMATED_SERVICES: "/api/v1/automated-services",
-  UPDATE_AUTOMATED_SERVICE_METADATA: (id: number) =>
-    `/api/v1/admin/automated-services/${id}/metadata`,
-  AUTOMATED_SERVICE_ITEM: (id: number) =>
-    `/api/v1/admin/automated-services/${id}`,
-  AUTOMATED_SERVICE_STATUS: (id: number) =>
-    `/api/v1/admin/automated-services/${id}/status`,
+  UPDATE_AUTOMATED_SERVICE_METADATA: (t_id: number) =>
+    `/api/v1/admin/automated-services/${t_id}/metadata`,
+  AUTOMATED_SERVICE_ITEM: (t_id: number) =>
+    `/api/v1/admin/automated-services/${t_id}`,
+  AUTOMATED_SERVICE_STATUS: (t_id: number) =>
+    `/api/v1/admin/automated-services/${t_id}/status`,
   ROTATE_AUTOMATED_SERVICE_TOKEN:
     "/api/v1/admin/automated-services/rotate-token",
   STORAGE_OVERVIEW: "/api/v1/admin/storage/overview",
@@ -147,36 +148,36 @@ export const AdminBackendApiEndpoints = {
   STORAGE_FORMATS: "/api/v1/admin/storage/formats",
   QUOTAS: "/api/v1/admin/quotas",
   ROLES: "/api/v1/admin/roles",
-  ROLES_ITEM: (id: number) => `/api/v1/admin/roles/${id}`,
+  ROLES_ITEM: (t_id: number) => `/api/v1/admin/roles/${t_id}`,
   ROLES_ASSIGN: "/api/v1/admin/roles/assign",
   ROLES_REVOKE: "/api/v1/admin/roles/revoke",
   AUDIT_LOGS: "/api/v1/admin/audit-logs",
   AUDIT_VERIFY: "/api/v1/admin/audit-logs/verify",
   ROLE_ASSIGNMENTS: "/api/v1/admin/roles/assignments",
-  QUOTAS_DOMAIN: (id: number) => `/api/v1/admin/quotas/domain/${id}`,
+  QUOTAS_DOMAIN: (t_id: number) => `/api/v1/admin/quotas/domain/${t_id}`,
   DOMAINS: "/api/v1/admin/domains",
-  DOMAIN_ITEM: (id: number) => `/api/v1/admin/domains/${id}`,
-  DOMAIN_RENAME: (id: number) => `/api/v1/admin/domains/${id}/rename`,
-  DOMAIN_MOVE: (id: number) => `/api/v1/admin/domains/${id}/move`,
+  DOMAIN_ITEM: (t_id: number) => `/api/v1/admin/domains/${t_id}`,
+  DOMAIN_RENAME: (t_id: number) => `/api/v1/admin/domains/${t_id}/rename`,
+  DOMAIN_MOVE: (t_id: number) => `/api/v1/admin/domains/${t_id}/move`,
   ACCOUNT_ADMIN: "/api/v1/admin/users/register",
   ACCOUNTS: "/api/v1/admin/users",
-  ACCOUNT_ITEM: (id: number) => `/api/v1/admin/users/${id}`,
-  ACCOUNT_STATUS: (id: number) => `/api/v1/admin/users/${id}/status`,
-  ACCOUNT_PASSWORD: (id: number) => `/api/v1/admin/users/${id}/password`,
+  ACCOUNT_ITEM: (t_id: number) => `/api/v1/admin/users/${t_id}`,
+  ACCOUNT_STATUS: (t_id: number) => `/api/v1/admin/users/${t_id}/status`,
+  ACCOUNT_PASSWORD: (t_id: number) => `/api/v1/admin/users/${t_id}/password`,
   QUOTAS_ORG: "/api/v1/admin/quotas/organisation",
   ORGANISATIONS: "/api/v1/admin/organisations",
-  QUOTAS_USER: (id: number) => `/api/v1/admin/quotas/user/${id}`,
-  QUOTAS_SERVICE: (id: number) => `/api/v1/admin/quotas/service/${id}`,
+  QUOTAS_USER: (t_id: number) => `/api/v1/admin/quotas/user/${t_id}`,
+  QUOTAS_SERVICE: (t_id: number) => `/api/v1/admin/quotas/service/${t_id}`,
   PERMISSIONS: "/api/v1/admin/permissions",
   ANALYTICS_OVERVIEW: "/api/v1/admin/analytics/overview",
   ANALYTICS_BREAKDOWN: "/api/v1/admin/analytics/breakdown",
   INDEXING_JOBS: "/api/v1/admin/indexing/jobs",
   INDEXING_EVENTS: "/api/v1/admin/indexing/events",
   METAPROBE_SESSIONS: "/api/v1/admin/metaprobe/sessions",
-  METAPROBE_SESSION_ITEM: (token: string) =>
-    `/api/v1/admin/metaprobe/sessions/${encodeURIComponent(token)}`,
+  METAPROBE_SESSION_ITEM: (t_token: string) =>
+    `/api/v1/admin/metaprobe/sessions/${encodeURIComponent(t_token)}`,
   WEBHOOKS: "/api/v1/admin/webhooks",
-  WEBHOOK_ITEM: (id: number) => `/api/v1/admin/webhooks/${id}`,
+  WEBHOOK_ITEM: (t_id: number) => `/api/v1/admin/webhooks/${t_id}`,
 } as const;
 
 export const SessionBackendApiEndpoints = {

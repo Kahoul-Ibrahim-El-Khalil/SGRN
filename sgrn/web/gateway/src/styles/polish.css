@@ -1,0 +1,45 @@
+/* Loaded last; uses the existing TIA Portal tokens only. */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+table {
+  font-variant-numeric: tabular-nums;
+}
+tbody tr:hover > td {
+  background-color: var(--row-hover);
+}
+thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--th-bg);
+}
+.tab-btn.active {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+.search-box:focus {
+  background: var(--input-focus-bg);
+  border-color: var(--accent);
+}
+::selection {
+  background: var(--row-selected);
+}
+.state-center .dash-btn {
+  margin-left: 8px;
+}
+@media (max-width: 720px) {
+  .tab-bar,
+  .tab-right {
+    flex-wrap: wrap;
+    height: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

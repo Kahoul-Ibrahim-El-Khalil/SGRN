@@ -2,6 +2,7 @@
 // shell-common.hpp — shared includes for the datastore shell translation units.
 
 #include <sgrn/datastore/shell/DatastoreShell.hpp>
+#include <sgrn/utils/parse.hpp>
 
 #include <fmt/color.h>
 #include <fmt/core.h>
@@ -50,15 +51,11 @@ inline bool shellHasFlag(const std::vector<std::string>& t_args, const std::stri
     return std::find(t_args.begin(), t_args.end(), t_flag) != t_args.end();
 }
 
+using sgrn::utils::parseInt;
+
 inline uint32_t shellUint(const std::vector<std::string>& t_args, const std::string& t_flag, uint32_t t_dflt) {
     const std::string raw = shellFlag(t_args, t_flag);
-    if (raw.empty())
-        return t_dflt;
-    try {
-        return static_cast<uint32_t>(std::stoul(raw));
-    } catch (const std::exception&) {
-        return t_dflt;
-    }
+    return parseInt<uint32_t>(raw).value_or(t_dflt);
 }
 
 /// Arguments that are neither flags (leading '-') nor the value of one of

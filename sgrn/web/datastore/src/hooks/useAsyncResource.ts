@@ -52,42 +52,42 @@ export function useAsyncResource<T>(
     t_initial: T,
     t_options: AsyncResourceOptions = {},
 ): AsyncResource<T> {
-    const { onError, auto = true } = t_options;
+    const { onError: on_error, auto = true } = t_options;
     const [state, dispatch] = useReducer(asyncReducer<T>, { data: t_initial, status: "idle", error: null });
 
     // Latest callbacks without making `reload` change identity every render.
-    const loadRef = useRef(t_load);
-    const onErrorRef = useRef(onError);
+    const load_ref = useRef(t_load);
+    const on_error_ref = useRef(on_error);
     useEffect(() => {
-        loadRef.current = t_load;
-        onErrorRef.current = onError;
+        load_ref.current = t_load;
+        on_error_ref.current = on_error;
     });
 
-    const requestId = useRef(0);
+    const request_id = useRef(0);
     const controller = useRef<AbortController | null>(null);
 
     const reload = useCallback(async () => {
         controller.current?.abort();
         const own = new AbortController();
         controller.current = own;
-        const id = ++requestId.current;
+        const id = ++request_id.current;
         dispatch({ type: "start" });
         try {
-            const data = await loadRef.current(own.signal);
-            if (id !== requestId.current) return;
+            const data = await load_ref.current(own.signal);
+            if (id !== request_id.current) return;
             dispatch({ type: "success", data });
         } catch (err) {
-            if (id !== requestId.current || isAbortError(err)) return;
+            if (id !== request_id.current || isAbortError(err)) return;
             const message = errorMessage(err, "Request failed");
             dispatch({ type: "failure", message });
-            onErrorRef.current?.(message);
+            on_error_ref.current?.(message);
         }
     }, []);
 
     useEffect(() => {
         if (auto) void reload();
         return () => {
-            requestId.current++;
+            request_id.current++;
             controller.current?.abort();
         };
     }, [auto, reload]);

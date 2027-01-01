@@ -89,12 +89,12 @@ class LLMDoer:
     ):
         self.provider = provider.lower()
         self.api_key = api_key or os.getenv("GROQ_API_KEY") or os.getenv("HF_API_KEY") or os.getenv("GEMINI_API_KEY") or ""
-        self.model_name = model_name or self._default_model_for_provider()
+        self.model_name = model_name or self._defaultModelForProvider()
         self.ollama_url = ollama_url
         self.fallback = fallback
         self.timeout = timeout
 
-    def _default_model_for_provider(self) -> str:
+    def _defaultModelForProvider(self) -> str:
         if self.provider == "groq":
             return "llama-3.3-70b-versatile"
         elif self.provider in ("huggingface", "hf"):
@@ -127,8 +127,8 @@ class LLMDoer:
         )
 
         try:
-            raw_reply = self._call_provider(system_prompt, user_content)
-            parsed = self._extract_json(raw_reply)
+            raw_reply = self._callProvider(system_prompt, user_content)
+            parsed = self._extractJson(raw_reply)
             if not parsed.get("field"):
                 raise ValueError("LLM response contained no field")
             return ActionProposal(
@@ -146,14 +146,14 @@ class LLMDoer:
             mock_prop.explanation += f" (LLM API error fallback: {str(e)})"
             return mock_prop
 
-    def _call_provider(self, sys_prompt: str, user_prompt: str) -> str:
+    def _callProvider(self, t_sys_prompt: str, t_user_prompt: str) -> str:
         if self.provider == "groq":
             url = "https://api.groq.com/openai/v1/chat/completions"
             payload = {
                 "model": self.model_name,
                 "messages": [
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": user_prompt}
+                    {"role": "system", "content": t_sys_prompt},
+                    {"role": "user", "content": t_user_prompt}
                 ],
                 "temperature": 0.1
             }
@@ -172,8 +172,8 @@ class LLMDoer:
             payload = {
                 "model": self.model_name,
                 "messages": [
-                    {"role": "system", "content": sys_prompt},
-                    {"role": "user", "content": user_prompt}
+                    {"role": "system", "content": t_sys_prompt},
+                    {"role": "user", "content": t_user_prompt}
                 ],
                 "temperature": 0.1
             }
@@ -190,7 +190,7 @@ class LLMDoer:
             url = f"{self.ollama_url}/api/generate"
             payload = {
                 "model": self.model_name,
-                "prompt": f"{sys_prompt}\n\n{user_prompt}",
+                "prompt": f"{t_sys_prompt}\n\n{t_user_prompt}",
                 "stream": False
             }
             req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"})
@@ -200,11 +200,11 @@ class LLMDoer:
 
         return "{}"
 
-    def _extract_json(self, text: str) -> Dict[str, Any]:
-        start = text.find("{")
-        end = text.rfind("}")
+    def _extractJson(self, t_text: str) -> Dict[str, Any]:
+        start = t_text.find("{")
+        end = t_text.rfind("}")
         if start != -1 and end != -1:
-            return json.loads(text[start : end + 1])
+            return json.loads(t_text[start : end + 1])
         return {}
 
 

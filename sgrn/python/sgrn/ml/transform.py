@@ -291,28 +291,28 @@ def contextEncodedDim(
     )
 
 
-def _encodeContextValue(value: Any, spec: ContextSpec) -> Tuple[List[float], bool]:
+def _encodeContextValue(t_value: Any, t_spec: ContextSpec) -> Tuple[List[float], bool]:
     """Encode one raw discrete value -> (one-hot code, unknown_flag)."""
-    kind = spec.get("kind", "bool")
+    kind = t_spec.get("kind", "bool")
     if kind == "bool":
-        if value is None or (isinstance(value, float) and np.isnan(value)):
+        if t_value is None or (isinstance(t_value, float) and np.isnan(t_value)):
             return [0.0], False
-        if isinstance(value, str):
-            v = value.strip().lower()
+        if isinstance(t_value, str):
+            v = t_value.strip().lower()
             if v in ("true", "1", "yes", "on"):
                 return [1.0], False
             if v in ("false", "0", "no", "off", ""):
                 return [0.0], False
             return [0.0], True
-        return [1.0 if bool(value) else 0.0], False
-    cats = [str(c) for c in spec.get("categories", [])]
+        return [1.0 if bool(t_value) else 0.0], False
+    cats = [str(c) for c in t_spec.get("categories", [])]
     width = len(cats) + 1
     code = [0.0] * width
-    if value is None or (isinstance(value, float) and np.isnan(value)):
+    if t_value is None or (isinstance(t_value, float) and np.isnan(t_value)):
         code[-1] = 1.0
         return code, True
-    if isinstance(value, str):
-        v = value.strip()
+    if isinstance(t_value, str):
+        v = t_value.strip()
         if v in cats:
             code[cats.index(v)] = 1.0
             return code, False
@@ -321,15 +321,15 @@ def _encodeContextValue(value: Any, spec: ContextSpec) -> Tuple[List[float], boo
             return code, False
         code[-1] = 1.0
         return code, True
-    if isinstance(value, bool):
-        idx = int(value)
+    if isinstance(t_value, bool):
+        idx = int(t_value)
         if idx < len(cats):
             code[idx] = 1.0
             return code, False
         code[-1] = 1.0
         return code, True
     try:
-        idx = int(value)
+        idx = int(t_value)
     except (TypeError, ValueError):
         code[-1] = 1.0
         return code, True
@@ -398,12 +398,12 @@ def inferContextSpecs(
             continue
         try:
             ints = sorted({int(float(v)) for v in vals})
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as err:
             raise ValueError(
                 f"Context signal '{feat}' is neither boolean nor low-cardinality "
                 f"discrete ({len(str_vals)} distinct values); route continuous "
                 f"data through features, not context."
-            )
+            ) from err
         if 2 <= len(ints) <= maxCardinality:
             specs[feat] = {"kind": "enum", "categories": [str(i) for i in ints]}
         else:

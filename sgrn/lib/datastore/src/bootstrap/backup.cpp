@@ -17,6 +17,7 @@
 #include <sgrn/debug.hpp>
 #include <sgrn/utils/env.hpp>
 #include <sgrn/utils/hashing.hpp> // computeSha512File
+#include <sgrn/utils/spawn.hpp>
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -29,6 +30,7 @@
 #include <fstream>
 #include <sqlite3.h>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <system_error>
 #include <trantor/net/EventLoopThread.h>
@@ -74,6 +76,11 @@ std::string deploymentBinPrefix() {
         }
     }
     return {};
+}
+
+/// True when pg_restore can read the dump's table of contents.
+bool hasValidToc(const fs::path& t_dump) {
+    return sgrn::utils::runTool({deploymentBinPrefix() + "pg_restore", "--list", t_dump.string()}, nullptr, true) == 0;
 }
 
 int discardArtifact(const fs::path& t_tmp) {
@@ -468,14 +475,10 @@ int backupDatabase(const std::string& t_base_dir) {
     fmt::print("  catalog snapshot: {} users, {} files, {} objects (~{} bytes referenced)\n", users, files, objects, objects_bytes);
     fmt::print("  hint: consistent point-in-time requires the datastore stopped\n");
 
-    std::string env_prefix;
-    if (const char* su_pass = ::getenv("POSTGRES_SUPERUSER_PASSWORD"); su_pass != nullptr) {
-        env_prefix = fmt::format("PGPASSWORD='{}' ", su_pass);
-    }
-    const std::string cmd = fmt::format("{}{}pg_dump -h {} -p {} -U {} -d {} -Fc -Z9 -f {}", env_prefix, deploymentBinPrefix(), ctx.host,
-        ctx.port, ctx.superuser, ctx.db, tmp.string());
     const std::chrono::steady_clock::time_point dump_start = std::chrono::steady_clock::now();
-    const int rc = std::system(cmd.c_str());
+    const int rc = sgrn::utils::runTool({deploymentBinPrefix() + "pg_dump", "-h", ctx.host, "-p", ctx.port, "-U", ctx.superuser, "-d",
+                                            ctx.db, "-Fc", "-Z9", "-f", tmp.string()},
+        ::getenv("POSTGRES_SUPERUSER_PASSWORD"));
     if (rc != 0) {
         fmt::print(stderr, "error: pg_dump failed (exit {})\n", rc);
         return discardArtifact(tmp);
@@ -484,8 +487,7 @@ int backupDatabase(const std::string& t_base_dir) {
     fmt::print("  pg_dump finished in {:.2f}s\n", dump_sec);
 
     // Pg_restore sanity: the artifact must at least present a coherent TOC.
-    const std::string verify_cmd = fmt::format("{}pg_restore --list {} > /dev/null 2>&1", deploymentBinPrefix(), tmp.string());
-    if (std::system(verify_cmd.c_str()) != 0) {
+    if (!hasValidToc(tmp)) {
         fmt::print(stderr, "error: dump did not produce a loadable pg_restore TOC; artifact discarded\n");
         return discardArtifact(tmp);
     }
@@ -795,8 +797,7 @@ int verifyBackup(const std::string& t_base_dir, const std::string& t_target) {
             return verifyTarArchiveAgainstDb(t_base_dir, p);
         }
         if (p.extension() == ".pg") {
-            const std::string verify_cmd = fmt::format("{}pg_restore --list {} > /dev/null 2>&1", deploymentBinPrefix(), p.string());
-            if (std::system(verify_cmd.c_str()) == 0) {
+            if (hasValidToc(p)) {
                 fmt::print("✓ PostgreSQL dump '{}' verified (valid TOC)\n", p.filename().string());
                 return 0;
             } else {
@@ -818,8 +819,7 @@ int verifyBackup(const std::string& t_base_dir, const std::string& t_target) {
 
     int rc = 0;
     if (!latest_pg.empty()) {
-        const std::string verify_cmd = fmt::format("{}pg_restore --list {} > /dev/null 2>&1", deploymentBinPrefix(), latest_pg.string());
-        if (std::system(verify_cmd.c_str()) == 0) {
+        if (hasValidToc(latest_pg)) {
             fmt::print("PostgreSQL dump '{}' verified (valid TOC)\n", latest_pg.filename().string());
         } else {
             fmt::print(stderr, " PostgreSQL dump '{}' failed TOC verification\n", latest_pg.filename().string());

@@ -19,7 +19,7 @@ describe("SGRN Datastore Documentation Pipeline", () => {
 
     test("assigns unique article IDs and valid sections", () => {
         const { bundle } = compileDatastoreDocs(DOCS_ROOT);
-        const ids = new Set(bundle.articles.map((a) => a.id));
+        const ids = new Set(bundle.articles.map((t_a) => t_a.id));
         expect(ids.size).toBe(bundle.articles.length);
         expect(ids.has("overview")).toBe(true);
         expect(ids.has("api/authentication")).toBe(true);
@@ -28,9 +28,9 @@ describe("SGRN Datastore Documentation Pipeline", () => {
 
     test("every contextual help target in docsCatalog.ts points to a valid article", () => {
         const { bundle } = compileDatastoreDocs(DOCS_ROOT);
-        const ids = new Set(bundle.articles.map((a) => a.id));
-        const catalogSource = fs.readFileSync(CATALOG_PATH, "utf-8");
-        const matches = [...catalogSource.matchAll(/articleId:\s*"([^"]+)"/g)];
+        const ids = new Set(bundle.articles.map((t_a) => t_a.id));
+        const catalog_source = fs.readFileSync(CATALOG_PATH, "utf-8");
+        const matches = [...catalog_source.matchAll(/articleId:\s*"([^"]+)"/g)];
         expect(matches.length).toBeGreaterThan(10);
         for (const m of matches) {
             expect(ids.has(m[1])).toBe(true);
@@ -61,17 +61,17 @@ describe("SGRN Datastore Documentation Pipeline", () => {
     });
 
     test("fails validation on broken internal links", () => {
-        const tmpDir = fs.mkdtempSync("/tmp/sgrn-doc-test-");
+        const tmp_dir = fs.mkdtempSync("/tmp/sgrn-doc-test-");
         try {
             fs.writeFileSync(
-                path.join(tmpDir, "README.md"),
+                path.join(tmp_dir, "README.md"),
                 "---\ntitle: Root\ndescription: Root\nsection: overview\naudience: [user]\norder: 0\n---\n\nSee [Missing](./does-not-exist.md).\n",
             );
-            const res = compileDatastoreDocs(tmpDir);
+            const res = compileDatastoreDocs(tmp_dir);
             expect(res.errors.length).toBe(1);
             expect(res.errors[0].message).toContain("Broken internal Markdown link");
         } finally {
-            fs.rmSync(tmpDir, { recursive: true, force: true });
+            fs.rmSync(tmp_dir, { recursive: true, force: true });
         }
     });
 

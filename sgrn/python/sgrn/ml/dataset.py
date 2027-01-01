@@ -43,18 +43,18 @@ ANCHOR_FRAME_DB_NUM = 0xFFFD
 BINARY_WAL_VERSION = 3
 
 
-def _findNextAnchor(raw: bytes, frm: int):
+def _findNextAnchor(t_raw: bytes, t_frm: int):
     """Byte-scan for the next CRC-verified anchor frame at/after frm.
 
     Returns the frame start offset, or None. The CRC makes false hits
     ~2^-32, so a hit is a trustworthy resync point after corruption.
     """
-    n = len(raw)
-    p = frm
+    n = len(t_raw)
+    p = t_frm
     while p + 14 <= n:
-        db_num, payload_len = struct.unpack("<HI", raw[p + 8:p + 14])
+        db_num, payload_len = struct.unpack("<HI", t_raw[p + 8:p + 14])
         if db_num == ANCHOR_FRAME_DB_NUM and payload_len >= 6 and p + 14 + payload_len <= n:
-            pl = raw[p + 14:p + 14 + payload_len]
+            pl = t_raw[p + 14:p + 14 + payload_len]
             (crc,) = struct.unpack("<I", pl[2:6])
             if zlib.crc32(pl[6:]) & 0xFFFFFFFF == crc:
                 return p
@@ -126,15 +126,15 @@ class DatasetReader:
             if target_column not in df.columns:
                 raise KeyError(f"Target column '{target_column}' not in dataset")
             feature_cols = [c for c in df.columns if c != target_column]
-            X = df[feature_cols].to_numpy(dtype=np.float32)
+            x = df[feature_cols].to_numpy(dtype=np.float32)
             y = df[target_column].to_numpy(dtype=np.float32)
-            X = np.nan_to_num(X, nan=0.0)
+            x = np.nan_to_num(x, nan=0.0)
             y = np.nan_to_num(y, nan=0.0)
-            return X, y
+            return x, y
         
-        X = df.to_numpy(dtype=np.float32)
-        X = np.nan_to_num(X, nan=0.0)
-        return X, None
+        x = df.to_numpy(dtype=np.float32)
+        x = np.nan_to_num(x, nan=0.0)
+        return x, None
 
 
 class BinaryDatasetReader:
@@ -167,18 +167,18 @@ class BinaryDatasetReader:
         if not self.files:
             raise FileNotFoundError(f"No binary archive files found under path: {self.path}")
 
-    def _decompressFile(self, file_path: str) -> bytes:
+    def _decompressFile(self, t_file_path: str) -> bytes:
         # 1. Try system zstd CLI tool first if available (handles multi-frame streaming archives reliably)
         import subprocess
         try:
-            res = subprocess.run(['zstd', '-d', '-c', file_path], capture_output=True, check=True)
+            res = subprocess.run(['zstd', '-d', '-c', t_file_path], capture_output=True, check=True)
             return res.stdout
         except Exception:
             pass
 
         # 2. Fallback to python zstandard library
         if zstd is not None:
-            with open(file_path, 'rb') as f:
+            with open(t_file_path, 'rb') as f:
                 compressed = f.read()
             if hasattr(zstd, 'ZstdDecompressor'):
                 dctx = zstd.ZstdDecompressor()
@@ -190,12 +190,12 @@ class BinaryDatasetReader:
                     dctx = zstd.ZstdDecompressor()
                     return dctx.decompress(compressed, max_output_size=100 * 1024 * 1024)
         
-        raise RuntimeError(f"Failed to decompress {file_path}")
+        raise RuntimeError(f"Failed to decompress {t_file_path}")
 
-    def _loadHeaderSchema(self, file_path: str) -> None:
-        raw = self._decompressFile(file_path)
+    def _loadHeaderSchema(self, t_file_path: str) -> None:
+        raw = self._decompressFile(t_file_path)
         if len(raw) < 10 or raw[:4] != b'SGRN':
-            raise ValueError(f"File {file_path} is not a valid SGRN binary archive (missing 'SGRN' magic header)")
+            raise ValueError(f"File {t_file_path} is not a valid SGRN binary archive (missing 'SGRN' magic header)")
         
         ver, schema_len = struct.unpack('<HI', raw[4:10])
         if schema_len > 0 and 10 + schema_len <= len(raw):
@@ -210,9 +210,9 @@ class BinaryDatasetReader:
         if not self.field_meta_list and self.scl_schema_path and os.path.exists(self.scl_schema_path):
             self._loadSclSchemaFile(self.scl_schema_path)
 
-    def _loadSclSchemaFile(self, scl_path: str) -> None:
+    def _loadSclSchemaFile(self, t_scl_path: str) -> None:
         import re
-        with open(scl_path, 'r', encoding='utf-8', errors='ignore') as f:
+        with open(t_scl_path, 'r', encoding='utf-8', errors='ignore') as f:
             content = f.read()
 
         db_blocks = re.findall(r'DATA_BLOCK\s+"?([A-Za-z0-9_]+)"?.*?(?:STRUCT|BEGIN)(.*?)END_STRUCT', content, re.DOTALL | re.IGNORECASE)
@@ -264,9 +264,9 @@ class BinaryDatasetReader:
             default_db_num += 1
 
     @staticmethod
-    def _db_endianness(db_val: Dict[str, Any]) -> str:
+    def _dbEndianness(t_db_val: Dict[str, Any]) -> str:
         for key in ("endianness", "endian", "byte_order"):
-            v = db_val.get(key)
+            v = t_db_val.get(key)
             if isinstance(v, str) and v:
                 return "<" if v.lower().startswith("l") else ">"
         return ""
@@ -291,14 +291,14 @@ class BinaryDatasetReader:
         for db_key, db_val in dbs.items():
             db_num = int(db_key) if isinstance(db_key, (int, str)) and str(db_key).isdigit() else db_val.get("db_number", 0)
             db_name = db_val.get("db_name", f"DB{db_num}")
-            db_endian = self._db_endianness(db_val)
+            db_endian = self._dbEndianness(db_val)
             self._parseFieldList(db_name, db_num, db_endian, db_val.get("fields", []),
                                  udts, prefix="")
 
     @staticmethod
-    def _scalarLayout(type_str: str, field: Dict[str, Any]) -> Tuple[Any, int, str]:
+    def _scalarLayout(t_type_str: str, t_field: Dict[str, Any]) -> Tuple[Any, int, str]:
         """Map a scalar S7 type -> (struct format or None, byte size, kind)."""
-        t = str(type_str).upper()
+        t = str(t_type_str).upper()
         if t in ("REAL", "SINGLE", "FLOAT"):
             return 'f', 4, "float"
         if t in ("LREAL", "DOUBLE"):
@@ -327,20 +327,20 @@ class BinaryDatasetReader:
             return None, 8, "ldtl"
         if t in ("STRING", "XSTRING"):
             try:
-                cap = int(field.get("capacity", 0) or 0)
+                cap = int(t_field.get("capacity", 0) or 0)
             except (TypeError, ValueError):
                 cap = 0
             return (None, 2 + cap, "string") if cap > 0 else (None, 2, "opaque")
         if t in ("WSTRING", "XWSTRING"):
             try:
-                cap = int(field.get("capacity", 0) or 0)
+                cap = int(t_field.get("capacity", 0) or 0)
             except (TypeError, ValueError):
                 cap = 0
             return (None, 4 + cap * 2, "wstring") if cap > 0 else (None, 4, "opaque")
         return 'f', 4, "float"  # legacy default for unknown scalars
 
-    def _parseFieldList(self, db_name: str, db_num: int, db_endian: str,
-                        fields: List[Dict[str, Any]], udts: Dict[str, Any],
+    def _parseFieldList(self, t_db_name: str, t_db_num: int, t_db_endian: str,
+                        t_fields: List[Dict[str, Any]], t_udts: Dict[str, Any],
                         prefix: str, base_offset: Optional[int] = None) -> None:
         """Flatten registry fields to dotted meta entries.
 
@@ -350,14 +350,14 @@ class BinaryDatasetReader:
         ``struct_size``/UDT ``size_bytes`` when present, else the scalar
         element width.
         """
-        for f in fields:
+        for f in t_fields:
             if not isinstance(f, dict) or not f.get("name"):
                 continue
-            full_name = f"{db_name}.{prefix}{f['name']}" if prefix else f"{db_name}.{f['name']}"
+            full_name = f"{t_db_name}.{prefix}{f['name']}" if prefix else f"{t_db_name}.{f['name']}"
             path = f"{prefix}{f['name']}" if prefix else f["name"]
 
             children = f.get("children") or []
-            udt = udts.get(f.get("udt_name", "")) if f.get("udt_name") else None
+            udt = t_udts.get(f.get("udt_name", "")) if f.get("udt_name") else None
             sub_fields = children or (udt.get("fields", []) if isinstance(udt, dict) else [])
             from_udt = (not children) and (udt is not None)
             if f.get("udt_name") and udt is None and not children:
@@ -369,8 +369,8 @@ class BinaryDatasetReader:
                     span = 0
                 self.field_meta_list.append({
                     "full_name": full_name,
-                    "db_num": db_num,
-                    "db_name": db_name,
+                    "db_num": t_db_num,
+                    "db_name": t_db_name,
                     "field_name": path,
                     "offset": 0,
                     "bit": 0,
@@ -378,7 +378,7 @@ class BinaryDatasetReader:
                     "fmt_char": None,
                     "item_size": span,
                     "kind": "opaque",
-                    "endian": db_endian or ">",
+                    "endian": t_db_endian or ">",
                     "enum": [],
                     "unit": f.get("unit", ""),
                 })
@@ -407,12 +407,12 @@ class BinaryDatasetReader:
                     n = count if count > 1 else 1
                     for i in range(n):
                         elem_prefix = f"{path}[{i}]." if count > 1 else path + "."
-                        self._parseFieldList(db_name, db_num, db_endian, sub_fields, udts,
+                        self._parseFieldList(t_db_name, t_db_num, t_db_endian, sub_fields, t_udts,
                                              prefix=elem_prefix,
                                              base_offset=own_offset + i * stride)
                 else:
                     # Inline struct members already carry absolute offsets.
-                    self._parseFieldList(db_name, db_num, db_endian, sub_fields, udts,
+                    self._parseFieldList(t_db_name, t_db_num, t_db_endian, sub_fields, t_udts,
                                          prefix=path + ".")
                 continue
             if count > 1:
@@ -422,7 +422,7 @@ class BinaryDatasetReader:
                     item["name"] = f"{f['name']}[{i}]"
                     item["count"] = 1  # expanded; must not re-expand on recursion
                     item["offset"] = own_offset + i * stride
-                    self._parseFieldList(db_name, db_num, db_endian, [item], udts,
+                    self._parseFieldList(t_db_name, t_db_num, t_db_endian, [item], t_udts,
                                          prefix=prefix, base_offset=base_offset)
                 continue
 
@@ -431,7 +431,7 @@ class BinaryDatasetReader:
 
             # Byte order: field pragma wins, else DB default, else big
             # (legacy behaviour) — matches s7codec encodeDtl/I64 paths.
-            endian = db_endian
+            endian = t_db_endian
             for key in ("endianness", "endian", "byte_order"):
                 v = f.get(key)
                 if isinstance(v, str) and v:
@@ -465,8 +465,8 @@ class BinaryDatasetReader:
 
             self.field_meta_list.append({
                 "full_name": full_name,
-                "db_num": db_num,
-                "db_name": db_name,
+                "db_num": t_db_num,
+                "db_name": t_db_name,
                 "field_name": path,
                 "offset": offset,
                 "bit": bit & 0x7,
@@ -651,7 +651,7 @@ class BinaryDatasetReader:
                 last_images[db_num] = bytearray(payload)
                 yield int(ts), db_num, bytes(last_images[db_num])
 
-    def _decodeNumeric(self, meta: Dict[str, Any], val_bytes: bytes) -> Tuple[bool, float]:
+    def _decodeNumeric(self, t_meta: Dict[str, Any], t_val_bytes: bytes) -> Tuple[bool, float]:
         """Decode one field slice to float for the legacy matrix.
 
         Returns ``(ok, value)``. Bit-packed BOOLs are masked by bit index;
@@ -659,17 +659,17 @@ class BinaryDatasetReader:
         and yield ``(False, nan)`` — use :meth:`readPandas` for them instead
         of inheriting garbage floats.
         """
-        kind = meta.get("kind", "float")
+        kind = t_meta.get("kind", "float")
         if kind in ("dtl", "ldtl", "string", "wstring", "opaque"):
             return False, float("nan")
         if kind == "bool":
-            if not val_bytes:
+            if not t_val_bytes:
                 return False, float("nan")
-            bit = int(meta.get("bit", 0) or 0) & 0x7
-            return True, float((val_bytes[0] >> bit) & 0x1)
-        fmt = meta.get("endian", ">") + (meta.get("fmt_char") or "f")
+            bit = int(t_meta.get("bit", 0) or 0) & 0x7
+            return True, float((t_val_bytes[0] >> bit) & 0x1)
+        fmt = t_meta.get("endian", ">") + (t_meta.get("fmt_char") or "f")
         try:
-            return True, float(struct.unpack(fmt, val_bytes)[0])
+            return True, float(struct.unpack(fmt, t_val_bytes)[0])
         except Exception:
             return False, float("nan")
 
@@ -856,17 +856,17 @@ class JsonlDatasetReader:
         if not self.files:
             raise FileNotFoundError(f"No JSONL archive files found under path: {self.path}")
 
-    def _readText(self, file_path: str) -> str:
-        if file_path.endswith(".zst"):
+    def _readText(self, t_file_path: str) -> str:
+        if t_file_path.endswith(".zst"):
             import subprocess
             try:
-                res = subprocess.run(["zstd", "-d", "-c", file_path],
+                res = subprocess.run(["zstd", "-d", "-c", t_file_path],
                                      capture_output=True, check=True)
                 return res.stdout.decode("utf-8", errors="ignore")
             except Exception:
                 pass
             if zstd is not None:
-                with open(file_path, "rb") as f:
+                with open(t_file_path, "rb") as f:
                     blob = f.read()
                 if hasattr(zstd, "ZstdDecompressor"):
                     dctx = zstd.ZstdDecompressor()
@@ -881,40 +881,40 @@ class JsonlDatasetReader:
                         return b"".join(chunks).decode("utf-8", errors="ignore")
                     except Exception:
                         pass
-                raise RuntimeError(f"Failed to decompress {file_path}")
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+                raise RuntimeError(f"Failed to decompress {t_file_path}")
+        with open(t_file_path, "r", encoding="utf-8", errors="ignore") as f:
             return f.read()
 
     @staticmethod
-    def _walkNested(prefix: str, node: Any, state: Dict[str, Any]) -> None:
-        if isinstance(node, dict):
-            for key, val in node.items():
-                JsonlDatasetReader._walkNested(f"{prefix}.{key}" if prefix else str(key), val, state)
-        elif isinstance(node, list):
-            for i, val in enumerate(node):
-                JsonlDatasetReader._walkNested(f"{prefix}[{i}]", val, state)
-        elif node is None or isinstance(node, (str, int, float, bool)):
-            state[prefix] = node
+    def _walkNested(t_prefix: str, t_node: Any, t_state: Dict[str, Any]) -> None:
+        if isinstance(t_node, dict):
+            for key, val in t_node.items():
+                JsonlDatasetReader._walkNested(f"{t_prefix}.{key}" if t_prefix else str(key), val, t_state)
+        elif isinstance(t_node, list):
+            for i, val in enumerate(t_node):
+                JsonlDatasetReader._walkNested(f"{t_prefix}[{i}]", val, t_state)
+        elif t_node is None or isinstance(t_node, (str, int, float, bool)):
+            t_state[t_prefix] = t_node
 
-    def _ingestKeyed(self, obj: Dict[str, Any], path_by_id: List[str], state: Dict[str, Any]) -> None:
-        for key, val in obj.items():
-            if path_by_id and key.isdigit():
+    def _ingestKeyed(self, t_obj: Dict[str, Any], t_path_by_id: List[str], t_state: Dict[str, Any]) -> None:
+        for key, val in t_obj.items():
+            if t_path_by_id and key.isdigit():
                 idx = int(key)
-                if 0 <= idx < len(path_by_id) and path_by_id[idx]:
-                    key = path_by_id[idx]
-            self._walkNested(key, val, state)
+                if 0 <= idx < len(t_path_by_id) and t_path_by_id[idx]:
+                    key = t_path_by_id[idx]
+            self._walkNested(key, val, t_state)
 
-    def _ingestRecord(self, doc: Dict[str, Any], path_by_id: List[str],
-                      state: Dict[str, Any]) -> Optional[int]:
+    def _ingestRecord(self, t_doc: Dict[str, Any], t_path_by_id: List[str],
+                      t_state: Dict[str, Any]) -> Optional[int]:
         """Ingest one line; returns ts_ms when it produces a row, else None."""
-        dtype = doc.get("type")
+        dtype = t_doc.get("type")
         if dtype == "schema":
-            schema = doc.get("schema")
+            schema = t_doc.get("schema")
             if isinstance(schema, dict) and schema.get("dbs"):
                 self.schema_json = schema
             return None
         if dtype == "dictionary":
-            leaves = doc.get("leaves", [])
+            leaves = t_doc.get("leaves", [])
             by_id: Dict[int, str] = {}
             for leaf in leaves:
                 if isinstance(leaf, dict) and "id" in leaf and "path" in leaf:
@@ -922,14 +922,14 @@ class JsonlDatasetReader:
                         by_id[int(leaf["id"])] = str(leaf["path"])
                     except (TypeError, ValueError):
                         pass
-            path_by_id.clear()
+            t_path_by_id.clear()
             if by_id:
-                path_by_id.extend(by_id[i] for i in range(max(by_id) + 1) if i in by_id)
+                t_path_by_id.extend(by_id[i] for i in range(max(by_id) + 1) if i in by_id)
             return None
         if dtype in ("manifest", "footer"):
             return None
 
-        ts = doc.get("ts", doc.get("timestamp", 0)) or 0
+        ts = t_doc.get("ts", t_doc.get("timestamp", 0)) or 0
         try:
             ts = int(ts)
         except (TypeError, ValueError):
@@ -937,34 +937,34 @@ class JsonlDatasetReader:
         if not ts:
             return None
 
-        if isinstance(doc.get("changes"), dict):
-            self._ingestKeyed(doc["changes"], path_by_id, state)
-        elif isinstance(doc.get("data"), dict):
-            data = doc["data"]
+        if isinstance(t_doc.get("changes"), dict):
+            self._ingestKeyed(t_doc["changes"], t_path_by_id, t_state)
+        elif isinstance(t_doc.get("data"), dict):
+            data = t_doc["data"]
             if any(isinstance(v, dict) for v in data.values()):
                 for db_name, subtree in data.items():
                     if isinstance(subtree, dict):
-                        self._walkNested(str(db_name), subtree, state)
+                        self._walkNested(str(db_name), subtree, t_state)
             else:
-                self._ingestKeyed(data, path_by_id, state)
-        elif "db" in doc and "path" in doc and "val" in doc:
-            self._walkNested(f"{doc['db']}.{doc['path']}", doc["val"], state)
+                self._ingestKeyed(data, t_path_by_id, t_state)
+        elif "db" in t_doc and "path" in t_doc and "val" in t_doc:
+            self._walkNested(f"{t_doc['db']}.{t_doc['path']}", t_doc["val"], t_state)
         else:
             # Bare nested {"Db": {...}} or bare id-keyed {"0": v} record.
             handled_nested = False
-            for key, val in doc.items():
+            for key, val in t_doc.items():
                 if key in ("type", "ts", "timestamp"):
                     continue
                 if isinstance(val, (dict, list)):
-                    self._walkNested(str(key), val, state)
+                    self._walkNested(str(key), val, t_state)
                     handled_nested = True
             if not handled_nested and all(
-                str(k).isdigit() for k in doc.keys()
+                str(k).isdigit() for k in t_doc.keys()
                 if k not in ("type", "ts", "timestamp")
             ):
                 self._ingestKeyed(
-                    {k: v for k, v in doc.items() if k not in ("type", "ts", "timestamp")},
-                    path_by_id, state,
+                    {k: v for k, v in t_doc.items() if k not in ("type", "ts", "timestamp")},
+                    t_path_by_id, t_state,
                 )
         return ts
 
@@ -1010,17 +1010,17 @@ class JsonlDatasetReader:
             yield ts, {k: v for k, v in state.items() if wanted is None or k in wanted}
 
     @staticmethod
-    def _inferDtype(values: List[Any]) -> str:
-        present = [v for v in values if v is not None]
+    def _inferDtype(t_values: List[Any]) -> str:
+        present = [v for v in t_values if v is not None]
         if not present:
             return "float32"
         if all(isinstance(v, bool) for v in present):
-            return "bool" if len(present) == len(values) else "boolean"
+            return "bool" if len(present) == len(t_values) else "boolean"
         if all(isinstance(v, int) for v in present):
             ints = [int(v) for v in present]
             if all(-2**31 <= v < 2**31 for v in ints):
-                return "int32" if len(present) == len(values) else "Int32"
-            return "int64" if len(present) == len(values) else "Int64"
+                return "int32" if len(present) == len(t_values) else "Int32"
+            return "int64" if len(present) == len(t_values) else "Int64"
         if not any(isinstance(v, bool) for v in present):
             try:
                 [float(v) for v in present]

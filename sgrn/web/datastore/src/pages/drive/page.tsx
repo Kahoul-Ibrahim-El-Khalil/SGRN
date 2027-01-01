@@ -34,7 +34,7 @@ import { RenameModal } from "@/pages/drive/components/RenameModal";
 import { CopyToModal } from "@/pages/drive/components/CopyToModal";
 import { DetailsModal } from "@/pages/drive/components/DetailsModal";
 import { SelectionBar } from "@/pages/drive/components/SelectionBar";
-const FilePreviewModal = lazy(() => import("@/pages/drive/components/FilePreviewModal").then((m) => ({ default: m.FilePreviewModal })));
+const FilePreviewModal = lazy(() => import("@/pages/drive/components/FilePreviewModal").then((t_m) => ({ default: t_m.FilePreviewModal })));
 import { UploadProgressPanel } from "@/pages/drive/components/UploadProgressPanel";
 import { useEvent } from "@/contexts/EventContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -46,14 +46,14 @@ import { indexFile } from "@/backend/api/indexing";
 
 const PAGE_SIZE = 20;
 
-function isAdminRole(role: unknown): boolean {
-    if (role === "admin") return true;
-    return typeof role === "object" && role !== null && "name" in role && role.name === "admin";
+function isAdminRole(t_role: unknown): boolean {
+    if (t_role === "admin") return true;
+    return typeof t_role === "object" && t_role !== null && "name" in t_role && t_role.name === "admin";
 }
 
-function createEmptyListing(path: string): DriveListing {
+function createEmptyListing(t_path: string): DriveListing {
     return {
-        path,
+        path: t_path,
         folders: [],
         files: [],
         total_items: 0,
@@ -68,66 +68,75 @@ function createEmptyListing(path: string): DriveListing {
 // ─── custom hooks ────────────────────────────────────────────────────────────
 
 /** Handles fetching the directory listing with search and pagination. */
-function useDriveListing(currentPath: string, currentScope: StorageScope, showEvent: ReturnType<typeof useEvent>["showEvent"]) {
+function useDriveListing(t_current_path: string, t_current_scope: StorageScope, t_show_event: ReturnType<typeof useEvent>["showEvent"]) {
     const [state, dispatch] = useReducer(driveListingReducer, undefined, createInitialDriveListingState);
-    const { listing, loading, currentPage, searchQuery, debouncedSearch, sortBy, sortOrder, initialized } = state;
-    const requestGeneration = useRef(0);
+    const {
+        listing,
+        loading,
+        currentPage: current_page,
+        searchQuery: search_query,
+        debouncedSearch: debounced_search,
+        sortBy: sort_by,
+        sortOrder: sort_order,
+        initialized,
+    } = state;
+    const request_generation = useRef(0);
 
     // reset page when path / scope change
     useEffect(() => {
         dispatch({ type: "page/set", page: 1 });
-    }, [currentPath, currentScope]);
+    }, [t_current_path, t_current_scope]);
 
     // debounce search input
     useEffect(() => {
         const t = setTimeout(() => {
-            dispatch({ type: "search/commit", query: searchQuery });
+            dispatch({ type: "search/commit", query: search_query });
         }, 300);
         return () => clearTimeout(t);
-    }, [searchQuery]);
+    }, [search_query]);
 
     const fetchListing = useCallback(
         async (
-            path = currentPath,
-            scope = currentScope,
-            page = currentPage,
-            search = debouncedSearch,
-            sort = sortBy,
-            order = sortOrder,
+            t_path = t_current_path,
+            t_scope = t_current_scope,
+            t_page = current_page,
+            t_search = debounced_search,
+            t_sort = sort_by,
+            t_order = sort_order,
         ) => {
-            const generation = ++requestGeneration.current;
+            const generation = ++request_generation.current;
             dispatch({ type: "load/start" });
 
             try {
-                const result = await listDirectory(path, scope, page, PAGE_SIZE, search, sort, order);
+                const result = await listDirectory(t_path, t_scope, t_page, PAGE_SIZE, t_search, t_sort, t_order);
                 // Navigation/search can start another request before this one finishes.
                 // Ignore stale responses so an older directory never replaces the active one.
-                if (generation !== requestGeneration.current) return null;
+                if (generation !== request_generation.current) return null;
 
                 if (isError(result)) {
-                    showEvent("error", result.error);
-                    dispatch({ type: "load/done", listing: createEmptyListing(path) });
+                    t_show_event("error", result.error);
+                    dispatch({ type: "load/done", listing: createEmptyListing(t_path) });
                     return null;
                 }
 
                 dispatch({ type: "load/done", listing: result.data });
                 return result.data;
             } catch (error: unknown) {
-                if (generation === requestGeneration.current) {
+                if (generation === request_generation.current) {
                     const message = error instanceof Error ? error.message : String(error);
-                    showEvent("error", `Failed to load directory: ${message}`);
-                    dispatch({ type: "load/done", listing: createEmptyListing(path) });
+                    t_show_event("error", `Failed to load directory: ${message}`);
+                    dispatch({ type: "load/done", listing: createEmptyListing(t_path) });
                 }
                 return null;
             }
         },
-        [currentPath, currentScope, currentPage, debouncedSearch, sortBy, sortOrder, showEvent],
+        [t_current_path, t_current_scope, current_page, debounced_search, sort_by, sort_order, t_show_event],
     );
 
     // Invalidate outstanding requests when the Drive page unmounts.
     useEffect(
         () => () => {
-            requestGeneration.current += 1;
+            request_generation.current += 1;
         },
         [],
     );
@@ -135,30 +144,30 @@ function useDriveListing(currentPath: string, currentScope: StorageScope, showEv
     // initial + reactive fetch
     useEffect(() => {
         if (!initialized) return;
-        fetchListing(currentPath, currentScope, currentPage, debouncedSearch, sortBy, sortOrder);
-    }, [initialized, currentPath, currentScope, currentPage, debouncedSearch, sortBy, sortOrder, fetchListing]);
+        fetchListing(t_current_path, t_current_scope, current_page, debounced_search, sort_by, sort_order);
+    }, [initialized, t_current_path, t_current_scope, current_page, debounced_search, sort_by, sort_order, fetchListing]);
 
-    const toggleSort = useCallback((key: DriveSortKey) => {
-        dispatch({ type: "sort/toggle", key });
+    const toggleSort = useCallback((t_key: DriveSortKey) => {
+        dispatch({ type: "sort/toggle", key: t_key });
     }, []);
-    const setCurrentPage = useCallback((page: number) => {
-        dispatch({ type: "page/set", page });
+    const setCurrentPage = useCallback((t_page: number) => {
+        dispatch({ type: "page/set", page: t_page });
     }, []);
-    const setSearchQuery = useCallback((query: string) => {
-        dispatch({ type: "search/input", query });
+    const setSearchQuery = useCallback((t_query: string) => {
+        dispatch({ type: "search/input", query: t_query });
     }, []);
-    const setInitialized = useCallback((value: boolean) => {
-        if (value) dispatch({ type: "init" });
+    const setInitialized = useCallback((t_value: boolean) => {
+        if (t_value) dispatch({ type: "init" });
     }, []);
 
     return {
         listing,
         loading,
-        currentPage,
-        searchQuery,
-        debouncedSearch,
-        sortBy,
-        sortOrder,
+        currentPage: current_page,
+        searchQuery: search_query,
+        debouncedSearch: debounced_search,
+        sortBy: sort_by,
+        sortOrder: sort_order,
         toggleSort,
         setCurrentPage,
         setSearchQuery,
@@ -169,68 +178,68 @@ function useDriveListing(currentPath: string, currentScope: StorageScope, showEv
 
 /** Manages multi-item selection. */
 function useDriveSelection() {
-    const [selectedItems, setSelectedItems] = useState<DriveMoveItem[]>([]);
+    const [selected_items, setSelectedItems] = useState<DriveMoveItem[]>([]);
 
     const clear = useCallback(() => setSelectedItems([]), []);
 
     const isSelected = useCallback(
-        (item: DriveMoveItem) => selectedItems.some((s) => s.id === item.id && s.type === item.type),
-        [selectedItems],
+        (t_item: DriveMoveItem) => selected_items.some((t_s) => t_s.id === t_item.id && t_s.type === t_item.type),
+        [selected_items],
     );
 
-    const toggle = useCallback((item: DriveMoveItem) => {
-        setSelectedItems((prev) => {
-            const key = getDriveItemKey(item);
-            const exists = prev.some((s) => getDriveItemKey(s) === key);
-            return exists ? prev.filter((s) => getDriveItemKey(s) !== key) : [...prev, item];
+    const toggle = useCallback((t_item: DriveMoveItem) => {
+        setSelectedItems((t_prev) => {
+            const key = getDriveItemKey(t_item);
+            const exists = t_prev.some((t_s) => getDriveItemKey(t_s) === key);
+            return exists ? t_prev.filter((t_s) => getDriveItemKey(t_s) !== key) : [...t_prev, t_item];
         });
     }, []);
 
-    return { selectedItems, clear, isSelected, toggle };
+    return { selectedItems: selected_items, clear, isSelected, toggle };
 }
 
 /** Handles single-file and folder (batch) uploads. */
-function useFileDropZone(onFiles: (files: File[]) => void | Promise<void>) {
-    const [isDragging, setIsDragging] = useState(false);
+function useFileDropZone(t_on_files: (files: File[]) => void | Promise<void>) {
+    const [is_dragging, setIsDragging] = useState(false);
 
-    const handleDragOver = useCallback((e: React.DragEvent) => {
-        if (e.dataTransfer.types.includes("Files")) {
-            e.preventDefault();
-            e.stopPropagation();
+    const handleDragOver = useCallback((t_e: React.DragEvent) => {
+        if (t_e.dataTransfer.types.includes("Files")) {
+            t_e.preventDefault();
+            t_e.stopPropagation();
             setIsDragging(true);
         }
     }, []);
 
-    const handleDragLeave = useCallback((e: React.DragEvent) => {
-        e.preventDefault();
-        e.stopPropagation();
+    const handleDragLeave = useCallback((t_e: React.DragEvent) => {
+        t_e.preventDefault();
+        t_e.stopPropagation();
         setIsDragging(false);
     }, []);
 
     const handleDrop = useCallback(
-        async (e: React.DragEvent) => {
-            if (e.dataTransfer.types.includes("Files")) {
-                e.preventDefault();
-                e.stopPropagation();
+        async (t_e: React.DragEvent) => {
+            if (t_e.dataTransfer.types.includes("Files")) {
+                t_e.preventDefault();
+                t_e.stopPropagation();
                 setIsDragging(false);
 
-                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                    const filesList = Array.from(e.dataTransfer.files);
-                    await onFiles(filesList);
+                if (t_e.dataTransfer.files && t_e.dataTransfer.files.length > 0) {
+                    const files_list = Array.from(t_e.dataTransfer.files);
+                    await t_on_files(files_list);
                 }
             }
         },
-        [onFiles],
+        [t_on_files],
     );
 
-    return { isDragging, handleDragOver, handleDragLeave, handleDrop };
+    return { isDragging: is_dragging, handleDragOver, handleDragLeave, handleDrop };
 }
 
 function DragOverlay({
-    path,
-    onDragOver,
-    onDragLeave,
-    onDrop,
+    path: t_path,
+    onDragOver: t_on_drag_over,
+    onDragLeave: t_on_drag_leave,
+    onDrop: t_on_drop,
 }: {
     path: string;
     onDragOver: (e: React.DragEvent) => void;
@@ -238,12 +247,12 @@ function DragOverlay({
     onDrop: (e: React.DragEvent) => void;
 }) {
     return (
-        <div className="drive-drag-overlay" onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+        <div className="drive-drag-overlay" onDragOver={t_on_drag_over} onDragLeave={t_on_drag_leave} onDrop={t_on_drop}>
             <div className="drive-drag-overlay-card">
                 <Upload size={40} className="drive-drag-overlay-icon" />
                 <h3 className="drive-drag-overlay-title">Drop files to upload</h3>
                 <p className="drive-drag-overlay-subtitle">
-                    Your files will be preserved within <span className="drive-drag-overlay-path">{toDisplayDrivePath(path)}</span>
+                    Your files will be preserved within <span className="drive-drag-overlay-path">{toDisplayDrivePath(t_path)}</span>
                 </p>
             </div>
         </div>
@@ -262,39 +271,39 @@ function LoadingState() {
 // ─── page ────────────────────────────────────────────────────────────────────
 
 export default function DrivePage() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const { user } = useAuth();
 
-    const [ui, dispatchUi] = useReducer(driveUiReducer, undefined, createInitialDriveUiState);
-    const { scope: currentScope, path: currentPath, viewMode, previewFile, copyModalOpen } = ui;
-    const setViewMode = useCallback((mode: "grid" | "list") => dispatchUi({ type: "view/set", mode }), []);
-    const setPreviewFile = useCallback((file: DriveFile | null) => dispatchUi({ type: "preview/set", file }), []);
-    const setCopyModalOpen = useCallback((open: boolean) => dispatchUi({ type: "copyModal/set", open }), []);
+    const [ui, dispatch_ui] = useReducer(driveUiReducer, undefined, createInitialDriveUiState);
+    const { scope: current_scope, path: current_path, viewMode: view_mode, previewFile: preview_file, copyModalOpen: copy_modal_open } = ui;
+    const setViewMode = useCallback((t_mode: "grid" | "list") => dispatch_ui({ type: "view/set", mode: t_mode }), []);
+    const setPreviewFile = useCallback((t_file: DriveFile | null) => dispatch_ui({ type: "preview/set", file: t_file }), []);
+    const setCopyModalOpen = useCallback((t_open: boolean) => dispatch_ui({ type: "copyModal/set", open: t_open }), []);
 
-    const isAdmin = isAdminRole(user?.role);
+    const is_admin = isAdminRole(user?.role);
     const adminLevel = user?.is_platform_admin ? 3 : (user?.admin_level ?? 0);
-    const canIndex = isAdmin || adminLevel >= 2 || user?.can_index === true || user?.can_write_personal === true;
+    const canIndex = is_admin || adminLevel >= 2 || user?.can_index === true || user?.can_write_personal === true;
     const handleIndexFile = useCallback(
-        async (file: DriveFile) => {
-            const result = await indexFile(file.id, true);
+        async (t_file: DriveFile) => {
+            const result = await indexFile(t_file.id, true);
             if (result.error) {
-                showEvent("error", result.error);
+                show_event("error", result.error);
                 return;
             }
-            showEvent("success", `Indexed ${file.name}`);
+            show_event("success", `Indexed ${t_file.name}`);
         },
-        [showEvent],
+        [show_event],
     );
 
     // hooks
     const scope = {
-        currentScope,
-        currentPath,
-        isNamespaceRoot: currentScope !== "personal" && currentPath === "/",
-        switchScope: useCallback((next: StorageScope) => dispatchUi({ type: "scope/switch", scope: next }), []),
-        navigate: useCallback((path: string) => dispatchUi({ type: "path/navigate", path }), []),
+        currentScope: current_scope,
+        currentPath: current_path,
+        isNamespaceRoot: current_scope !== "personal" && current_path === "/",
+        switchScope: useCallback((t_next: StorageScope) => dispatch_ui({ type: "scope/switch", scope: t_next }), []),
+        navigate: useCallback((t_path: string) => dispatch_ui({ type: "path/navigate", path: t_path }), []),
     };
-    const listing = useDriveListing(scope.currentPath, scope.currentScope, showEvent);
+    const listing = useDriveListing(scope.currentPath, scope.currentScope, show_event);
     const selection = useDriveSelection();
 
     const refresh = useCallback(() => {
@@ -308,7 +317,7 @@ export default function DrivePage() {
             refresh();
             selection.clear();
         },
-        showEvent,
+        show_event,
     );
 
     const actions = useDriveActions(
@@ -316,7 +325,7 @@ export default function DrivePage() {
         scope.currentScope,
         refresh,
         selection.clear,
-        showEvent,
+        show_event,
         listing.listing,
         upload.registerDownload,
         upload.encryptUploads,
@@ -337,15 +346,15 @@ export default function DrivePage() {
     // hide new-folder prompt when at namespace root
     useEffect(() => {
         if (scope.isNamespaceRoot && actions.newFolder.show) {
-            actions.setNewFolder((prev) => ({ ...prev, show: false }));
+            actions.setNewFolder((t_prev) => ({ ...t_prev, show: false }));
         }
     }, [scope.isNamespaceRoot, actions.newFolder.show]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    const dropZone = useFileDropZone(upload.uploadFilesDirect);
+    const drop_zone = useFileDropZone(upload.uploadFilesDirect);
 
     const handleNavigate = useCallback(
-        (path: string) => {
-            scope.navigate(path);
+        (t_path: string) => {
+            scope.navigate(t_path);
             selection.clear();
             actions.setInfoItem(null);
         },
@@ -354,30 +363,30 @@ export default function DrivePage() {
 
     // Stable identities so the memoized DriveContent/FileList can skip
     // re-rendering when only transient state (e.g. upload progress) changes.
-    const handleFolderClick = useCallback((folder: DriveFolder) => scope.navigate(folder.path), [scope.navigate]);
-    const handlePreview = useCallback((file: DriveFile) => setPreviewFile(file), []);
+    const handleFolderClick = useCallback((t_folder: DriveFolder) => scope.navigate(t_folder.path), [scope.navigate]);
+    const handlePreview = useCallback((t_file: DriveFile) => setPreviewFile(t_file), []);
     const handleCloseDetails = useCallback(() => actions.setInfoItem(null), [actions.setInfoItem]);
 
     const handleRenameOpen = useCallback(
-        (item: DriveFolder | DriveFile, type: "file" | "folder") => {
-            if (item.id == null) {
-                showEvent("error", "This virtual item cannot be renamed.");
+        (t_item: DriveFolder | DriveFile, t_type: "file" | "folder") => {
+            if (t_item.id == null) {
+                show_event("error", "This virtual item cannot be renamed.");
                 return;
             }
-            actions.setRenamingItem({ id: item.id, type, name: item.name });
+            actions.setRenamingItem({ id: t_item.id, type: t_type, name: t_item.name });
         },
-        [actions.setRenamingItem, showEvent],
+        [actions.setRenamingItem, show_event],
     );
 
     return (
         <PageLayout>
-            <div className="drive-page" onDragOver={dropZone.handleDragOver}>
-                {dropZone.isDragging && (
+            <div className="drive-page" onDragOver={drop_zone.handleDragOver}>
+                {drop_zone.isDragging && (
                     <DragOverlay
                         path={scope.currentPath}
-                        onDragOver={dropZone.handleDragOver}
-                        onDragLeave={dropZone.handleDragLeave}
-                        onDrop={dropZone.handleDrop}
+                        onDragOver={drop_zone.handleDragOver}
+                        onDragLeave={drop_zone.handleDragLeave}
+                        onDrop={drop_zone.handleDrop}
                     />
                 )}
 
@@ -386,9 +395,9 @@ export default function DrivePage() {
                     trail={listing.listing?.trail}
                     onNavigate={handleNavigate}
                     currentScope={scope.currentScope}
-                    isAdmin={isAdmin}
+                    isAdmin={is_admin}
                     onSwitchScope={scope.switchScope}
-                    viewMode={viewMode}
+                    viewMode={view_mode}
                     uploading={upload.uploading}
                     loading={listing.loading}
                     searchQuery={listing.searchQuery}
@@ -413,9 +422,9 @@ export default function DrivePage() {
                         inputRef={actions.newFolderInputRef}
                         name={actions.newFolder.name}
                         creating={actions.newFolder.creating}
-                        onChange={(name) => actions.setNewFolder((prev) => ({ ...prev, name }))}
+                        onChange={(t_name) => actions.setNewFolder((t_prev) => ({ ...t_prev, name: t_name }))}
                         onSubmit={actions.submitNewFolder}
-                        onCancel={() => actions.setNewFolder((prev) => ({ ...prev, show: false }))}
+                        onCancel={() => actions.setNewFolder((t_prev) => ({ ...t_prev, show: false }))}
                     />
                 )}
 
@@ -426,7 +435,7 @@ export default function DrivePage() {
                         ) : listing.listing ? (
                             <DriveContent
                                 listing={listing.listing}
-                                viewMode={viewMode}
+                                viewMode={view_mode}
                                 currentPage={listing.currentPage}
                                 debouncedSearch={listing.debouncedSearch}
                                 sortBy={listing.sortBy}
@@ -455,29 +464,29 @@ export default function DrivePage() {
                     selectedCount={selection.selectedItems.length}
                     onClear={selection.clear}
                     onDelete={() => actions.handleBulkDelete(selection.selectedItems)}
-                    onMove={() => showEvent("info", "To move items, drag and drop them into a folder.")}
+                    onMove={() => show_event("info", "To move items, drag and drop them into a folder.")}
                     onCopy={() => setCopyModalOpen(true)}
                 />
 
                 <CopyToModal
-                    isOpen={copyModalOpen}
+                    isOpen={copy_modal_open}
                     itemCount={selection.selectedItems.length}
                     onClose={() => setCopyModalOpen(false)}
-                    onConfirm={async ({ targetDomain, newName }) => {
+                    onConfirm={async ({ targetDomain: t_target_domain, newName: t_new_name }) => {
                         let ok = 0;
                         for (const item of selection.selectedItems) {
                             const res = await copyDriveItem({
                                 source_id: Number(item.id),
                                 type: item.type,
                                 recursive: item.type === "folder",
-                                target_domain: targetDomain,
-                                new_name: newName,
+                                target_domain: t_target_domain,
+                                new_name: t_new_name,
                             });
                             if (!res.error) ok += 1;
-                            else showEvent("error", res.error);
+                            else show_event("error", res.error);
                         }
                         if (ok > 0) {
-                            showEvent("success", `Copied ${ok} item(s)`);
+                            show_event("success", `Copied ${ok} item(s)`);
                             selection.clear();
                             refresh();
                         }
@@ -502,15 +511,15 @@ export default function DrivePage() {
 
                 <UploadProgressPanel items={upload.uploadItems} onClearCompleted={upload.clearCompletedUploads} />
 
-                {previewFile ? (
+                {preview_file ? (
                     <Suspense fallback={null}>
                         <FilePreviewModal
-                            isOpen={!!previewFile}
-                            file={previewFile}
+                            isOpen={!!preview_file}
+                            file={preview_file}
                             currentScope={scope.currentScope}
                             onClose={() => setPreviewFile(null)}
-                            onDownload={(file) => {
-                                actions.handleFileClick(file);
+                            onDownload={(t_file) => {
+                                actions.handleFileClick(t_file);
                             }}
                         />
                     </Suspense>

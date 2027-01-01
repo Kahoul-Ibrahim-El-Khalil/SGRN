@@ -48,11 +48,11 @@ const results: Array<{ local: string; virtual: string; ok: boolean }> = [];
 // Collect all file nodes first so we can show a summary even on partial failure
 const file_nodes: Array<{ local: string; virtual: string }> = [];
 
-tree.traverse((node) => {
-  if (node.isFile()) {
+tree.traverse((t_node) => {
+  if (t_node.isFile()) {
     file_nodes.push({
-      local: node.absolute_path, // read from here
-      virtual: node.absolute_path, // mirror the real absolute path on the server
+      local: t_node.absolute_path, // read from here
+      virtual: t_node.absolute_path, // mirror the real absolute path on the server
     });
   }
 });
@@ -75,7 +75,7 @@ for (const { local, virtual } of file_nodes) {
 
 // ── Summary ───────────────────────────────────────────────────────────────────
 
-const succeeded = results.filter((r) => r.ok).length;
+const succeeded = results.filter((t_r) => t_r.ok).length;
 const failed = results.length - succeeded;
 console.log(`\n── Upload complete ──────────────────────────────────────`);
 console.log(`   ✓ ${succeeded} succeeded`);

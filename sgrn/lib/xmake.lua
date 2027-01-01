@@ -442,6 +442,10 @@ sgrn_test("compression_test", "utils/tests/compression-test.cpp", {deps = {"sgrn
 sgrn_test("delta_test", "utils/tests/delta-test.cpp", {deps = {"sgrn_utils"}, packages = {"fmt", "zstd"}})
 sgrn_test("crypto_test", "utils/tests/crypto-test.cpp", {deps = {"sgrn_utils"}, packages = {"fmt", "openssl"}})
 
+sgrn_test("parse_test", "utils/tests/parse-test.cpp", {group = "unit", deps = {"sgrn_utils"}})
+if not is_plat("windows", "mingw") then
+    sgrn_test("spawn_test", "utils/tests/spawn-test.cpp", {group = "unit", deps = {"sgrn_utils"}})
+end
 sgrn_test("schema_binary_codec_test", "scl/tests/schema-binary-codec-test.cpp", {deps = {"sgrn_scl"}, inc = {"scl/include"}})
 sgrn_test("scl_directives_test", "scl/tests/scl-directives-test.cpp", {deps = {"sgrn_scl"}, inc = {"scl/include"}})
 sgrn_test("scl_scalar_alias_test", "scl/tests/scl-scalar-alias-tests.cpp", {deps = {"sgrn_scl"}, inc = {"scl/include"}})

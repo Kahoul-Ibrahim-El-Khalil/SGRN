@@ -7,18 +7,18 @@ import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 
 export function HelpDrawer() {
     const navigate = useNavigate();
-    const { drawer, openHelp, closeHelp } = useHelp();
+    const { drawer, openHelp: open_help, closeHelp: close_help } = useHelp();
 
     useEffect(() => {
         if (!drawer.isOpen) return;
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === "Escape") {
-                closeHelp();
+        const onKeyDown = (t_e: KeyboardEvent) => {
+            if (t_e.key === "Escape") {
+                close_help();
             }
         };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [drawer.isOpen, closeHelp]);
+    }, [drawer.isOpen, close_help]);
 
     if (!drawer.isOpen || !drawer.articleId) {
         return null;
@@ -31,13 +31,13 @@ export function HelpDrawer() {
 
     const handleOpenFull = () => {
         const target = `/docs/${article.id}${drawer.hash ? `#${drawer.hash}` : ""}`;
-        closeHelp();
+        close_help();
         navigate(target);
     };
 
     return (
-        <div className="docs-drawer-backdrop" onClick={closeHelp} role="dialog" aria-modal="true" aria-label={article.meta.title}>
-            <aside className="docs-drawer-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="docs-drawer-backdrop" onClick={close_help} role="dialog" aria-modal="true" aria-label={article.meta.title}>
+            <aside className="docs-drawer-panel" onClick={(t_e) => t_e.stopPropagation()}>
                 <div className="docs-drawer-header">
                     <div className="flex items-center gap-2 min-w-0">
                         <BookOpen size={16} className="shrink-0 text-primary" />
@@ -48,7 +48,7 @@ export function HelpDrawer() {
                             <span>Open in Help Center</span>
                             <ExternalLink size={12} />
                         </button>
-                        <button type="button" onClick={closeHelp} className="docs-help-trigger" aria-label="Close help drawer">
+                        <button type="button" onClick={close_help} className="docs-help-trigger" aria-label="Close help drawer">
                             <X size={14} />
                         </button>
                     </div>
@@ -58,7 +58,7 @@ export function HelpDrawer() {
                     <MarkdownRenderer
                         content={article.content}
                         sourcePath={article.sourcePath}
-                        onNavigateInternal={(targetId, hash) => openHelp(targetId, hash)}
+                        onNavigateInternal={(t_target_id, t_hash) => open_help(t_target_id, t_hash)}
                     />
                 </div>
             </aside>

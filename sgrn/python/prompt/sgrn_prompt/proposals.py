@@ -58,17 +58,17 @@ class Proposal:
         return asdict(self)
 
 
-def _row(r: sqlite3.Row) -> Proposal:
+def _row(t_r: sqlite3.Row) -> Proposal:
     j = lambda s: json.loads(s) if s is not None else None  # noqa: E731
-    keys = r.keys()
+    keys = t_r.keys()
     return Proposal(
-        r["id"], r["tag"], j(r["value_json"]), r["reason"], j(r["observed_json"]),
-        r["status"], r["created_by"], r["created_at"], r["expires_at"],
-        r["decided_by"], r["decided_at"], j(r["result_json"]),
-        j(r["validation_json"]) if "validation_json" in keys else None,
-        j(r["pre_value_json"]) if "pre_value_json" in keys else None,
-        r["rolled_back_by"] if "rolled_back_by" in keys else None,
-        r["rolled_back_at"] if "rolled_back_at" in keys else None,
+        t_r["id"], t_r["tag"], j(t_r["value_json"]), t_r["reason"], j(t_r["observed_json"]),
+        t_r["status"], t_r["created_by"], t_r["created_at"], t_r["expires_at"],
+        t_r["decided_by"], t_r["decided_at"], j(t_r["result_json"]),
+        j(t_r["validation_json"]) if "validation_json" in keys else None,
+        j(t_r["pre_value_json"]) if "pre_value_json" in keys else None,
+        t_r["rolled_back_by"] if "rolled_back_by" in keys else None,
+        t_r["rolled_back_at"] if "rolled_back_at" in keys else None,
     )
 
 

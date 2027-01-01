@@ -21,8 +21,8 @@ function fixWorkerUrlPlugin(): Plugin {
   return {
     name: "fix-worker-url",
     enforce: "post",
-    generateBundle(_options, bundle) {
-      for (const [, chunk] of Object.entries(bundle)) {
+    generateBundle(_options, t_bundle) {
+      for (const [, chunk] of Object.entries(t_bundle)) {
         if (
           chunk.type === "asset" &&
           typeof chunk.source === "string" &&

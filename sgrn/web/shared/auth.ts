@@ -10,12 +10,12 @@ export function readStoredToken(): string {
   );
 }
 
-export function saveStoredToken(token: string, user?: unknown): void {
-  sessionStorage.setItem(TOKEN_KEY, token);
-  localStorage.setItem(TOKEN_KEY, token);
-  document.cookie = `SGRN_SESSION=${encodeURIComponent(token)}; Path=/; Secure; SameSite=Strict`;
-  if (user !== undefined) {
-    const serialized = JSON.stringify(user);
+export function saveStoredToken(t_token: string, t_user?: unknown): void {
+  sessionStorage.setItem(TOKEN_KEY, t_token);
+  localStorage.setItem(TOKEN_KEY, t_token);
+  document.cookie = `SGRN_SESSION=${encodeURIComponent(t_token)}; Path=/; Secure; SameSite=Strict`;
+  if (t_user !== undefined) {
+    const serialized = JSON.stringify(t_user);
     sessionStorage.setItem(USER_KEY, serialized);
     localStorage.setItem(USER_KEY, serialized);
   }

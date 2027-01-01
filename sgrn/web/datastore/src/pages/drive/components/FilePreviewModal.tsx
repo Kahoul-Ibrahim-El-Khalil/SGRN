@@ -91,35 +91,35 @@ const AUDIO_EXTENSIONS = ["mp3", "wav", "ogg", "flac", "aac", "m4a", "opus"];
 // size we show a plain, truncated <pre> instead of tokenising the whole file.
 const MAX_PREVIEW_CHARS = 500_000;
 
-function getExtension(filename: string): string {
-    return filename.split(".").pop()?.toLowerCase() || "";
+function getExtension(t_filename: string): string {
+    return t_filename.split(".").pop()?.toLowerCase() || "";
 }
 
-function isTextFile(filename: string): boolean {
-    const ext = getExtension(filename);
+function isTextFile(t_filename: string): boolean {
+    const ext = getExtension(t_filename);
     if (TEXT_EXTENSIONS.includes(ext)) return true;
-    if (filename.endsWith(".json.zst") || filename.endsWith(".txt.zst") || ext === "zst") return true;
+    if (t_filename.endsWith(".json.zst") || t_filename.endsWith(".txt.zst") || ext === "zst") return true;
     return false;
 }
 
-function isImageFile(filename: string): boolean {
-    return IMAGE_EXTENSIONS.includes(getExtension(filename));
+function isImageFile(t_filename: string): boolean {
+    return IMAGE_EXTENSIONS.includes(getExtension(t_filename));
 }
 
-function isPdfFile(filename: string): boolean {
-    return getExtension(filename) === "pdf";
+function isPdfFile(t_filename: string): boolean {
+    return getExtension(t_filename) === "pdf";
 }
 
-function isVideoFile(filename: string): boolean {
-    return VIDEO_EXTENSIONS.includes(getExtension(filename));
+function isVideoFile(t_filename: string): boolean {
+    return VIDEO_EXTENSIONS.includes(getExtension(t_filename));
 }
 
-function isAudioFile(filename: string): boolean {
-    return AUDIO_EXTENSIONS.includes(getExtension(filename));
+function isAudioFile(t_filename: string): boolean {
+    return AUDIO_EXTENSIONS.includes(getExtension(t_filename));
 }
 
-function getMimeType(filename: string): string {
-    const ext = getExtension(filename);
+function getMimeType(t_filename: string): string {
+    const ext = getExtension(t_filename);
     const map: Record<string, string> = {
         // images
         svg: "image/svg+xml",
@@ -151,9 +151,9 @@ function getMimeType(filename: string): string {
     return map[ext] ?? "application/octet-stream";
 }
 
-function getLanguage(filename: string): string {
-    const ext = getExtension(filename);
-    if (filename.endsWith(".json") || filename.endsWith(".json.zst")) return "json";
+function getLanguage(t_filename: string): string {
+    const ext = getExtension(t_filename);
+    if (t_filename.endsWith(".json") || t_filename.endsWith(".json.zst")) return "json";
     if (ext === "js" || ext === "jsx") return "javascript";
     if (ext === "ts" || ext === "tsx") return "typescript";
     if (ext === "py") return "python";
@@ -176,47 +176,53 @@ interface JsonPathEngine {
     query(t_object: unknown, t_path: string): unknown;
 }
 
-export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownload }: FilePreviewModalProps) {
+export function FilePreviewModal({
+    isOpen: t_is_open,
+    file: t_file,
+    currentScope: t_current_scope,
+    onClose: t_on_close,
+    onDownload: t_on_download,
+}: FilePreviewModalProps) {
     const [loading, setLoading] = useState(false);
     const [content, setContent] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [media, setMedia] = useState<PreviewMedia | null>(null);
-    const [parsedJson, setParsedJson] = useState<unknown | null>(null);
-    const [jsonQuery, setJsonQuery] = useState<string>("");
-    const [wasDecompressed, setWasDecompressed] = useState(false);
-    const [jpLoader, setJpLoader] = useState<JsonPathEngine | null>(null);
-    const objectUrlRef = useRef<string | null>(null);
+    const [parsed_json, setParsedJson] = useState<unknown | null>(null);
+    const [json_query, setJsonQuery] = useState<string>("");
+    const [was_decompressed, setWasDecompressed] = useState(false);
+    const [jp_loader, setJpLoader] = useState<JsonPathEngine | null>(null);
+    const object_url_ref = useRef<string | null>(null);
 
     const releaseObjectUrl = useCallback(() => {
-        if (objectUrlRef.current) {
-            URL.revokeObjectURL(objectUrlRef.current);
-            objectUrlRef.current = null;
+        if (object_url_ref.current) {
+            URL.revokeObjectURL(object_url_ref.current);
+            object_url_ref.current = null;
         }
     }, []);
 
     // Lazily load jsonpath only when the user starts typing a query
     useEffect(() => {
-        if (jsonQuery && !jpLoader) {
+        if (json_query && !jp_loader) {
             import("jsonpath")
-                .then((m) => setJpLoader(() => (m.default ?? m) as unknown as JsonPathEngine))
+                .then((t_m) => setJpLoader(() => (t_m.default ?? t_m) as unknown as JsonPathEngine))
                 .catch(() => console.error("Failed to load jsonpath"));
         }
-    }, [jsonQuery, jpLoader]);
+    }, [json_query, jp_loader]);
 
     // Escape to close + lock page scroll while open
     useEffect(() => {
-        if (!isOpen) return;
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === "Escape") onClose();
+        if (!t_is_open) return;
+        const onKey = (t_e: KeyboardEvent) => {
+            if (t_e.key === "Escape") t_on_close();
         };
-        const prevOverflow = document.body.style.overflow;
+        const prev_overflow = document.body.style.overflow;
         document.body.style.overflow = "hidden";
         window.addEventListener("keydown", onKey);
         return () => {
             window.removeEventListener("keydown", onKey);
-            document.body.style.overflow = prevOverflow;
+            document.body.style.overflow = prev_overflow;
         };
-    }, [isOpen, onClose]);
+    }, [t_is_open, t_on_close]);
 
     // Load content whenever the modal opens or the file changes
     useEffect(() => {
@@ -227,22 +233,22 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
         setJsonQuery("");
         setWasDecompressed(false);
 
-        if (!isOpen || !file) {
+        if (!t_is_open || !t_file) {
             setLoading(false);
             return;
         }
 
-        const kind: PreviewMedia["kind"] | null = isImageFile(file.name)
+        const kind: PreviewMedia["kind"] | null = isImageFile(t_file.name)
             ? "image"
-            : isPdfFile(file.name)
+            : isPdfFile(t_file.name)
               ? "pdf"
-              : isVideoFile(file.name)
+              : isVideoFile(t_file.name)
                 ? "video"
-                : isAudioFile(file.name)
+                : isAudioFile(t_file.name)
                   ? "audio"
                   : null;
 
-        if (!kind && !isTextFile(file.name)) {
+        if (!kind && !isTextFile(t_file.name)) {
             setLoading(false);
             setError("Preview is not available for this file type.");
             return;
@@ -254,8 +260,9 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
         (async () => {
             // For plain (non-zstd) text files larger than 1 MB, fetch only the preview window
             // so opening a large log/JSON file does not download and decode the entire file.
-            const maxBytes = !kind && !file.name.endsWith(".zst") && file.size > MAX_PREVIEW_CHARS * 2 ? MAX_PREVIEW_CHARS * 2 : undefined;
-            const result = await fetchDriveFileContent(file.path, currentScope, maxBytes);
+            const max_bytes =
+                !kind && !t_file.name.endsWith(".zst") && t_file.size > MAX_PREVIEW_CHARS * 2 ? MAX_PREVIEW_CHARS * 2 : undefined;
+            const result = await fetchDriveFileContent(t_file.path, t_current_scope, max_bytes);
             if (cancelled) return;
             if (isError(result)) {
                 setError(result.error);
@@ -269,9 +276,9 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
             // not just text: an object stored compressed must never reach the
             // media blob, or the PDF viewer (native iframe) renders a blank
             // page instead of the document.
-            const isZstd = view.length >= 4 && view[0] === 0x28 && view[1] === 0xb5 && view[2] === 0x2f && view[3] === 0xfd;
+            const is_zstd = view.length >= 4 && view[0] === 0x28 && view[1] === 0xb5 && view[2] === 0x2f && view[3] === 0xfd;
             let bytes: Uint8Array<ArrayBuffer> = view;
-            if (isZstd) {
+            if (is_zstd) {
                 try {
                     bytes = decompress(view) as unknown as Uint8Array<ArrayBuffer>;
                 } catch {
@@ -282,8 +289,8 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
             }
 
             if (kind) {
-                const url = URL.createObjectURL(new Blob([bytes], { type: getMimeType(file.name) }));
-                objectUrlRef.current = url;
+                const url = URL.createObjectURL(new Blob([bytes], { type: getMimeType(t_file.name) }));
+                object_url_ref.current = url;
                 setMedia({ url, kind });
                 setLoading(false);
                 return;
@@ -291,7 +298,7 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
 
             let text = new TextDecoder("utf-8").decode(bytes);
             let json: unknown = null;
-            if (!maxBytes && text.length <= MAX_PREVIEW_CHARS && (file.name.endsWith(".json") || file.name.endsWith(".json.zst"))) {
+            if (!max_bytes && text.length <= MAX_PREVIEW_CHARS && (t_file.name.endsWith(".json") || t_file.name.endsWith(".json.zst"))) {
                 try {
                     json = JSON.parse(text);
                     text = JSON.stringify(json, null, 2);
@@ -300,7 +307,7 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
                 }
             }
 
-            setWasDecompressed(isZstd);
+            setWasDecompressed(is_zstd);
             setParsedJson(json);
             setContent(text);
             setLoading(false);
@@ -310,67 +317,67 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
             cancelled = true;
             releaseObjectUrl();
         };
-    }, [isOpen, file, currentScope, releaseObjectUrl]);
+    }, [t_is_open, t_file, t_current_scope, releaseObjectUrl]);
 
-    const displayContent = useMemo(() => {
-        if (!parsedJson || !jsonQuery) return content;
-        if (!jpLoader) return `// Loading JSONPath engine...\n\n${content}`;
+    const display_content = useMemo(() => {
+        if (!parsed_json || !json_query) return content;
+        if (!jp_loader) return `// Loading JSONPath engine...\n\n${content}`;
         try {
-            return JSON.stringify(jpLoader.query(parsedJson, jsonQuery), null, 2);
+            return JSON.stringify(jp_loader.query(parsed_json, json_query), null, 2);
         } catch (e) {
             return `// Invalid JSONPath query: ${e}\n\n${content}`;
         }
-    }, [content, parsedJson, jsonQuery, jpLoader]);
+    }, [content, parsed_json, json_query, jp_loader]);
 
-    const isTruncated = displayContent != null && displayContent.length > MAX_PREVIEW_CHARS;
-    const previewText = isTruncated ? displayContent!.slice(0, MAX_PREVIEW_CHARS) : displayContent;
+    const is_truncated = display_content != null && display_content.length > MAX_PREVIEW_CHARS;
+    const preview_text = is_truncated ? display_content!.slice(0, MAX_PREVIEW_CHARS) : display_content;
 
     const handleDownloadDecompressed = () => {
-        if (!content || !file) return;
+        if (!content || !t_file) return;
         const url = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
         const a = document.createElement("a");
         a.href = url;
-        a.download = file.name.endsWith(".zst") ? file.name.slice(0, -4) : file.name;
+        a.download = t_file.name.endsWith(".zst") ? t_file.name.slice(0, -4) : t_file.name;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
     };
 
-    if (!isOpen || !file) return null;
+    if (!t_is_open || !t_file) return null;
 
-    const lang = getLanguage(file.name);
-    const HeaderIcon = isImageFile(file.name) || isVideoFile(file.name) ? ImageIcon : FileText;
+    const lang = getLanguage(t_file.name);
+    const HeaderIcon = isImageFile(t_file.name) || isVideoFile(t_file.name) ? ImageIcon : FileText;
 
     return createPortal(
         <div
             className="preview-modal-overlay"
             role="presentation"
-            onMouseDown={(e) => {
-                if (e.target === e.currentTarget) onClose();
+            onMouseDown={(t_e) => {
+                if (t_e.target === t_e.currentTarget) t_on_close();
             }}
         >
-            <div className="preview-modal-window" role="dialog" aria-modal="true" aria-label={`Preview of ${file.name}`}>
+            <div className="preview-modal-window" role="dialog" aria-modal="true" aria-label={`Preview of ${t_file.name}`}>
                 <div className="preview-modal-header">
                     <div className="preview-modal-title">
                         <HeaderIcon size={16} />
-                        <span>{file.name}</span>
+                        <span>{t_file.name}</span>
                     </div>
 
                     <div className="preview-modal-actions">
-                        {parsedJson != null && (
+                        {parsed_json != null && (
                             <label className="preview-modal-search">
                                 <Search size={14} />
                                 <input
                                     type="text"
                                     placeholder="JSONPath query (e.g. $.users[0])"
-                                    value={jsonQuery}
-                                    onChange={(e) => setJsonQuery(e.target.value)}
+                                    value={json_query}
+                                    onChange={(t_e) => setJsonQuery(t_e.target.value)}
                                 />
                             </label>
                         )}
 
-                        {wasDecompressed ? (
+                        {was_decompressed ? (
                             <DropdownMenu>
                                 <DropdownMenuTrigger className="preview-modal-download">
                                     <Download size={14} />
@@ -381,13 +388,13 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
                                     <DropdownMenuItem className="preview-modal-menu-item" onClick={handleDownloadDecompressed}>
                                         Download Decompressed
                                     </DropdownMenuItem>
-                                    <DropdownMenuItem className="preview-modal-menu-item" onClick={() => onDownload(file)}>
+                                    <DropdownMenuItem className="preview-modal-menu-item" onClick={() => t_on_download(t_file)}>
                                         Download Original (.zst)
                                     </DropdownMenuItem>
                                 </DropdownMenuContent>
                             </DropdownMenu>
                         ) : (
-                            <button type="button" className="preview-modal-download" onClick={() => onDownload(file)}>
+                            <button type="button" className="preview-modal-download" onClick={() => t_on_download(t_file)}>
                                 <Download size={14} />
                                 <span>DOWNLOAD</span>
                             </button>
@@ -396,7 +403,7 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
                         <button
                             type="button"
                             className="preview-modal-close"
-                            onClick={onClose}
+                            onClick={t_on_close}
                             aria-label="Close preview"
                             title="Close (Esc)"
                         >
@@ -417,10 +424,10 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
                         </div>
                     ) : media?.kind === "image" ? (
                         <div className="preview-modal-media">
-                            <img src={media.url} alt={file.name} />
+                            <img src={media.url} alt={t_file.name} />
                         </div>
                     ) : media?.kind === "pdf" ? (
-                        <iframe className="preview-modal-pdf" src={media.url} title={file.name} />
+                        <iframe className="preview-modal-pdf" src={media.url} title={t_file.name} />
                     ) : media?.kind === "video" ? (
                         <div className="preview-modal-media">
                             <video src={media.url} controls />
@@ -428,21 +435,21 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
                     ) : media?.kind === "audio" ? (
                         <div className="preview-modal-media preview-modal-audio">
                             <Music size={40} />
-                            <span>{file.name}</span>
+                            <span>{t_file.name}</span>
                             <audio src={media.url} controls />
                         </div>
                     ) : content !== null ? (
                         <div className="preview-modal-scroll">
-                            {isTruncated ? (
+                            {is_truncated ? (
                                 <>
                                     <div className="preview-modal-truncated">
                                         Preview truncated to {MAX_PREVIEW_CHARS.toLocaleString()} characters. Download the file to view it
                                         in full.
                                     </div>
-                                    <pre className="preview-modal-plain">{previewText}</pre>
+                                    <pre className="preview-modal-plain">{preview_text}</pre>
                                 </>
                             ) : (
-                                <HighlightBoundary fallback={<pre className="preview-modal-plain">{previewText}</pre>}>
+                                <HighlightBoundary fallback={<pre className="preview-modal-plain">{preview_text}</pre>}>
                                     <SyntaxHighlighter
                                         language={lang}
                                         style={vs2015}
@@ -467,7 +474,7 @@ export function FilePreviewModal({ isOpen, file, currentScope, onClose, onDownlo
                                             marginRight: "1.5em",
                                         }}
                                     >
-                                        {previewText!}
+                                        {preview_text!}
                                     </SyntaxHighlighter>
                                 </HighlightBoundary>
                             )}

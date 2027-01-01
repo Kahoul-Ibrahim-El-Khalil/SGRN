@@ -10,39 +10,39 @@ import { ErrorScope } from "@sgrn/types";
 
 export type StorageScope = "personal" | "automated_services" | "users" | "domains";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
+function isRecord(t_value: unknown): t_value is Record<string, unknown> {
+    return typeof t_value === "object" && t_value !== null && !Array.isArray(t_value);
 }
 
-function readApiFailure<T>(value: unknown, fallback: string, defaultScope: ErrorScope = ErrorScope.Unknown): SgrnResult<T> {
-    const payload = isRecord(value) ? value : {};
-    const message = typeof payload.error === "string" && payload.error.trim() ? payload.error : fallback;
+function readApiFailure<T>(t_value: unknown, t_fallback: string, t_default_scope: ErrorScope = ErrorScope.Unknown): SgrnResult<T> {
+    const payload = isRecord(t_value) ? t_value : {};
+    const message = typeof payload.error === "string" && payload.error.trim() ? payload.error : t_fallback;
     const scope =
         typeof payload.scope === "string" && Object.values(ErrorScope).includes(payload.scope as ErrorScope)
             ? (payload.scope as ErrorScope)
-            : defaultScope;
+            : t_default_scope;
     return { error: message, scope };
 }
 
-function isDriveListing(value: unknown): value is DriveListing {
-    if (!isRecord(value)) return false;
+function isDriveListing(t_value: unknown): t_value is DriveListing {
+    if (!isRecord(t_value)) return false;
 
     return (
-        typeof value.path === "string" &&
-        Array.isArray(value.folders) &&
-        Array.isArray(value.files) &&
-        typeof value.total_items === "number" &&
-        typeof value.total_folders === "number" &&
-        typeof value.total_files === "number" &&
-        typeof value.page === "number" &&
-        typeof value.page_size === "number" &&
-        typeof value.total_pages === "number"
+        typeof t_value.path === "string" &&
+        Array.isArray(t_value.folders) &&
+        Array.isArray(t_value.files) &&
+        typeof t_value.total_items === "number" &&
+        typeof t_value.total_folders === "number" &&
+        typeof t_value.total_files === "number" &&
+        typeof t_value.page === "number" &&
+        typeof t_value.page_size === "number" &&
+        typeof t_value.total_pages === "number"
     );
 }
 
 function relativeUploadName(file: File): string {
-    const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
-    return relativePath?.trim() || file.name;
+    const relative_path = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+    return relative_path?.trim() || file.name;
 }
 
 export interface DriveBatchUploadItemReceipt extends DriveUploadReceipt {
@@ -57,11 +57,11 @@ export interface DriveBatchUploadReceipt {
     results: DriveBatchUploadItemReceipt[];
 }
 
-function decodeBatchUploadReceipt(value: unknown): DriveBatchUploadReceipt | null {
-    if (!isRecord(value)) return null;
-    const successCount = value.success_count;
-    const failCount = value.fail_count;
-    const rawResults = value.results;
+function decodeBatchUploadReceipt(t_value: unknown): DriveBatchUploadReceipt | null {
+    if (!isRecord(t_value)) return null;
+    const successCount = t_value.success_count;
+    const failCount = t_value.fail_count;
+    const raw_results = t_value.results;
     if (
         typeof successCount !== "number" ||
         !Number.isSafeInteger(successCount) ||
@@ -69,22 +69,22 @@ function decodeBatchUploadReceipt(value: unknown): DriveBatchUploadReceipt | nul
         typeof failCount !== "number" ||
         !Number.isSafeInteger(failCount) ||
         failCount < 0 ||
-        !Array.isArray(rawResults) ||
-        !rawResults.every(isRecord)
+        !Array.isArray(raw_results) ||
+        !raw_results.every(isRecord)
     )
         return null;
 
-    const results = rawResults.map((item) => ({
-        ...(typeof item.success === "boolean" ? { success: item.success } : {}),
-        ...(typeof item.error === "string" ? { error: item.error } : {}),
-        ...(typeof item.upload_mode === "string" ? { upload_mode: item.upload_mode } : {}),
-        ...(typeof item.part_count === "number" || item.part_count === null ? { part_count: item.part_count as number | null } : {}),
-        ...(typeof item.part_size_bytes === "number" || item.part_size_bytes === null
-            ? { part_size_bytes: item.part_size_bytes as number | null }
+    const results = raw_results.map((t_item) => ({
+        ...(typeof t_item.success === "boolean" ? { success: t_item.success } : {}),
+        ...(typeof t_item.error === "string" ? { error: t_item.error } : {}),
+        ...(typeof t_item.upload_mode === "string" ? { upload_mode: t_item.upload_mode } : {}),
+        ...(typeof t_item.part_count === "number" || t_item.part_count === null ? { part_count: t_item.part_count as number | null } : {}),
+        ...(typeof t_item.part_size_bytes === "number" || t_item.part_size_bytes === null
+            ? { part_size_bytes: t_item.part_size_bytes as number | null }
             : {}),
-        ...(typeof item.file_id === "number" ? { file_id: item.file_id } : {}),
-        ...(typeof item.object_id === "number" ? { object_id: item.object_id } : {}),
-        ...(typeof item.key === "string" ? { key: item.key } : {}),
+        ...(typeof t_item.file_id === "number" ? { file_id: t_item.file_id } : {}),
+        ...(typeof t_item.object_id === "number" ? { object_id: t_item.object_id } : {}),
+        ...(typeof t_item.key === "string" ? { key: t_item.key } : {}),
     }));
 
     return { success_count: successCount, fail_count: failCount, results };
@@ -166,24 +166,24 @@ export async function downloadDriveFile(
         const match = disposition.match(/filename="([^"]+)"/);
         const download_name = match?.[1] ?? t_file_name;
 
-        const contentLengthHeader = res.headers.get("Content-Length");
-        const totalBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0;
+        const content_length_header = res.headers.get("Content-Length");
+        const total_bytes = content_length_header ? parseInt(content_length_header, 10) : 0;
 
         let blob: Blob;
 
         if (res.body && typeof res.body.getReader === "function") {
             const reader = res.body.getReader();
             const chunks: BlobPart[] = [];
-            let receivedBytes = 0;
+            let received_bytes = 0;
 
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
                 if (value) {
                     chunks.push(value);
-                    receivedBytes += value.length;
+                    received_bytes += value.length;
                     if (onProgress) {
-                        onProgress(receivedBytes, totalBytes);
+                        onProgress(received_bytes, total_bytes);
                     }
                 }
             }
@@ -270,9 +270,9 @@ export function describeStorageTrace(t_upload_mode?: string, t_part_count?: numb
 
 /** Batch summary suffix: how many results went multipart + total parts. */
 export function summarizeBatchTrace(t_results: readonly DriveBatchUploadItemReceipt[]): string {
-    const multi = t_results.filter((r) => r?.upload_mode === "multipart");
+    const multi = t_results.filter((t_r) => t_r?.upload_mode === "multipart");
     if (multi.length === 0) return "";
-    const parts = multi.reduce((n, r) => n + (typeof r?.part_count === "number" ? r.part_count : 0), 0);
+    const parts = multi.reduce((t_n, t_r) => t_n + (typeof t_r?.part_count === "number" ? t_r.part_count : 0), 0);
     return ` · ${multi.length} stored as multipart (${parts} parts)`;
 }
 
@@ -295,13 +295,13 @@ export async function uploadDriveFile(
         // slashes, so we must NOT append it here to avoid double-appending.
         const target_path = t_directory_path || "/";
 
-        return new Promise((resolve) => {
+        return new Promise((t_resolve) => {
             const xhr = new XMLHttpRequest();
             const params = new URLSearchParams({ path: target_path, scope: t_scope });
             xhr.open("POST", `${StorageBackendApiEndpoints.PATH_BASE}?${params.toString()}`);
 
             if (!token) {
-                return resolve({
+                return t_resolve({
                     error: "Unauthorized: Missing Authorization Header",
                     scope: ErrorScope.Authentication,
                 });
@@ -316,9 +316,9 @@ export async function uploadDriveFile(
             const upload_name = encodeURIComponent(raw_name);
             form_data.append("file", t_file, upload_name);
 
-            xhr.upload.onprogress = (event) => {
-                if (event.lengthComputable && t_on_progress) {
-                    t_on_progress(Math.floor((event.loaded / event.total) * 100));
+            xhr.upload.onprogress = (t_event) => {
+                if (t_event.lengthComputable && t_on_progress) {
+                    t_on_progress(Math.floor((t_event.loaded / t_event.total) * 100));
                 }
             };
 
@@ -344,7 +344,7 @@ export async function uploadDriveFile(
                     } catch {
                         // A successful empty receipt is tolerated for legacy datastore builds.
                     }
-                    resolve({ data: receipt });
+                    t_resolve({ data: receipt });
                 } else {
                     let body: unknown = null;
                     try {
@@ -352,13 +352,13 @@ export async function uploadDriveFile(
                     } catch {
                         /* use status fallback */
                     }
-                    resolve(readApiFailure(body, `Upload failed: ${xhr.status}`, ErrorScope.Network));
+                    t_resolve(readApiFailure(body, `Upload failed: ${xhr.status}`, ErrorScope.Network));
                 }
             };
 
-            xhr.onerror = () => resolve({ error: "Network error", scope: ErrorScope.Network });
-            xhr.onabort = () => resolve({ error: "Upload aborted", scope: ErrorScope.Network });
-            xhr.ontimeout = () => resolve({ error: "Upload timed out", scope: ErrorScope.Network });
+            xhr.onerror = () => t_resolve({ error: "Network error", scope: ErrorScope.Network });
+            xhr.onabort = () => t_resolve({ error: "Upload aborted", scope: ErrorScope.Network });
+            xhr.ontimeout = () => t_resolve({ error: "Upload timed out", scope: ErrorScope.Network });
             xhr.send(form_data);
         });
     } catch (e) {
@@ -411,7 +411,7 @@ export async function uploadDriveFilesBatch(
 
         let success_count = 0;
         let fail_count = 0;
-        const resultsByChunk: DriveBatchUploadItemReceipt[][] = [];
+        const results_by_chunk: DriveBatchUploadItemReceipt[][] = [];
         let completed_files = 0;
 
         // Split files into chunks based on size
@@ -434,22 +434,22 @@ export async function uploadDriveFilesBatch(
         }
 
         // Helper to upload a single chunk
-        const uploadChunk = async (chunk: File[], chunkIndex: number): Promise<void> => {
-            return new Promise<void>((resolve) => {
+        const uploadChunk = async (t_chunk: File[], t_chunk_index: number): Promise<void> => {
+            return new Promise<void>((t_resolve) => {
                 const xhr = new XMLHttpRequest();
                 const params = new URLSearchParams({ path: encoded_path, scope: t_scope });
                 xhr.open("POST", `${StorageBackendApiEndpoints.PATH_BASE}?${params.toString()}`);
                 xhr.setRequestHeader("Authorization", `Bearer ${token}`);
 
                 const form_data = new FormData();
-                for (const file of chunk) {
+                for (const file of t_chunk) {
                     const raw_name = relativeUploadName(file);
                     const name = encodeURIComponent(raw_name);
                     form_data.append("files", file, name);
                 }
 
                 xhr.onload = () => {
-                    completed_files += chunk.length;
+                    completed_files += t_chunk.length;
                     if (t_on_progress) {
                         t_on_progress(Math.floor((completed_files / total_files) * 100));
                     }
@@ -464,18 +464,21 @@ export async function uploadDriveFilesBatch(
                         const receipt = decodeBatchUploadReceipt(parsed);
                         if (
                             receipt &&
-                            receipt.results.length === chunk.length &&
-                            receipt.success_count + receipt.fail_count === chunk.length
+                            receipt.results.length === t_chunk.length &&
+                            receipt.success_count + receipt.fail_count === t_chunk.length
                         ) {
                             success_count += receipt.success_count;
                             fail_count += receipt.fail_count;
-                            resultsByChunk[chunkIndex] = receipt.results;
+                            results_by_chunk[t_chunk_index] = receipt.results;
                         } else {
-                            fail_count += chunk.length;
-                            resultsByChunk[chunkIndex] = chunk.map(() => ({ success: false, error: "Invalid batch upload response" }));
+                            fail_count += t_chunk.length;
+                            results_by_chunk[t_chunk_index] = t_chunk.map(() => ({
+                                success: false,
+                                error: "Invalid batch upload response",
+                            }));
                         }
                     } else {
-                        fail_count += chunk.length;
+                        fail_count += t_chunk.length;
                         let body: unknown = null;
                         try {
                             body = JSON.parse(xhr.responseText) as unknown;
@@ -483,17 +486,17 @@ export async function uploadDriveFilesBatch(
                             /* status fallback */
                         }
                         const failure = readApiFailure<never>(body, `Batch request failed: ${xhr.status}`, ErrorScope.Network);
-                        resultsByChunk[chunkIndex] = chunk.map(() => ({ success: false, error: failure.error }));
+                        results_by_chunk[t_chunk_index] = t_chunk.map(() => ({ success: false, error: failure.error }));
                     }
-                    resolve();
+                    t_resolve();
                 };
 
-                const failChunk = (message: string) => {
-                    completed_files += chunk.length;
-                    fail_count += chunk.length;
-                    resultsByChunk[chunkIndex] = chunk.map(() => ({ success: false, error: message }));
+                const failChunk = (t_message: string) => {
+                    completed_files += t_chunk.length;
+                    fail_count += t_chunk.length;
+                    results_by_chunk[t_chunk_index] = t_chunk.map(() => ({ success: false, error: t_message }));
                     if (t_on_progress) t_on_progress(Math.floor((completed_files / total_files) * 100));
-                    resolve();
+                    t_resolve();
                 };
                 xhr.onerror = () => failChunk("Network error");
                 xhr.onabort = () => failChunk("Upload aborted");
@@ -507,16 +510,16 @@ export async function uploadDriveFilesBatch(
         let current_chunk_idx = 0;
         const executeNext = async (): Promise<void> => {
             if (current_chunk_idx >= chunks.length) return;
-            const chunkIndex = current_chunk_idx++;
-            const chunk = chunks[chunkIndex];
-            await uploadChunk(chunk, chunkIndex);
+            const chunk_index = current_chunk_idx++;
+            const chunk = chunks[chunk_index];
+            await uploadChunk(chunk, chunk_index);
             return executeNext();
         };
 
         const workers = Array.from({ length: Math.min(CONCURRENT_UPLOADS, chunks.length) }, () => executeNext());
         await Promise.all(workers);
 
-        return { data: { success_count, fail_count, results: resultsByChunk.flat() } };
+        return { data: { success_count, fail_count, results: results_by_chunk.flat() } };
     } catch (e) {
         return { error: `Batch upload failed: ${e instanceof Error ? e.message : String(e)}`, scope: ErrorScope.Network };
     }
@@ -631,10 +634,10 @@ export interface DriveBulkActionReceipt {
     total: number;
 }
 
-function decodeBulkActionReceipt(value: unknown): DriveBulkActionReceipt | null {
-    if (!isRecord(value)) return null;
-    const successCount = value.success_count;
-    const total = value.total;
+function decodeBulkActionReceipt(t_value: unknown): DriveBulkActionReceipt | null {
+    if (!isRecord(t_value)) return null;
+    const successCount = t_value.success_count;
+    const total = t_value.total;
     if (
         typeof successCount !== "number" ||
         !Number.isSafeInteger(successCount) ||
@@ -651,9 +654,9 @@ function decodeBulkActionReceipt(value: unknown): DriveBulkActionReceipt | null 
  * Performs a bulk action (move or delete) on multiple items.
  */
 export async function bulkAction(
-    action: "move" | "delete",
-    items: { id: number | string; type: "file" | "folder" }[],
-    targetParentId?: number | null,
+    t_action: "move" | "delete",
+    t_items: { id: number | string; type: "file" | "folder" }[],
+    t_target_parent_id?: number | null,
     t_scope: StorageScope = "personal",
 ): Promise<SgrnResult<DriveBulkActionReceipt>> {
     try {
@@ -661,15 +664,15 @@ export async function bulkAction(
         const res = await authenticatedFetch(`${StorageBackendApiEndpoints.DRIVE_BULK}?${params.toString()}`, {
             method: "POST",
             ...jsonBody<BulkActionRequest>({
-                action,
-                items,
-                target_parent_id: targetParentId,
+                action: t_action,
+                items: t_items,
+                target_parent_id: t_target_parent_id,
             }),
         });
 
         const data = await readBody<unknown>(res, {});
         if (!res.ok) {
-            return readApiFailure(data, `Failed to perform bulk ${action}: ${res.status}`);
+            return readApiFailure(data, `Failed to perform bulk ${t_action}: ${res.status}`);
         }
 
         const receipt = decodeBulkActionReceipt(data);

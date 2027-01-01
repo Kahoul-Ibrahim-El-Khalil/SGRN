@@ -37,13 +37,13 @@ const KIND_LABEL: Record<QuotaKind, string> = {
 };
 
 export function QuotasPanel() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const [kind, setKind] = useState<QuotaKind>("user");
     const [search, setSearch] = useState("");
     const [rows, setRows] = useState<QuotaRow[]>([]);
     const [loading, setLoading] = useState(false);
     const [drafts, setDrafts] = useState<Record<string, QuotaDraft>>({});
-    const [savingKey, setSavingKey] = useState<string | null>(null);
+    const [saving_key, setSavingKey] = useState<string | null>(null);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -56,11 +56,11 @@ export function QuotasPanel() {
             setRows(result.data.rows);
         } catch (error) {
             console.error("Failed to fetch quotas:", error);
-            showEvent("error", "Unable to load quota ledger");
+            show_event("error", "Unable to load quota ledger");
         } finally {
             setLoading(false);
         }
-    }, [kind, search, showEvent]);
+    }, [kind, search, show_event]);
 
     const draftFor = (t_row: QuotaRow): QuotaDraft => {
         const key = draftKey(t_row, kind);
@@ -86,7 +86,7 @@ export function QuotasPanel() {
 
     const setDraft = (t_row: QuotaRow, t_patch: Partial<QuotaDraft>) => {
         const key = draftKey(t_row, kind);
-        setDrafts((d) => ({ ...d, [key]: { ...draftFor(t_row), ...t_patch } }));
+        setDrafts((t_d) => ({ ...t_d, [key]: { ...draftFor(t_row), ...t_patch } }));
     };
 
     const handleSave = useCallback(
@@ -94,22 +94,22 @@ export function QuotasPanel() {
             const key = draftKey(t_row, kind);
             const draft: QuotaDraft = drafts[key] ?? draftFor(t_row);
             const cols = KIND_COLUMNS[kind];
-            const storageMb = mbToBytes(draft.storageMb);
-            if (!draft.storageUnlimited && storageMb === null) {
-                showEvent("error", "Storage cap must be a non-negative MB value or unlimited");
+            const storage_mb = mbToBytes(draft.storageMb);
+            if (!draft.storageUnlimited && storage_mb === null) {
+                show_event("error", "Storage cap must be a non-negative MB value or unlimited");
                 return;
             }
-            let entriesVal: number | null = null;
+            let entries_val: number | null = null;
             if (!draft.entriesUnlimited) {
                 if (draft.entries.trim() === "" || !Number.isInteger(Number(draft.entries)) || Number(draft.entries) < 0) {
-                    showEvent("error", "Entry cap must be a non-negative integer or unlimited");
+                    show_event("error", "Entry cap must be a non-negative integer or unlimited");
                     return;
                 }
-                entriesVal = Number(draft.entries);
+                entries_val = Number(draft.entries);
             }
 
-            const parseNullableNum = (v: string): number | null => {
-                const trimmed = v.trim();
+            const parseNullableNum = (t_v: string): number | null => {
+                const trimmed = t_v.trim();
                 if (!trimmed) return null;
                 const n = Number(trimmed);
                 return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
@@ -129,8 +129,8 @@ export function QuotasPanel() {
                     rate_limit_rpm?: number | null;
                 } = {
                     kind,
-                    storage_limit_bytes: draft.storageUnlimited ? null : storageMb,
-                    entry_count_limit: draft.entriesUnlimited ? null : entriesVal,
+                    storage_limit_bytes: draft.storageUnlimited ? null : storage_mb,
+                    entry_count_limit: draft.entriesUnlimited ? null : entries_val,
                     max_file_size_mb: cols.maxFile ? parseNullableNum(draft.maxFileMb) : undefined,
                     preferred_chunk_size_mb: cols.chunk ? parseNullableNum(draft.chunkMb) : undefined,
                     rate_limit_upload_rpm: cols.uploadRpm ? parseNullableNum(draft.uploadRpm) : undefined,
@@ -145,20 +145,20 @@ export function QuotasPanel() {
                 if (result.error || !result.data) {
                     throw new Error(result.error || "Quota update failed");
                 }
-                showEvent("success", `Quota updated for ${result.data.label ?? key}`);
-                setDrafts((d) => {
-                    const next = { ...d };
+                show_event("success", `Quota updated for ${result.data.label ?? key}`);
+                setDrafts((t_d) => {
+                    const next = { ...t_d };
                     delete next[key];
                     return next;
                 });
                 await load();
             } catch (error) {
-                showEvent("error", error instanceof Error ? error.message : "Quota update failed");
+                show_event("error", error instanceof Error ? error.message : "Quota update failed");
             } finally {
                 setSavingKey(null);
             }
         },
-        [kind, drafts, load, showEvent],
+        [kind, drafts, load, show_event],
     );
 
     const labelOf = (t_row: QuotaRow) => t_row.email ?? t_row.name ?? `#${t_row.id}`;
@@ -167,7 +167,7 @@ export function QuotasPanel() {
         <div className="query-builder">
             <div className="query-controls">
                 <div className="query-controls-row">
-                    <select className="input-desktop w-64" value={kind} onChange={(e) => setKind(e.target.value as QuotaKind)}>
+                    <select className="input-desktop w-64" value={kind} onChange={(t_e) => setKind(t_e.target.value as QuotaKind)}>
                         <option value="user">USERS</option>
                         <option value="service">SERVICES</option>
                         <option value="organisation">ORGANISATIONS</option>
@@ -183,9 +183,9 @@ export function QuotasPanel() {
                                   : "SEARCH EMAIL / NAME / ORGANISATION"
                         }
                         value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter") load();
+                        onChange={(t_e) => setSearch(t_e.target.value)}
+                        onKeyDown={(t_e) => {
+                            if (t_e.key === "Enter") load();
                         }}
                     />
                     <button className="btn-desktop-primary w-12" onClick={load} disabled={loading}>
@@ -214,23 +214,25 @@ export function QuotasPanel() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {rows.map((r) => {
-                                    const key = draftKey(r, kind);
-                                    const draft = draftFor(r);
+                                {rows.map((t_r) => {
+                                    const key = draftKey(t_r, kind);
+                                    const draft = draftFor(t_r);
                                     const cols = KIND_COLUMNS[kind];
                                     return (
                                         <tr key={key}>
                                             <td>
-                                                <div className="admin-cell-bold">{labelOf(r)}</div>
-                                                {kind === "domain" && r.path && <div className="admin-cell-muted font-mono">{r.path}</div>}
-                                                {kind !== "domain" && r.organisation && (
-                                                    <div className="admin-cell-muted">{r.organisation}</div>
+                                                <div className="admin-cell-bold">{labelOf(t_r)}</div>
+                                                {kind === "domain" && t_r.path && (
+                                                    <div className="admin-cell-muted font-mono">{t_r.path}</div>
+                                                )}
+                                                {kind !== "domain" && t_r.organisation && (
+                                                    <div className="admin-cell-muted">{t_r.organisation}</div>
                                                 )}
                                             </td>
                                             <td>
                                                 <div className="query-controls-row">
                                                     <span className="text-xs text-muted-foreground mr-1">
-                                                        {bytesToMb(r.storage_used_bytes)} /
+                                                        {bytesToMb(t_r.storage_used_bytes)} /
                                                     </span>
                                                     <input
                                                         className="input-desktop w-28"
@@ -240,13 +242,13 @@ export function QuotasPanel() {
                                                         placeholder="∞"
                                                         disabled={draft.storageUnlimited}
                                                         value={draft.storageUnlimited ? "" : draft.storageMb}
-                                                        onChange={(e) => setDraft(r, { storageMb: e.target.value })}
+                                                        onChange={(t_e) => setDraft(t_r, { storageMb: t_e.target.value })}
                                                     />
                                                     <label className="admin-config-check">
                                                         <input
                                                             type="checkbox"
                                                             checked={draft.storageUnlimited}
-                                                            onChange={(e) => setDraft(r, { storageUnlimited: e.target.checked })}
+                                                            onChange={(t_e) => setDraft(t_r, { storageUnlimited: t_e.target.checked })}
                                                         />
                                                         <span>∞</span>
                                                     </label>
@@ -254,7 +256,7 @@ export function QuotasPanel() {
                                             </td>
                                             <td>
                                                 <div className="query-controls-row">
-                                                    <span className="text-xs text-muted-foreground mr-1">{r.entries_used} /</span>
+                                                    <span className="text-xs text-muted-foreground mr-1">{t_r.entries_used} /</span>
                                                     <input
                                                         className="input-desktop w-24"
                                                         type="number"
@@ -263,13 +265,13 @@ export function QuotasPanel() {
                                                         placeholder="∞"
                                                         disabled={draft.entriesUnlimited}
                                                         value={draft.entriesUnlimited ? "" : draft.entries}
-                                                        onChange={(e) => setDraft(r, { entries: e.target.value })}
+                                                        onChange={(t_e) => setDraft(t_r, { entries: t_e.target.value })}
                                                     />
                                                     <label className="admin-config-check">
                                                         <input
                                                             type="checkbox"
                                                             checked={draft.entriesUnlimited}
-                                                            onChange={(e) => setDraft(r, { entriesUnlimited: e.target.checked })}
+                                                            onChange={(t_e) => setDraft(t_r, { entriesUnlimited: t_e.target.checked })}
                                                         />
                                                         <span>∞</span>
                                                     </label>
@@ -283,7 +285,7 @@ export function QuotasPanel() {
                                                         min={1}
                                                         placeholder="SYS"
                                                         value={draft.maxFileMb}
-                                                        onChange={(e) => setDraft(r, { maxFileMb: e.target.value })}
+                                                        onChange={(t_e) => setDraft(t_r, { maxFileMb: t_e.target.value })}
                                                     />
                                                 )}
                                             </td>
@@ -295,7 +297,7 @@ export function QuotasPanel() {
                                                         min={1}
                                                         placeholder="5"
                                                         value={draft.chunkMb}
-                                                        onChange={(e) => setDraft(r, { chunkMb: e.target.value })}
+                                                        onChange={(t_e) => setDraft(t_r, { chunkMb: t_e.target.value })}
                                                     />
                                                 )}
                                             </td>
@@ -307,7 +309,7 @@ export function QuotasPanel() {
                                                         min={1}
                                                         placeholder="10000"
                                                         value={draft.uploadRpm}
-                                                        onChange={(e) => setDraft(r, { uploadRpm: e.target.value })}
+                                                        onChange={(t_e) => setDraft(t_r, { uploadRpm: t_e.target.value })}
                                                     />
                                                 )}
                                             </td>
@@ -319,7 +321,7 @@ export function QuotasPanel() {
                                                         min={1}
                                                         placeholder="SYS"
                                                         value={draft.rateRpm}
-                                                        onChange={(e) => setDraft(r, { rateRpm: e.target.value })}
+                                                        onChange={(t_e) => setDraft(t_r, { rateRpm: t_e.target.value })}
                                                     />
                                                 )}
                                             </td>
@@ -327,10 +329,10 @@ export function QuotasPanel() {
                                                 <div className="admin-actions-right">
                                                     <button
                                                         className="btn-desktop h-7 px-3"
-                                                        onClick={() => handleSave(r)}
-                                                        disabled={savingKey === key}
+                                                        onClick={() => handleSave(t_r)}
+                                                        disabled={saving_key === key}
                                                     >
-                                                        {savingKey === key ? (
+                                                        {saving_key === key ? (
                                                             <Loader2 className="animate-spin" size={14} />
                                                         ) : (
                                                             <Save size={14} />

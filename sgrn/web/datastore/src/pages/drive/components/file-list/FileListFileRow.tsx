@@ -25,63 +25,63 @@ interface FileListFileRowProps {
 }
 
 export function FileListFileRow({
-    file,
-    searchQuery,
-    isSelected,
-    onToggleSelection,
-    onFileClick,
-    onDownloadDecompressed,
-    onPreview,
-    onDelete,
-    onRename,
-    onInfo,
-    onIndexFile,
-    canMove,
-    onDragStart,
-    onDragEnd,
+    file: t_file,
+    searchQuery: t_search_query,
+    isSelected: t_is_selected,
+    onToggleSelection: t_on_toggle_selection,
+    onFileClick: t_on_file_click,
+    onDownloadDecompressed: t_on_download_decompressed,
+    onPreview: t_on_preview,
+    onDelete: t_on_delete,
+    onRename: t_on_rename,
+    onInfo: t_on_info,
+    onIndexFile: t_on_index_file,
+    canMove: t_can_move,
+    onDragStart: t_on_drag_start,
+    onDragEnd: t_on_drag_end,
 }: FileListFileRowProps) {
-    const moveItem = toFileMoveItem(file);
+    const move_item = toFileMoveItem(t_file);
     // Keep the same stable selection key used by the original list implementation.
-    const selected = isSelected({ id: file.id, type: "file" });
+    const selected = t_is_selected({ id: t_file.id, type: "file" });
 
     return (
         <tr
-            draggable={canMove}
-            onDragStart={(event) => onDragStart(event, moveItem)}
-            onDragEnd={onDragEnd}
+            draggable={t_can_move}
+            onDragStart={(t_event) => t_on_drag_start(t_event, move_item)}
+            onDragEnd={t_on_drag_end}
             className={`group cursor-pointer transition-colors ${selected ? "active" : ""}`}
-            onClick={() => onFileClick(file)}
+            onClick={() => t_on_file_click(t_file)}
             tabIndex={0}
             aria-selected={selected}
-            onKeyDown={(event) => {
+            onKeyDown={(t_event) => {
                 // Only react when the row itself is focused, not a nested button.
-                if (event.target !== event.currentTarget) return;
-                if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    onFileClick(file);
+                if (t_event.target !== t_event.currentTarget) return;
+                if (t_event.key === "Enter" || t_event.key === " ") {
+                    t_event.preventDefault();
+                    t_on_file_click(t_file);
                 }
             }}
         >
-            <td className="text-center" onClick={(event) => event.stopPropagation()}>
+            <td className="text-center" onClick={(t_event) => t_event.stopPropagation()}>
                 <input
                     type="checkbox"
                     checked={selected}
                     className="checkbox-industrial"
-                    aria-label={`Select file ${file.name}`}
-                    onChange={() => onToggleSelection(moveItem)}
-                    onClick={(event) => event.stopPropagation()}
+                    aria-label={`Select file ${t_file.name}`}
+                    onChange={() => t_on_toggle_selection(move_item)}
+                    onClick={(t_event) => t_event.stopPropagation()}
                 />
             </td>
             <td>
-                <DriveFileIcon extension={file.extension} variant="list" />
+                <DriveFileIcon extension={t_file.extension} variant="list" />
             </td>
             <td className="font-bold whitespace-nowrap">
                 <div className="flex items-center gap-2">
-                    <Highlight text={file.name} query={searchQuery} />
-                    {file.is_encrypted && (
+                    <Highlight text={t_file.name} query={t_search_query} />
+                    {t_file.is_encrypted && (
                         <span
                             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-semibold bg-amber-500/10 text-amber-500 border border-amber-500/20"
-                            title={`Encrypted at rest (Key: ${file.key_id || "AES-256-GCM"})`}
+                            title={`Encrypted at rest (Key: ${t_file.key_id || "AES-256-GCM"})`}
                         >
                             <Lock size={10} className="stroke-[2.5]" />
                             <span>ENC</span>
@@ -89,19 +89,19 @@ export function FileListFileRow({
                     )}
                 </div>
             </td>
-            <td className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">{file.extension || "DATA"}</td>
-            <td className="font-mono text-[10px] text-muted-foreground">{formatFileSize(file.size)}</td>
-            <td className="text-[10px] font-mono text-muted-foreground uppercase tracking-tighter">{formatDate(file.created_at)}</td>
+            <td className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">{t_file.extension || "DATA"}</td>
+            <td className="font-mono text-[10px] text-muted-foreground">{formatFileSize(t_file.size)}</td>
+            <td className="text-[10px] font-mono text-muted-foreground uppercase tracking-tighter">{formatDate(t_file.created_at)}</td>
             <td>
                 <FileListFileActions
-                    file={file}
-                    onFileClick={onFileClick}
-                    onDownloadDecompressed={onDownloadDecompressed}
-                    onPreview={onPreview}
-                    onDelete={onDelete}
-                    onRename={onRename}
-                    onInfo={onInfo}
-                    onIndexFile={onIndexFile}
+                    file={t_file}
+                    onFileClick={t_on_file_click}
+                    onDownloadDecompressed={t_on_download_decompressed}
+                    onPreview={t_on_preview}
+                    onDelete={t_on_delete}
+                    onRename={t_on_rename}
+                    onInfo={t_on_info}
+                    onIndexFile={t_on_index_file}
                 />
             </td>
         </tr>

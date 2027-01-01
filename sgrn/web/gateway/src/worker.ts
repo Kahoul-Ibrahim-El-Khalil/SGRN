@@ -8,41 +8,41 @@ import {
   type WorkerMessage,
 } from "@sgrn/gateway";
 
-let validKeys: Set<string> | null = null;
+let valid_keys: Set<string> | null = null;
 let client: GatewayClient | null = null;
-const updateBuffer: Map<string, { value: unknown; ts: number }> = new Map();
+const update_buffer: Map<string, { value: unknown; ts: number }> = new Map();
 let FLUSH_INTERVAL = 32; // ~30 Hz flush rate for UI smoothness
-let flushTimer: ReturnType<typeof setTimeout> | null = null;
-const activeSubscriptions = new Set<string>();
+let flush_timer: ReturnType<typeof setTimeout> | null = null;
+const active_subscriptions = new Set<string>();
 
 // ── Dictionary-mode state ─────────────────────────────────────────────────
-let dictionaryMode = false;
-let idToPath = new Map<number, string>();
+let dictionary_mode = false;
+let id_to_path = new Map<number, string>();
 
 /** Convert a dotted PLC path (ReactorCore.rods.position_pct) to the
  *  registry key format (ReactorCore-rods/position_pct). */
-function toRegistryKey(path: string): string {
-  const dotIdx = path.indexOf(".");
-  if (dotIdx < 0) return path;
-  const db = path.substring(0, dotIdx);
-  const field = path.substring(dotIdx + 1).replace(/\./g, "/");
+function toRegistryKey(t_path: string): string {
+  const dot_idx = t_path.indexOf(".");
+  if (dot_idx < 0) return t_path;
+  const db = t_path.substring(0, dot_idx);
+  const field = t_path.substring(dot_idx + 1).replace(/\./g, "/");
   return `${db}-${field}`;
 }
 
 /** Convert a dotted PLC path to slash-separated format for subscription matching. */
-function toSlashPath(path: string): string {
-  return path.replace(/\./g, "/");
+function toSlashPath(t_path: string): string {
+  return t_path.replace(/\./g, "/");
 }
 
 /** Checks if a given db or db/path is covered by any active subscription. */
-function isSubscribed(db: string, path: string): boolean {
-  if (activeSubscriptions.size === 0) return false;
+function isSubscribed(t_db: string, t_path: string): boolean {
+  if (active_subscriptions.size === 0) return false;
 
-  const fullPath = path ? `${db}/${path}` : db;
-  if (activeSubscriptions.has(fullPath)) return true;
+  const full_path = t_path ? `${t_db}/${t_path}` : t_db;
+  if (active_subscriptions.has(full_path)) return true;
 
-  for (const sub of activeSubscriptions) {
-    if (fullPath.startsWith(sub + "/") || sub === db) {
+  for (const sub of active_subscriptions) {
+    if (full_path.startsWith(sub + "/") || sub === t_db) {
       return true;
     }
   }
@@ -51,138 +51,143 @@ function isSubscribed(db: string, path: string): boolean {
 
 /** Recursively flattens nested telemetry objects into a flat key-value map. */
 function flattenTelemetry(
-  db: string,
-  path: string,
-  value: unknown,
-  ts: number,
+  t_db: string,
+  t_path: string,
+  t_value: unknown,
+  t_ts: number,
 ): void {
-  const fullKey = `${db}-${path}`;
-  if (value === null || value === undefined) {
-    if (!isSubscribed(db, path)) return;
-    if (path !== "" && validKeys && !validKeys.has(fullKey)) return;
-    updateBuffer.set(fullKey, { value: null, ts });
+  const full_key = `${t_db}-${t_path}`;
+  if (t_value === null || t_value === undefined) {
+    if (!isSubscribed(t_db, t_path)) return;
+    if (t_path !== "" && valid_keys && !valid_keys.has(full_key)) return;
+    update_buffer.set(full_key, { value: null, ts: t_ts });
     return;
   }
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      const subPath = path ? `${path}/[${i}]` : `[${i}]`;
-      flattenTelemetry(db, subPath, value[i], ts);
+  if (Array.isArray(t_value)) {
+    for (let i = 0; i < t_value.length; i++) {
+      const sub_path = t_path ? `${t_path}/[${i}]` : `[${i}]`;
+      flattenTelemetry(t_db, sub_path, t_value[i], t_ts);
     }
-  } else if (typeof value === "object") {
-    for (const k in value as Record<string, unknown>) {
-      const subPath = path ? `${path}/${k}` : k;
-      flattenTelemetry(db, subPath, (value as Record<string, unknown>)[k], ts);
+  } else if (typeof t_value === "object") {
+    for (const k in t_value as Record<string, unknown>) {
+      const sub_path = t_path ? `${t_path}/${k}` : k;
+      flattenTelemetry(
+        t_db,
+        sub_path,
+        (t_value as Record<string, unknown>)[k],
+        t_ts,
+      );
     }
   } else {
-    if (!isSubscribed(db, path)) return;
-    if (path !== "" && validKeys && !validKeys.has(fullKey)) return;
-    updateBuffer.set(fullKey, { value, ts });
+    if (!isSubscribed(t_db, t_path)) return;
+    if (t_path !== "" && valid_keys && !valid_keys.has(full_key)) return;
+    update_buffer.set(full_key, { value: t_value, ts: t_ts });
   }
 }
 
 function flush(): void {
-  if (updateBuffer.size === 0) return;
+  if (update_buffer.size === 0) return;
 
   const updates: Record<string, { value: unknown; ts: number }> = {};
-  updateBuffer.forEach((v, k) => {
-    updates[k] = v;
+  update_buffer.forEach((t_v, t_k) => {
+    updates[t_k] = t_v;
   });
 
   const msg: WorkerMessage = { type: "batch", updates };
   self.postMessage(msg);
-  updateBuffer.clear();
+  update_buffer.clear();
 }
 
 (self as unknown as Worker).onmessage = function (
-  e: MessageEvent<WorkerCommand>,
+  t_e: MessageEvent<WorkerCommand>,
 ): void {
   // Reject cross-origin messages; dedicated worker messages have empty origin.
-  if (e.origin && e.origin !== self.location.origin) {
+  if (t_e.origin && t_e.origin !== self.location.origin) {
     return;
   }
-  const { command, args } = e.data;
+  const { command, args } = t_e.data;
 
   if (command === "connect") {
-    let parsedUrl: URL;
+    let parsed_url: URL;
     try {
-      parsedUrl = new URL(args.url, self.location.href);
+      parsed_url = new URL(args.url, self.location.href);
     } catch {
       return;
     }
     if (
-      (parsedUrl.protocol !== "ws:" && parsedUrl.protocol !== "wss:") ||
-      parsedUrl.host !== self.location.host
+      (parsed_url.protocol !== "ws:" && parsed_url.protocol !== "wss:") ||
+      parsed_url.host !== self.location.host
     ) {
       return;
     }
-    client = new GatewayClient(parsedUrl.toString());
-    validKeys = null;
-    dictionaryMode = false;
-    idToPath.clear();
+    client = new GatewayClient(parsed_url.toString());
+    valid_keys = null;
+    dictionary_mode = false;
+    id_to_path.clear();
 
-    client.onRawMessage((data: unknown) => {
-      const debugMsg: WorkerMessage = {
+    client.onRawMessage((t_data: unknown) => {
+      const debug_msg: WorkerMessage = {
         type: "debug",
         args: {
-          msg: `RAW RX: ${JSON.stringify(data).substring(0, 80)}...`,
+          msg: `RAW RX: ${JSON.stringify(t_data).substring(0, 80)}...`,
           color: "#666",
         },
       };
-      self.postMessage(debugMsg);
+      self.postMessage(debug_msg);
 
-      if (!data || typeof data !== "object") return;
+      if (!t_data || typeof t_data !== "object") return;
       const ts = Date.now();
 
       // Handle dictionary line from the server
       if (
-        "type" in (data as Record<string, unknown>) &&
-        (data as Record<string, unknown>).type === "dictionary"
+        "type" in (t_data as Record<string, unknown>) &&
+        (t_data as Record<string, unknown>).type === "dictionary"
       ) {
-        const dictData = data as {
+        const dict_data = t_data as {
           type: string;
           leaves: { id: number; path: string }[];
         };
-        if (dictData.leaves && Array.isArray(dictData.leaves)) {
-          idToPath.clear();
-          for (const leaf of dictData.leaves) {
-            idToPath.set(leaf.id, leaf.path);
+        if (dict_data.leaves && Array.isArray(dict_data.leaves)) {
+          id_to_path.clear();
+          for (const leaf of dict_data.leaves) {
+            id_to_path.set(leaf.id, leaf.path);
           }
           // Enable dictionary mode on the server
           client?.sendMessage({ command: "setDictionaryMode", enabled: true });
-          dictionaryMode = true;
-          const dictMsg: WorkerMessage = {
+          dictionary_mode = true;
+          const dict_msg: WorkerMessage = {
             type: "debug",
             args: {
-              msg: `Dictionary mode enabled (${idToPath.size} leaves)`,
+              msg: `Dictionary mode enabled (${id_to_path.size} leaves)`,
               color: "var(--accent)",
             },
           };
-          self.postMessage(dictMsg);
+          self.postMessage(dict_msg);
         }
         return;
       }
 
       // Dictionary-mode: flat id-keyed batch from server
-      if (dictionaryMode && idToPath.size > 0) {
-        for (const idStr in data as Record<string, unknown>) {
-          const id = Number(idStr);
+      if (dictionary_mode && id_to_path.size > 0) {
+        for (const id_str in t_data as Record<string, unknown>) {
+          const id = Number(id_str);
           if (isNaN(id)) continue;
 
-          const path = idToPath.get(id);
+          const path = id_to_path.get(id);
           if (!path) continue;
 
           // Convert dotted path to registry key format: ReactorCore-rods/position_pct
-          const fullKey = toRegistryKey(path);
-          const slashPath = toSlashPath(path);
-          const dotIdx = path.indexOf(".");
-          const db = dotIdx > 0 ? path.substring(0, dotIdx) : path;
+          const full_key = toRegistryKey(path);
+          const slash_path = toSlashPath(path);
+          const dot_idx = path.indexOf(".");
+          const db = dot_idx > 0 ? path.substring(0, dot_idx) : path;
 
-          if (!isSubscribed(db, slashPath)) continue;
-          if (validKeys && !validKeys.has(fullKey)) continue;
+          if (!isSubscribed(db, slash_path)) continue;
+          if (valid_keys && !valid_keys.has(full_key)) continue;
 
-          const entry = (data as Record<string, unknown>)[idStr];
+          const entry = (t_data as Record<string, unknown>)[id_str];
           let value: unknown;
-          let entryTs = ts;
+          let entry_ts = ts;
           if (
             entry &&
             typeof entry === "object" &&
@@ -190,7 +195,7 @@ function flush(): void {
             "value" in (entry as Record<string, unknown>)
           ) {
             value = (entry as { value: unknown }).value;
-            entryTs = (entry as { ts: number }).ts || ts;
+            entry_ts = (entry as { ts: number }).ts || ts;
           } else {
             value = entry;
           }
@@ -201,62 +206,62 @@ function flush(): void {
             // NOTE: this assumes the value array covers elements [0..N) of
             // the array field that owns the leaf (server-side contract).
             for (let i = 0; i < value.length; i++) {
-              const parts = fullKey.split("/");
+              const parts = full_key.split("/");
               const leaf = parts.pop() as string;
-              const elemKey = [...parts, `[${i}]`, leaf].join("/");
-              if (validKeys && !validKeys.has(elemKey)) continue;
-              updateBuffer.set(elemKey, { value: value[i], ts: entryTs });
+              const elem_key = [...parts, `[${i}]`, leaf].join("/");
+              if (valid_keys && !valid_keys.has(elem_key)) continue;
+              update_buffer.set(elem_key, { value: value[i], ts: entry_ts });
             }
           } else {
-            updateBuffer.set(fullKey, { value, ts: entryTs });
+            update_buffer.set(full_key, { value, ts: entry_ts });
           }
         }
       } else {
         // Legacy mode: nested DB-object map
-        for (const dbName in data as Record<string, unknown>) {
-          const dbData = (data as Record<string, unknown>)[dbName];
-          if (typeof dbData !== "object" || dbData === null) continue;
-          flattenTelemetry(dbName, "", dbData, ts);
+        for (const db_name in t_data as Record<string, unknown>) {
+          const db_data = (t_data as Record<string, unknown>)[db_name];
+          if (typeof db_data !== "object" || db_data === null) continue;
+          flattenTelemetry(db_name, "", db_data, ts);
         }
       }
 
-      if (flushTimer !== null) clearTimeout(flushTimer);
-      flushTimer = setTimeout(flush, FLUSH_INTERVAL);
+      if (flush_timer !== null) clearTimeout(flush_timer);
+      flush_timer = setTimeout(flush, FLUSH_INTERVAL);
     });
 
-    client.onStatusChange((status: string) => {
-      if (status === "CONNECTED") {
-        dictionaryMode = false;
-        idToPath.clear();
+    client.onStatusChange((t_status: string) => {
+      if (t_status === "CONNECTED") {
+        dictionary_mode = false;
+        id_to_path.clear();
       }
-      const msg: WorkerMessage = { type: "status", status };
+      const msg: WorkerMessage = { type: "status", status: t_status };
       self.postMessage(msg);
     });
 
     client.connect();
 
-    const connectMsg: WorkerMessage = {
+    const connect_msg: WorkerMessage = {
       type: "debug",
       args: { msg: `Worker connecting to ${url}`, color: "var(--accent)" },
     };
-    self.postMessage(connectMsg);
+    self.postMessage(connect_msg);
   } else if (command === "subscribe") {
     const path = String(args.path);
-    activeSubscriptions.add(path);
-    const debugMsg: WorkerMessage = {
+    active_subscriptions.add(path);
+    const debug_msg: WorkerMessage = {
       type: "debug",
       args: { msg: `Subscribing to ${path}`, color: "#fff" },
     };
-    self.postMessage(debugMsg);
+    self.postMessage(debug_msg);
     client?.subscribe(path);
   } else if (command === "unsubscribe") {
     const path = String(args.path);
-    activeSubscriptions.delete(path);
+    active_subscriptions.delete(path);
     client?.unsubscribe(path);
   } else if (command === "clear_subscriptions") {
-    activeSubscriptions.clear();
+    active_subscriptions.clear();
     client?.clearSubscriptions();
-    updateBuffer.clear();
+    update_buffer.clear();
   } else if (command === "setFlushInterval") {
     const ms = Math.max(8, Math.min(1000, args.ms));
     FLUSH_INTERVAL = ms;

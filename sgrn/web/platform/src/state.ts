@@ -99,12 +99,12 @@ export type PlatformAction<TTheme extends string = string> =
   | { type: "logs/clear" };
 
 export function createInitialPlatformState<TTheme extends string>(
-  theme: TTheme,
-  token: string,
+  t_theme: TTheme,
+  t_token: string,
 ): PlatformState<TTheme> {
   return {
-    theme,
-    auth: { token, email: "", password: "", busy: false, error: "" },
+    theme: t_theme,
+    auth: { token: t_token, email: "", password: "", busy: false, error: "" },
     status: { health: null, capabilities: null, action: "", llmModel: "" },
     gateway: { admin: null, config: "", schema: "" },
     logs: { service: "", content: "" },
@@ -112,29 +112,29 @@ export function createInitialPlatformState<TTheme extends string>(
 }
 
 export function platformReducer<TTheme extends string>(
-  state: PlatformState<TTheme>,
-  action: PlatformAction<TTheme>,
+  t_state: PlatformState<TTheme>,
+  t_action: PlatformAction<TTheme>,
 ): PlatformState<TTheme> {
-  switch (action.type) {
+  switch (t_action.type) {
     case "theme/set":
-      return { ...state, theme: action.theme };
+      return { ...t_state, theme: t_action.theme };
 
     case "auth/field":
       return {
-        ...state,
-        auth: { ...state.auth, [action.field]: action.value },
+        ...t_state,
+        auth: { ...t_state.auth, [t_action.field]: t_action.value },
       };
     case "auth/start":
       return {
-        ...state,
-        auth: { ...state.auth, busy: true, error: "" },
+        ...t_state,
+        auth: { ...t_state.auth, busy: true, error: "" },
       };
     case "auth/signIn":
       return {
-        ...state,
+        ...t_state,
         auth: {
-          ...state.auth,
-          token: action.token,
+          ...t_state.auth,
+          token: t_action.token,
           password: "",
           busy: false,
           error: "",
@@ -142,55 +142,70 @@ export function platformReducer<TTheme extends string>(
       };
     case "auth/signOut":
       return {
-        ...state,
-        auth: { ...state.auth, token: "", busy: false, error: "" },
+        ...t_state,
+        auth: { ...t_state.auth, token: "", busy: false, error: "" },
       };
     case "auth/error":
       return {
-        ...state,
-        auth: { ...state.auth, busy: false, error: action.error },
+        ...t_state,
+        auth: { ...t_state.auth, busy: false, error: t_action.error },
       };
 
     case "status/loaded":
       return {
-        ...state,
-        auth: { ...state.auth, error: "" },
+        ...t_state,
+        auth: { ...t_state.auth, error: "" },
         status: {
-          ...state.status,
-          health: action.health,
-          capabilities: action.capabilities ?? state.status.capabilities,
-          llmModel: state.status.llmModel || action.health.llm?.model || "",
+          ...t_state.status,
+          health: t_action.health,
+          capabilities: t_action.capabilities ?? t_state.status.capabilities,
+          llmModel: t_state.status.llmModel || t_action.health.llm?.model || "",
         },
-        gateway: action.gateway
-          ? { ...state.gateway, admin: action.gateway }
-          : state.gateway,
+        gateway: t_action.gateway
+          ? { ...t_state.gateway, admin: t_action.gateway }
+          : t_state.gateway,
       };
     case "status/action":
-      return { ...state, status: { ...state.status, action: action.message } };
+      return {
+        ...t_state,
+        status: { ...t_state.status, action: t_action.message },
+      };
     case "status/llmModel":
-      return { ...state, status: { ...state.status, llmModel: action.model } };
+      return {
+        ...t_state,
+        status: { ...t_state.status, llmModel: t_action.model },
+      };
 
     case "gateway/files":
       return {
-        ...state,
+        ...t_state,
         gateway: {
-          ...state.gateway,
-          config: action.config,
-          schema: action.schema ?? state.gateway.schema,
+          ...t_state.gateway,
+          config: t_action.config,
+          schema: t_action.schema ?? t_state.gateway.schema,
         },
       };
     case "gateway/config":
-      return { ...state, gateway: { ...state.gateway, config: action.value } };
+      return {
+        ...t_state,
+        gateway: { ...t_state.gateway, config: t_action.value },
+      };
     case "gateway/schema":
-      return { ...state, gateway: { ...state.gateway, schema: action.value } };
+      return {
+        ...t_state,
+        gateway: { ...t_state.gateway, schema: t_action.value },
+      };
 
     case "logs/loaded":
       return {
-        ...state,
-        logs: { service: action.service, content: action.content },
-        status: { ...state.status, action: `Loaded ${action.service} logs` },
+        ...t_state,
+        logs: { service: t_action.service, content: t_action.content },
+        status: {
+          ...t_state.status,
+          action: `Loaded ${t_action.service} logs`,
+        },
       };
     case "logs/clear":
-      return { ...state, logs: { service: "", content: "" } };
+      return { ...t_state, logs: { service: "", content: "" } };
   }
 }

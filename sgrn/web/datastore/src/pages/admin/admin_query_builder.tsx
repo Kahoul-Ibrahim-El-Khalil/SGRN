@@ -18,10 +18,10 @@ const INITIAL_QUERY_BUILDER: QueryBuilderState = {
 };
 
 export function QueryBuilderPanel() {
-    const { showEvent } = useEvent();
-    const [queryBuilder, setQueryBuilder] = useState<QueryBuilderState>(INITIAL_QUERY_BUILDER);
+    const { showEvent: show_event } = useEvent();
+    const [query_builder, setQueryBuilder] = useState<QueryBuilderState>(INITIAL_QUERY_BUILDER);
     const patchQueryBuilder = useCallback(
-        (t_patch: Partial<QueryBuilderState>) => setQueryBuilder((prev) => ({ ...prev, ...t_patch })),
+        (t_patch: Partial<QueryBuilderState>) => setQueryBuilder((t_prev) => ({ ...t_prev, ...t_patch })),
         [],
     );
 
@@ -33,33 +33,33 @@ export function QueryBuilderPanel() {
             // everywhere; `organisations` is served by the query API and
             // `files` by the storage metadata endpoint.
             const endpoint =
-                queryBuilder.table === "organisations"
+                query_builder.table === "organisations"
                     ? `/api/v1/query/organisations`
-                    : queryBuilder.table === "files"
+                    : query_builder.table === "files"
                       ? `/api/v1/storage/files/metadata`
-                      : `/api/v1/${queryBuilder.table}`;
-            const rawParams = queryBuilder.params;
-            const url = rawParams ? `${endpoint}?${rawParams.startsWith("?") ? rawParams.slice(1) : rawParams}` : endpoint;
+                      : `/api/v1/${query_builder.table}`;
+            const raw_params = query_builder.params;
+            const url = raw_params ? `${endpoint}?${raw_params.startsWith("?") ? raw_params.slice(1) : raw_params}` : endpoint;
 
             const response = await authenticatedFetch(url);
             const data = await readBody<{ message?: string }>(response);
             patchQueryBuilder({ result: data });
             if (!response.ok) {
-                showEvent("error", `Query failed: ${data.message || response.statusText}`);
+                show_event("error", `Query failed: ${data.message || response.statusText}`);
             } else {
-                showEvent("success", "Query executed successfully");
+                show_event("success", "Query executed successfully");
             }
         } catch (error) {
             console.error("Query failed:", error);
-            showEvent("error", "Failed to execute query.");
+            show_event("error", "Failed to execute query.");
         } finally {
             patchQueryBuilder({ loading: false });
         }
     };
 
-    const copyToClipboard = (text: string) => {
-        navigator.clipboard.writeText(text);
-        showEvent("success", "Copied to clipboard");
+    const copyToClipboard = (t_text: string) => {
+        navigator.clipboard.writeText(t_text);
+        show_event("success", "Copied to clipboard");
     };
 
     return (
@@ -68,8 +68,8 @@ export function QueryBuilderPanel() {
                 <div className="query-controls-row">
                     <select
                         className="input-desktop w-64"
-                        value={queryBuilder.table}
-                        onChange={(e) => patchQueryBuilder({ table: e.target.value })}
+                        value={query_builder.table}
+                        onChange={(t_e) => patchQueryBuilder({ table: t_e.target.value })}
                     >
                         <option value="automated-services">AUTOMATED SERVICES</option>
                         <option value="users">USER ROSTER</option>
@@ -81,11 +81,11 @@ export function QueryBuilderPanel() {
                     <input
                         className="input-desktop flex-1"
                         placeholder="DATA FILTER (e.g. id=eq.1)"
-                        value={queryBuilder.params}
-                        onChange={(e) => patchQueryBuilder({ params: e.target.value })}
+                        value={query_builder.params}
+                        onChange={(t_e) => patchQueryBuilder({ params: t_e.target.value })}
                     />
-                    <button className="btn-desktop-primary w-12" onClick={executeQuery} disabled={queryBuilder.loading}>
-                        {queryBuilder.loading ? <Loader2 className="animate-spin" size={18} /> : <Play size={18} />}
+                    <button className="btn-desktop-primary w-12" onClick={executeQuery} disabled={query_builder.loading}>
+                        {query_builder.loading ? <Loader2 className="animate-spin" size={18} /> : <Play size={18} />}
                     </button>
                 </div>
             </div>
@@ -96,18 +96,18 @@ export function QueryBuilderPanel() {
                         <Terminal size={14} className="admin-cell-primary" />
                         <span className="explorer-label">DATA PLANE SNAPSHOT</span>
                     </div>
-                    {queryBuilder.result != null && (
+                    {query_builder.result != null && (
                         <button
                             className="btn-desktop h-7 px-3"
-                            onClick={() => copyToClipboard(JSON.stringify(queryBuilder.result, null, 2))}
+                            onClick={() => copyToClipboard(JSON.stringify(query_builder.result, null, 2))}
                         >
                             EXPORT JSON
                         </button>
                     )}
                 </div>
                 <div className="explorer-body">
-                    {queryBuilder.result ? (
-                        <pre>{JSON.stringify(queryBuilder.result, null, 2)}</pre>
+                    {query_builder.result ? (
+                        <pre>{JSON.stringify(query_builder.result, null, 2)}</pre>
                     ) : (
                         <div className="empty-state">Execute a query to inspect industrial data planes.</div>
                     )}

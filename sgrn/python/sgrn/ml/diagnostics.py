@@ -22,26 +22,26 @@ def fitMonitorAndDiagnoser(df_train, df_cal, feature_names: Sequence[str]):
     from sklearn.ensemble import RandomForestClassifier
     from sklearn.preprocessing import StandardScaler
 
-    X = df_train[list(feature_names)].to_numpy(float)
+    x = df_train[list(feature_names)].to_numpy(float)
     faults = df_train["fault"].to_numpy(int)
     normal_mask = faults == 0
     if not normal_mask.any():
         raise ValueError("training data must contain normal samples (fault == 0)")
 
-    scaler = StandardScaler().fit(X[normal_mask])
-    X_scaled = scaler.transform(X)
-    pca = PCA(n_components=0.90, random_state=7).fit(X_scaled[normal_mask])
+    scaler = StandardScaler().fit(x[normal_mask])
+    x_scaled = scaler.transform(x)
+    pca = PCA(n_components=0.90, random_state=7).fit(x_scaled[normal_mask])
 
-    X_cal = scaler.transform(df_cal[list(feature_names)].to_numpy(float))
+    x_cal = scaler.transform(df_cal[list(feature_names)].to_numpy(float))
     reconstruction_error = (
-        (X_cal - pca.inverse_transform(pca.transform(X_cal))) ** 2
+        (x_cal - pca.inverse_transform(pca.transform(x_cal))) ** 2
     ).mean(axis=1)
     threshold = float(np.quantile(reconstruction_error, 0.99))
 
     classifier = RandomForestClassifier(n_estimators=200, random_state=7, n_jobs=-1)
-    classifier.fit(X_scaled, faults)
-    normal_mean = X[normal_mask].mean(axis=0)
-    return scaler, pca, threshold, classifier, X, X_scaled, normal_mean
+    classifier.fit(x_scaled, faults)
+    normal_mean = x[normal_mask].mean(axis=0)
+    return scaler, pca, threshold, classifier, x, x_scaled, normal_mean
 
 
 def explainSample(bundle, x_row, top_k: int = 5) -> list[tuple[str, float]]:

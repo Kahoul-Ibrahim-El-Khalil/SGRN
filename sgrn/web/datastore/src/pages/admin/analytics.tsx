@@ -22,22 +22,22 @@ function StatCell({ t_label, t_value, t_sub }: { t_label: string; t_value: strin
 }
 
 export default function AnalyticsPanel() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
     const [loading, setLoading] = useState(false);
-    const [breakdownKind, setBreakdownKind] = useState<BreakdownKind>("domain");
-    const [breakdownSearch, setBreakdownSearch] = useState("");
-    const [breakdownRows, setBreakdownRows] = useState<BreakdownRow[]>([]);
-    const [loadingBreakdown, setLoadingBreakdown] = useState(false);
+    const [breakdown_kind, setBreakdownKind] = useState<BreakdownKind>("domain");
+    const [breakdown_search, setBreakdownSearch] = useState("");
+    const [breakdown_rows, setBreakdownRows] = useState<BreakdownRow[]>([]);
+    const [loading_breakdown, setLoadingBreakdown] = useState(false);
 
     // Audit State
     const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
-    const [loadingAudit, setLoadingAudit] = useState(false);
-    const [auditActionFilter, setAuditActionFilter] = useState("");
-    const [purgeDays, setPurgeDays] = useState(30);
+    const [loading_audit, setLoadingAudit] = useState(false);
+    const [audit_action_filter, setAuditActionFilter] = useState("");
+    const [purge_days, setPurgeDays] = useState(30);
     const [purging, setPurging] = useState(false);
     const [verifying, setVerifying] = useState(false);
-    const [verifyResult, setVerifyResult] = useState<VerifyAuditLogsResult | null>(null);
+    const [verify_result, setVerifyResult] = useState<VerifyAuditLogsResult | null>(null);
 
     const loadOverview = useCallback(async () => {
         setLoading(true);
@@ -49,63 +49,63 @@ export default function AnalyticsPanel() {
             setOverview(result.data);
         } catch (error) {
             console.error("Failed to fetch analytics:", error);
-            showEvent("error", "Unable to load analytics overview");
+            show_event("error", "Unable to load analytics overview");
         } finally {
             setLoading(false);
         }
-    }, [showEvent]);
+    }, [show_event]);
 
     const loadBreakdown = useCallback(async () => {
         setLoadingBreakdown(true);
         try {
-            const result = await fetchAnalyticsBreakdown(breakdownKind, breakdownSearch);
+            const result = await fetchAnalyticsBreakdown(breakdown_kind, breakdown_search);
             if (result.error || !result.data) {
                 throw new Error(result.error || "Failed to load breakdown");
             }
             setBreakdownRows(result.data.rows);
         } catch (error) {
             console.error("Failed to fetch breakdown:", error);
-            showEvent("error", "Unable to load breakdown");
+            show_event("error", "Unable to load breakdown");
         } finally {
             setLoadingBreakdown(false);
         }
-    }, [breakdownKind, breakdownSearch, showEvent]);
+    }, [breakdown_kind, breakdown_search, show_event]);
 
     const loadAudit = useCallback(async () => {
         setLoadingAudit(true);
         try {
-            const result = await fetchAuditLogs({ action: auditActionFilter, limit: 50 });
+            const result = await fetchAuditLogs({ action: audit_action_filter, limit: 50 });
             if (result.error || !result.data) {
                 throw new Error(result.error || "Failed to load audit logs");
             }
             setAuditLogs(result.data.audit_logs);
         } catch (error) {
             console.error("Failed to fetch audit logs:", error);
-            showEvent("error", "Unable to load audit logs");
+            show_event("error", "Unable to load audit logs");
         } finally {
             setLoadingAudit(false);
         }
-    }, [auditActionFilter, showEvent]);
+    }, [audit_action_filter, show_event]);
 
     const handlePurgeAudit = useCallback(async () => {
         setPurging(true);
         try {
-            const result = await purgeAuditLogs(purgeDays);
+            const result = await purgeAuditLogs(purge_days);
             if (result.error || !result.data) {
                 throw new Error(result.error || "Purge failed");
             }
-            showEvent(
+            show_event(
                 "success",
                 `Purged ${result.data.records_purged} audit records older than ${result.data.older_than_days} days. Logged 'audit.purged' event.`,
             );
             await loadAudit();
         } catch (error) {
             console.error("Audit purge failed:", error);
-            showEvent("error", error instanceof Error ? error.message : "Audit purge failed");
+            show_event("error", error instanceof Error ? error.message : "Audit purge failed");
         } finally {
             setPurging(false);
         }
-    }, [purgeDays, loadAudit, showEvent]);
+    }, [purge_days, loadAudit, show_event]);
 
     const handleVerifyAudit = useCallback(async () => {
         setVerifying(true);
@@ -119,23 +119,23 @@ export default function AnalyticsPanel() {
             }
             setVerifyResult(result.data);
             if (result.data.is_valid) {
-                showEvent(
+                show_event(
                     "success",
                     `Audit chain verified: ${result.data.total_rows} rows, ${result.data.verified_checkpoints} checkpoints intact.`,
                 );
             } else {
-                showEvent(
+                show_event(
                     "error",
                     `AUDIT CHAIN TAMPERED — first break at seq ${result.data.first_broken_seq ?? "?"} (row ${result.data.first_broken_id ?? "?"}): ${result.data.message}`,
                 );
             }
         } catch (error) {
             console.error("Audit verification failed:", error);
-            showEvent("error", error instanceof Error ? error.message : "Audit verification failed");
+            show_event("error", error instanceof Error ? error.message : "Audit verification failed");
         } finally {
             setVerifying(false);
         }
-    }, [showEvent]);
+    }, [show_event]);
 
     useEffect(() => {
         loadOverview();
@@ -143,7 +143,7 @@ export default function AnalyticsPanel() {
         loadAudit();
     }, [loadOverview, loadBreakdown, loadAudit]);
 
-    const maxDayFiles = Math.max(1, ...(overview?.timeseries_30d.map((p) => p.files) ?? [1]));
+    const max_day_files = Math.max(1, ...(overview?.timeseries_30d.map((t_p) => t_p.files) ?? [1]));
 
     return (
         <div className="query-builder">
@@ -187,19 +187,21 @@ export default function AnalyticsPanel() {
                         <div className="roster-card">
                             <div className="roster-title">UPLOADS — LAST 30 DAYS</div>
                             <div className="bar-chart">
-                                {overview.timeseries_30d.map((p) => (
-                                    <div key={p.day} className="bar-row">
-                                        <span className="bar-label">{p.day}</span>
+                                {overview.timeseries_30d.map((t_p) => (
+                                    <div key={t_p.day} className="bar-row">
+                                        <span className="bar-label">{t_p.day}</span>
                                         <div className="bar-track">
                                             <div
                                                 className="bar-fill"
                                                 style={
-                                                    { "--progress": `${Math.round((p.files / maxDayFiles) * 100)}%` } as React.CSSProperties
+                                                    {
+                                                        "--progress": `${Math.round((t_p.files / max_day_files) * 100)}%`,
+                                                    } as React.CSSProperties
                                                 }
                                             />
                                         </div>
                                         <span className="bar-value">
-                                            {p.files} · {formatBytes(p.bytes_virtual)}
+                                            {t_p.files} · {formatBytes(t_p.bytes_virtual)}
                                         </span>
                                     </div>
                                 ))}
@@ -221,11 +223,11 @@ export default function AnalyticsPanel() {
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {overview.top_extensions.map((e) => (
-                                                <tr key={e.extension}>
-                                                    <td className="admin-cell-primary">{e.extension}</td>
-                                                    <td>{e.files}</td>
-                                                    <td>{formatBytes(e.bytes_virtual)}</td>
+                                            {overview.top_extensions.map((t_e) => (
+                                                <tr key={t_e.extension}>
+                                                    <td className="admin-cell-primary">{t_e.extension}</td>
+                                                    <td>{t_e.files}</td>
+                                                    <td>{formatBytes(t_e.bytes_virtual)}</td>
                                                 </tr>
                                             ))}
                                         </tbody>
@@ -246,11 +248,11 @@ export default function AnalyticsPanel() {
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {overview.top_uploaders.map((e) => (
-                                                <tr key={e.actor}>
-                                                    <td className="admin-cell-primary">{e.actor}</td>
-                                                    <td>{e.files}</td>
-                                                    <td>{formatBytes(e.bytes_virtual)}</td>
+                                            {overview.top_uploaders.map((t_e) => (
+                                                <tr key={t_e.actor}>
+                                                    <td className="admin-cell-primary">{t_e.actor}</td>
+                                                    <td>{t_e.files}</td>
+                                                    <td>{formatBytes(t_e.bytes_virtual)}</td>
                                                 </tr>
                                             ))}
                                         </tbody>
@@ -274,12 +276,12 @@ export default function AnalyticsPanel() {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {overview.recent_files.map((f, i) => (
-                                            <tr key={`${f.name}-${i}`}>
-                                                <td className="admin-cell-primary">{f.name}</td>
-                                                <td>{f.actor}</td>
-                                                <td>{formatBytes(f.bytes_virtual)}</td>
-                                                <td className="admin-cell-muted">{f.at}</td>
+                                        {overview.recent_files.map((t_f, t_i) => (
+                                            <tr key={`${t_f.name}-${t_i}`}>
+                                                <td className="admin-cell-primary">{t_f.name}</td>
+                                                <td>{t_f.actor}</td>
+                                                <td>{formatBytes(t_f.bytes_virtual)}</td>
+                                                <td className="admin-cell-muted">{t_f.at}</td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -295,8 +297,8 @@ export default function AnalyticsPanel() {
                 <div className="query-controls-row">
                     <select
                         className="input-desktop w-64"
-                        value={breakdownKind}
-                        onChange={(e) => setBreakdownKind(e.target.value as BreakdownKind)}
+                        value={breakdown_kind}
+                        onChange={(t_e) => setBreakdownKind(t_e.target.value as BreakdownKind)}
                     >
                         <option value="domain">BY DOMAIN</option>
                         <option value="organisation">BY ORGANISATION</option>
@@ -306,37 +308,37 @@ export default function AnalyticsPanel() {
                     <input
                         className="input-desktop flex-1"
                         placeholder="SEARCH SLICE"
-                        value={breakdownSearch}
-                        onChange={(e) => setBreakdownSearch(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter") loadBreakdown();
+                        value={breakdown_search}
+                        onChange={(t_e) => setBreakdownSearch(t_e.target.value)}
+                        onKeyDown={(t_e) => {
+                            if (t_e.key === "Enter") loadBreakdown();
                         }}
                     />
-                    <button className="btn-desktop-primary w-12" onClick={loadBreakdown} disabled={loadingBreakdown}>
-                        {loadingBreakdown ? <Loader2 className="animate-spin" size={18} /> : <Search size={18} />}
+                    <button className="btn-desktop-primary w-12" onClick={loadBreakdown} disabled={loading_breakdown}>
+                        {loading_breakdown ? <Loader2 className="animate-spin" size={18} /> : <Search size={18} />}
                     </button>
                 </div>
-                {breakdownRows.length > 0 && (
+                {breakdown_rows.length > 0 && (
                     <div className="datagrid-wrapper">
                         <table className="datagrid-industrial">
                             <thead>
                                 <tr>
-                                    <th>{breakdownKind.toUpperCase()}</th>
+                                    <th>{breakdown_kind.toUpperCase()}</th>
                                     <th>FILES</th>
                                     <th>BYTES</th>
-                                    <th>{breakdownKind === "domain" || breakdownKind === "organisation" ? "ACTORS" : "CAPS"}</th>
+                                    <th>{breakdown_kind === "domain" || breakdown_kind === "organisation" ? "ACTORS" : "CAPS"}</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {breakdownRows.map((r) => (
-                                    <tr key={r.slice}>
-                                        <td className="admin-cell-primary">{r.slice}</td>
-                                        <td>{r.files}</td>
-                                        <td>{formatBytes(r.bytes_virtual)}</td>
+                                {breakdown_rows.map((t_r) => (
+                                    <tr key={t_r.slice}>
+                                        <td className="admin-cell-primary">{t_r.slice}</td>
+                                        <td>{t_r.files}</td>
+                                        <td>{formatBytes(t_r.bytes_virtual)}</td>
                                         <td>
-                                            {r.actors !== undefined
-                                                ? r.actors
-                                                : `${r.storage_limit_bytes === null ? "∞" : formatBytes(r.storage_limit_bytes ?? 0)} / ${r.entry_count_limit === null ? "∞" : r.entry_count_limit}`}
+                                            {t_r.actors !== undefined
+                                                ? t_r.actors
+                                                : `${t_r.storage_limit_bytes === null ? "∞" : formatBytes(t_r.storage_limit_bytes ?? 0)} / ${t_r.entry_count_limit === null ? "∞" : t_r.entry_count_limit}`}
                                         </td>
                                     </tr>
                                 ))}
@@ -354,23 +356,23 @@ export default function AnalyticsPanel() {
                     <button
                         className="btn-desktop-secondary text-xs px-2 py-1 flex items-center gap-1"
                         onClick={loadAudit}
-                        disabled={loadingAudit}
+                        disabled={loading_audit}
                     >
-                        <RefreshCw size={12} className={loadingAudit ? "animate-spin" : ""} /> REFRESH AUDIT
+                        <RefreshCw size={12} className={loading_audit ? "animate-spin" : ""} /> REFRESH AUDIT
                     </button>
                 </div>
                 <div className="query-controls-row">
                     <input
                         className="input-desktop flex-1"
                         placeholder="FILTER BY ACTION (e.g. auth.login, user.created, audit.purged)"
-                        value={auditActionFilter}
-                        onChange={(e) => setAuditActionFilter(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter") loadAudit();
+                        value={audit_action_filter}
+                        onChange={(t_e) => setAuditActionFilter(t_e.target.value)}
+                        onKeyDown={(t_e) => {
+                            if (t_e.key === "Enter") loadAudit();
                         }}
                     />
-                    <button className="btn-desktop-primary" onClick={loadAudit} disabled={loadingAudit}>
-                        {loadingAudit ? <Loader2 className="animate-spin" size={18} /> : <Search size={18} />}
+                    <button className="btn-desktop-primary" onClick={loadAudit} disabled={loading_audit}>
+                        {loading_audit ? <Loader2 className="animate-spin" size={18} /> : <Search size={18} />}
                         <span>&nbsp;FILTER</span>
                     </button>
                 </div>
@@ -389,35 +391,35 @@ export default function AnalyticsPanel() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {auditLogs.map((log) => (
-                                    <tr key={log.id}>
-                                        <td className="admin-cell-muted admin-cell-small">{log.created_at}</td>
+                                {auditLogs.map((t_log) => (
+                                    <tr key={t_log.id}>
+                                        <td className="admin-cell-muted admin-cell-small">{t_log.created_at}</td>
                                         <td>
                                             <span
-                                                className={`audit-action ${log.action.startsWith("audit.") ? "audit-action--audit" : "audit-action--default"}`}
+                                                className={`audit-action ${t_log.action.startsWith("audit.") ? "audit-action--audit" : "audit-action--default"}`}
                                             >
-                                                {log.action}
+                                                {t_log.action}
                                             </span>
                                         </td>
                                         <td>
-                                            <div className="admin-cell-bold">{log.actor_name}</div>
-                                            <div className="admin-cell-muted admin-cell-smaller">{log.actor_type}</div>
+                                            <div className="admin-cell-bold">{t_log.actor_name}</div>
+                                            <div className="admin-cell-muted admin-cell-smaller">{t_log.actor_type}</div>
                                         </td>
                                         <td>
-                                            {log.target_type ? (
+                                            {t_log.target_type ? (
                                                 <code>
-                                                    {log.target_type}:{log.target_id}
+                                                    {t_log.target_type}:{t_log.target_id}
                                                 </code>
                                             ) : (
                                                 "-"
                                             )}
                                         </td>
-                                        <td className="admin-cell-muted admin-cell-small">{log.ip}</td>
+                                        <td className="admin-cell-muted admin-cell-small">{t_log.ip}</td>
                                         <td>
                                             <span
-                                                className={`status-badge ${log.status === "success" ? "status-badge--success" : "status-badge--error"}`}
+                                                className={`status-badge ${t_log.status === "success" ? "status-badge--success" : "status-badge--error"}`}
                                             >
-                                                {log.status.toUpperCase()}
+                                                {t_log.status.toUpperCase()}
                                             </span>
                                         </td>
                                     </tr>
@@ -444,8 +446,8 @@ export default function AnalyticsPanel() {
                     <input
                         type="number"
                         className="input-desktop w-28"
-                        value={purgeDays}
-                        onChange={(e) => setPurgeDays(Number(e.target.value))}
+                        value={purge_days}
+                        onChange={(t_e) => setPurgeDays(Number(t_e.target.value))}
                         min={1}
                     />
                     <span className="admin-cell-muted">DAYS</span>
@@ -463,16 +465,16 @@ export default function AnalyticsPanel() {
                         <span>&nbsp;EXECUTE AUDIT CLEARANCE</span>
                     </button>
                 </div>
-                {verifyResult && (
+                {verify_result && (
                     <div
-                        className={`query-help admin-verify-result ${verifyResult.is_valid ? "admin-verify-result--valid" : "admin-verify-result--invalid"}`}
+                        className={`query-help admin-verify-result ${verify_result.is_valid ? "admin-verify-result--valid" : "admin-verify-result--invalid"}`}
                     >
-                        {verifyResult.is_valid ? "✔ " : "✘ "}
-                        {verifyResult.is_valid
-                            ? `Chain VERIFIED — ${verifyResult.total_rows} rows, ${verifyResult.verified_checkpoints} checkpoints intact.`
-                            : `Chain TAMPERED — first break at seq ${verifyResult.first_broken_seq ?? "?"} (row ${
-                                  verifyResult.first_broken_id ?? "?"
-                              }). ${verifyResult.message}`}
+                        {verify_result.is_valid ? "✔ " : "✘ "}
+                        {verify_result.is_valid
+                            ? `Chain VERIFIED — ${verify_result.total_rows} rows, ${verify_result.verified_checkpoints} checkpoints intact.`
+                            : `Chain TAMPERED — first break at seq ${verify_result.first_broken_seq ?? "?"} (row ${
+                                  verify_result.first_broken_id ?? "?"
+                              }). ${verify_result.message}`}
                     </div>
                 )}
             </div>

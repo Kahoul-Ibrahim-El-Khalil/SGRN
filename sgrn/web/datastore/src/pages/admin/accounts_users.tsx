@@ -54,14 +54,14 @@ function draftForUser(t_user: UserRecord): UserDraft {
 }
 
 export function UserConfigPanel() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const [users, setUsers] = useState<UserRecord[]>([]);
     const [domains, setDomains] = useState<DomainRecord[]>([]);
     const [search, setSearch] = useState("");
     const [loading, setLoading] = useState(false);
-    const [editingId, setEditingId] = useState<number | null>(null);
+    const [editing_id, setEditingId] = useState<number | null>(null);
     const [drafts, setDrafts] = useState<Record<number, UserDraft>>({});
-    const [savingId, setSavingId] = useState<number | null>(null);
+    const [saving_id, setSavingId] = useState<number | null>(null);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -77,20 +77,20 @@ export function UserConfigPanel() {
                 throw new Error("Unexpected user list format");
             }
             setUsers(data as UserRecord[]);
-            const resDom = await authenticatedFetch("/api/v1/domains");
-            if (resDom.ok) {
-                const domData = await readBody<DomainRecord[]>(resDom);
-                if (Array.isArray(domData)) {
-                    setDomains(domData as DomainRecord[]);
+            const res_dom = await authenticatedFetch("/api/v1/domains");
+            if (res_dom.ok) {
+                const dom_data = await readBody<DomainRecord[]>(res_dom);
+                if (Array.isArray(dom_data)) {
+                    setDomains(dom_data as DomainRecord[]);
                 }
             }
         } catch (err: unknown) {
             console.error("Failed to load users:", err);
-            showEvent("error", errorMessage(err, "Unable to load user roster"));
+            show_event("error", errorMessage(err, "Unable to load user roster"));
         } finally {
             setLoading(false);
         }
-    }, [showEvent]);
+    }, [show_event]);
 
     const loadDomains = useCallback(async () => {
         const res = await authenticatedFetch("/api/v1/domains");
@@ -111,12 +111,12 @@ export function UserConfigPanel() {
     }, [load]);
 
     const startEdit = useCallback((t_user: UserRecord) => {
-        setEditingId((prev) => (prev === t_user.id ? null : t_user.id));
-        setDrafts((prev) => ({ ...prev, [t_user.id]: draftForUser(t_user) }));
+        setEditingId((t_prev) => (t_prev === t_user.id ? null : t_user.id));
+        setDrafts((t_prev) => ({ ...t_prev, [t_user.id]: draftForUser(t_user) }));
     }, []);
 
     const setDraft = useCallback((t_id: number, t_patch: Partial<UserDraft>) => {
-        setDrafts((prev) => ({ ...prev, [t_id]: { ...prev[t_id], ...t_patch } }));
+        setDrafts((t_prev) => ({ ...t_prev, [t_id]: { ...t_prev[t_id], ...t_patch } }));
     }, []);
 
     const handleSave = useCallback(
@@ -126,7 +126,7 @@ export function UserConfigPanel() {
             const first = draft.first_name.trim();
             const family = draft.family_name.trim();
             if (!first || !family) {
-                showEvent("error", "First and family name are required");
+                show_event("error", "First and family name are required");
                 return;
             }
             const phone = draft.phone_number.trim();
@@ -135,16 +135,16 @@ export function UserConfigPanel() {
             // FK with a NULL default). An emptied field therefore means
             // "leave unchanged", and a changed value must be valid.
             if (!phone && (t_user.phone_number || "").trim()) {
-                showEvent("error", "Terminal number cannot be cleared — leave it unchanged or enter a valid one");
+                show_event("error", "Terminal number cannot be cleared — leave it unchanged or enter a valid one");
                 return;
             }
             if (phone && !/^\+?[0-9]{7,15}$/.test(phone)) {
-                showEvent("error", `Terminal number "${phone}" must match +<7..15 digits>`);
+                show_event("error", `Terminal number "${phone}" must match +<7..15 digits>`);
                 return;
             }
-            const oldDomain = t_user.domain ?? "";
-            if (oldDomain && !draft.domain) {
-                showEvent("error", "A user cannot be un-assigned from a domain (only re-assigned) — choose a domain");
+            const old_domain = t_user.domain ?? "";
+            if (old_domain && !draft.domain) {
+                show_event("error", "A user cannot be un-assigned from a domain (only re-assigned) — choose a domain");
                 return;
             }
             setSavingId(t_user.id);
@@ -153,22 +153,22 @@ export function UserConfigPanel() {
                 if (first !== (t_user.first_name ?? "")) body.first_name = first;
                 if (family !== (t_user.family_name ?? "")) body.family_name = family;
                 if (phone !== (t_user.phone_number ?? "")) body.phone_number = phone;
-                if (draft.domain !== oldDomain) body.domain = draft.domain;
+                if (draft.domain !== old_domain) body.domain = draft.domain;
                 // Status is a locked column on the generated CRUD view — it
                 // MUST go through the hand-written admin route (which also
                 // revokes sessions and guards the last org admin), never the
                 // generic PATCH (where it would be a silent no-op).
-                const statusChanged = draft.status !== (t_user.status ?? "");
-                if (statusChanged && draft.status !== UserStatus.ACTIVE && draft.status !== UserStatus.SUSPENDED) {
-                    showEvent("error", "Users cannot be moved back to 'invited' — choose active or suspended");
+                const status_changed = draft.status !== (t_user.status ?? "");
+                if (status_changed && draft.status !== UserStatus.ACTIVE && draft.status !== UserStatus.SUSPENDED) {
+                    show_event("error", "Users cannot be moved back to 'invited' — choose active or suspended");
                     return;
                 }
                 if (draft.can_read_personal !== (t_user.can_read_personal ?? false)) body.can_read_personal = draft.can_read_personal;
                 if (draft.can_write_personal !== (t_user.can_write_personal ?? false)) body.can_write_personal = draft.can_write_personal;
                 if (draft.can_delete_personal !== (t_user.can_delete_personal ?? false))
                     body.can_delete_personal = draft.can_delete_personal;
-                if (Object.keys(body).length === 0 && !statusChanged) {
-                    showEvent("info", "No changes to save");
+                if (Object.keys(body).length === 0 && !status_changed) {
+                    show_event("info", "No changes to save");
                     setSavingId(null);
                     return;
                 }
@@ -182,21 +182,21 @@ export function UserConfigPanel() {
                         throw new Error(err.message || err.error || `Failed to update user (HTTP ${res.status})`);
                     }
                 }
-                if (statusChanged) {
+                if (status_changed) {
                     const sres = await setUserStatus(t_user.id, draft.status as "active" | "suspended");
                     if (sres.error) {
                         throw new Error(sres.error);
                     }
                 }
-                showEvent("success", `User ${first} ${family} updated${statusChanged ? " (sessions revoked if suspended)" : ""}`);
+                show_event("success", `User ${first} ${family} updated${status_changed ? " (sessions revoked if suspended)" : ""}`);
                 await load();
             } catch (err: unknown) {
-                showEvent("error", errorMessage(err, "Failed to update user"));
+                show_event("error", errorMessage(err, "Failed to update user"));
             } finally {
                 setSavingId(null);
             }
         },
-        [drafts, load, showEvent],
+        [drafts, load, show_event],
     );
 
     const handleResetPassword = useCallback(
@@ -204,21 +204,21 @@ export function UserConfigPanel() {
             const pw = window.prompt(`New password for ${t_user.email} (min 12 characters):`);
             if (pw === null) return;
             if (pw.length < 12) {
-                showEvent("error", "Password must be at least 12 characters");
+                show_event("error", "Password must be at least 12 characters");
                 return;
             }
             setSavingId(t_user.id);
             try {
                 const res = await resetUserPassword(t_user.id, pw);
                 if (res.error) throw new Error(res.error);
-                showEvent("success", `Password reset for ${t_user.email} — all their sessions were revoked`);
+                show_event("success", `Password reset for ${t_user.email} — all their sessions were revoked`);
             } catch (err: unknown) {
-                showEvent("error", errorMessage(err, "Failed to reset password"));
+                show_event("error", errorMessage(err, "Failed to reset password"));
             } finally {
                 setSavingId(null);
             }
         },
-        [showEvent],
+        [show_event],
     );
 
     const handleDeleteUser = useCallback(
@@ -228,24 +228,24 @@ export function UserConfigPanel() {
             try {
                 const res = await deleteUser(t_user.id);
                 if (res.error) throw new Error(res.error);
-                showEvent("success", `User ${t_user.email} deleted`);
+                show_event("success", `User ${t_user.email} deleted`);
                 await load();
             } catch (err: unknown) {
-                showEvent("error", errorMessage(err, "Failed to delete user"));
+                show_event("error", errorMessage(err, "Failed to delete user"));
             } finally {
                 setSavingId(null);
             }
         },
-        [load, showEvent],
+        [load, show_event],
     );
 
-    const filtered = users.filter((u) => {
+    const filtered = users.filter((t_u) => {
         if (!search.trim()) return true;
         const needle = search.trim().toLowerCase();
         return (
-            u.email?.toLowerCase().includes(needle) ||
-            `${u.first_name} ${u.family_name}`.toLowerCase().includes(needle) ||
-            u.domain?.toLowerCase().includes(needle)
+            t_u.email?.toLowerCase().includes(needle) ||
+            `${t_u.first_name} ${t_u.family_name}`.toLowerCase().includes(needle) ||
+            t_u.domain?.toLowerCase().includes(needle)
         );
     });
 
@@ -257,7 +257,7 @@ export function UserConfigPanel() {
                         className="input-desktop flex-1"
                         placeholder="SEARCH NAME, EMAIL OR DOMAIN"
                         value={search}
-                        onChange={(e) => setSearch(e.target.value)}
+                        onChange={(t_e) => setSearch(t_e.target.value)}
                     />
                     <button className="btn-desktop-primary w-12" onClick={load} disabled={loading} title="Reload user roster">
                         {loading ? <Loader2 className="animate-spin" size={18} /> : <RefreshCw size={18} />}
@@ -285,21 +285,21 @@ export function UserConfigPanel() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {filtered.map((u) => {
-                                    const isEditing = editingId === u.id;
+                                {filtered.map((t_u) => {
+                                    const is_editing = editing_id === t_u.id;
                                     return (
                                         <UserRow
-                                            key={u.id}
-                                            user={u}
+                                            key={t_u.id}
+                                            user={t_u}
                                             domains={domains}
-                                            isEditing={isEditing}
-                                            draft={drafts[u.id]}
-                                            savingId={savingId}
-                                            onToggle={() => startEdit(u)}
-                                            onSave={() => handleSave(u)}
-                                            onResetPassword={() => handleResetPassword(u)}
-                                            onDelete={() => handleDeleteUser(u)}
-                                            onChange={(patch) => setDraft(u.id, patch)}
+                                            isEditing={is_editing}
+                                            draft={drafts[t_u.id]}
+                                            savingId={saving_id}
+                                            onToggle={() => startEdit(t_u)}
+                                            onSave={() => handleSave(t_u)}
+                                            onResetPassword={() => handleResetPassword(t_u)}
+                                            onDelete={() => handleDeleteUser(t_u)}
+                                            onChange={(patch) => setDraft(t_u.id, patch)}
                                         />
                                     );
                                 })}
@@ -323,7 +323,7 @@ export function UserConfigPanel() {
 }
 
 /** One user renders as its main row plus — while editing — a full-width editor row. */
-function UserRow(props: {
+function UserRow(t_props: {
     user: UserRecord;
     domains: DomainRecord[];
     isEditing: boolean;
@@ -335,8 +335,19 @@ function UserRow(props: {
     onDelete: () => void;
     onChange: (t_patch: Partial<UserDraft>) => void;
 }) {
-    const { user, domains, isEditing, draft, savingId, onToggle, onSave, onResetPassword, onDelete, onChange } = props;
-    const colSpan = 6;
+    const {
+        user,
+        domains,
+        isEditing: is_editing,
+        draft,
+        savingId: saving_id,
+        onToggle: on_toggle,
+        onSave: on_save,
+        onResetPassword: on_reset_password,
+        onDelete: on_delete,
+        onChange: on_change,
+    } = t_props;
+    const col_span = 6;
     return (
         <>
             <tr>
@@ -367,42 +378,42 @@ function UserRow(props: {
                 </td>
                 <td>
                     <div className="admin-actions-right">
-                        <button className={`btn-desktop h-7 px-3 ${isEditing ? "btn-desktop-primary" : ""}`} onClick={onToggle}>
-                            {isEditing ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                            <span>&nbsp;{isEditing ? "CLOSE" : "CONFIGURE"}</span>
+                        <button className={`btn-desktop h-7 px-3 ${is_editing ? "btn-desktop-primary" : ""}`} onClick={on_toggle}>
+                            {is_editing ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                            <span>&nbsp;{is_editing ? "CLOSE" : "CONFIGURE"}</span>
                         </button>
                     </div>
                 </td>
             </tr>
-            {isEditing && draft && (
+            {is_editing && draft && (
                 <tr>
-                    <td colSpan={colSpan}>
+                    <td colSpan={col_span}>
                         <div className="query-controls-row flex-wrap gap-2 py-1">
                             <input
                                 className="input-desktop w-44"
                                 placeholder="FIRST NAME"
                                 value={draft.first_name}
-                                onChange={(e) => onChange({ first_name: e.target.value })}
+                                onChange={(t_e) => on_change({ first_name: t_e.target.value })}
                                 maxLength={64}
                             />
                             <input
                                 className="input-desktop w-44"
                                 placeholder="FAMILY NAME"
                                 value={draft.family_name}
-                                onChange={(e) => onChange({ family_name: e.target.value })}
+                                onChange={(t_e) => on_change({ family_name: t_e.target.value })}
                                 maxLength={64}
                             />
                             <select
                                 className="input-desktop w-56"
                                 value={draft.domain}
-                                onChange={(e) => onChange({ domain: e.target.value })}
+                                onChange={(t_e) => on_change({ domain: t_e.target.value })}
                             >
                                 <option value={""} disabled={Boolean(user.domain)}>
                                     {user.domain ? "DOMAIN (cannot clear)" : "DOMAIN: GLOBAL (none)"}
                                 </option>
-                                {domains.map((d) => (
-                                    <option key={d.id} value={d.name}>
-                                        {d.name}
+                                {domains.map((t_d) => (
+                                    <option key={t_d.id} value={t_d.name}>
+                                        {t_d.name}
                                     </option>
                                 ))}
                             </select>
@@ -410,13 +421,13 @@ function UserRow(props: {
                                 className="input-desktop w-44"
                                 placeholder="TERMINAL NUMBER (max 15 digits)"
                                 value={draft.phone_number}
-                                onChange={(e) => onChange({ phone_number: e.target.value })}
+                                onChange={(t_e) => on_change({ phone_number: t_e.target.value })}
                                 maxLength={16}
                             />
                             <select
                                 className="input-desktop w-40"
                                 value={draft.status}
-                                onChange={(e) => onChange({ status: e.target.value })}
+                                onChange={(t_e) => on_change({ status: t_e.target.value })}
                             >
                                 <option value={UserStatus.ACTIVE}>ACTIVE</option>
                                 <option value={UserStatus.SUSPENDED}>SUSPENDED</option>
@@ -430,7 +441,7 @@ function UserRow(props: {
                                 <input
                                     type="checkbox"
                                     checked={draft.can_read_personal}
-                                    onChange={(e) => onChange({ can_read_personal: e.target.checked })}
+                                    onChange={(t_e) => on_change({ can_read_personal: t_e.target.checked })}
                                 />
                                 <span>READ PERSONAL NS</span>
                             </label>
@@ -438,7 +449,7 @@ function UserRow(props: {
                                 <input
                                     type="checkbox"
                                     checked={draft.can_write_personal}
-                                    onChange={(e) => onChange({ can_write_personal: e.target.checked })}
+                                    onChange={(t_e) => on_change({ can_write_personal: t_e.target.checked })}
                                 />
                                 <span>WRITE PERSONAL NS</span>
                             </label>
@@ -446,14 +457,14 @@ function UserRow(props: {
                                 <input
                                     type="checkbox"
                                     checked={draft.can_delete_personal}
-                                    onChange={(e) => onChange({ can_delete_personal: e.target.checked })}
+                                    onChange={(t_e) => on_change({ can_delete_personal: t_e.target.checked })}
                                 />
                                 <span>DELETE PERSONAL NS</span>
                             </label>
                             <button
                                 className="btn-desktop"
-                                onClick={onResetPassword}
-                                disabled={savingId === user.id}
+                                onClick={on_reset_password}
+                                disabled={saving_id === user.id}
                                 title="Reset this user's password (revokes all their sessions)"
                             >
                                 <Lock size={14} />
@@ -461,8 +472,8 @@ function UserRow(props: {
                             </button>
                             <button
                                 className="btn-desktop"
-                                onClick={onDelete}
-                                disabled={savingId === user.id}
+                                onClick={on_delete}
+                                disabled={saving_id === user.id}
                                 title="Soft-delete this user (revokes all their sessions)"
                             >
                                 <Trash2 size={14} />
@@ -470,11 +481,11 @@ function UserRow(props: {
                             </button>
                             <button
                                 className="btn-desktop-primary"
-                                onClick={onSave}
-                                disabled={savingId === user.id}
+                                onClick={on_save}
+                                disabled={saving_id === user.id}
                                 title="Apply user configuration"
                             >
-                                {savingId === user.id ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
+                                {saving_id === user.id ? <Loader2 className="animate-spin" size={18} /> : <Save size={18} />}
                                 <span>&nbsp;SAVE</span>
                             </button>
                         </div>
@@ -510,18 +521,18 @@ const INITIAL_REGISTER_USER: RegisterUserFormState = {
 };
 
 export function RegisterUserForm() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const [loading, setLoading] = useState(false);
     const [creating, setCreating] = useState(false);
     const [form, setForm] = useState<RegisterUserFormState>(INITIAL_REGISTER_USER);
-    const patchForm = useCallback((t_patch: Partial<RegisterUserFormState>) => setForm((prev) => ({ ...prev, ...t_patch })), []);
+    const patchForm = useCallback((t_patch: Partial<RegisterUserFormState>) => setForm((t_prev) => ({ ...t_prev, ...t_patch })), []);
 
     const load = useCallback(async () => {
         const res = await authenticatedFetch("/api/v1/query/organisations");
         if (res.ok) {
             const data = await readBody<Array<{ id: number | string; name: string }>>(res);
             if (Array.isArray(data) && data.length > 0) {
-                setForm((prev) => ({ ...prev, organisation: data[0].name }));
+                setForm((t_prev) => ({ ...t_prev, organisation: data[0].name }));
             }
         }
     }, []);
@@ -535,10 +546,10 @@ export function RegisterUserForm() {
         setLoading(false);
     }, []);
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
+    const handleSubmit = async (t_e: React.FormEvent) => {
+        t_e.preventDefault();
         if (!form.email || !form.password || !form.organisation || !form.first_name || !form.family_name) {
-            showEvent("error", "All fields are required");
+            show_event("error", "All fields are required");
             return;
         }
         setCreating(true);
@@ -549,14 +560,14 @@ export function RegisterUserForm() {
             });
             const data = await readBody<ApiErrorBody>(res, {});
             if (res.ok) {
-                showEvent("success", "User registered successfully");
-                setForm((prev) => ({ ...INITIAL_REGISTER_USER, organisation: prev.organisation }));
+                show_event("success", "User registered successfully");
+                setForm((t_prev) => ({ ...INITIAL_REGISTER_USER, organisation: t_prev.organisation }));
                 await load();
             } else {
-                showEvent("error", data.error || "Failed to register user");
+                show_event("error", data.error || "Failed to register user");
             }
         } catch (err: unknown) {
-            showEvent("error", errorMessage(err, "Network error during registration"));
+            show_event("error", errorMessage(err, "Network error during registration"));
         } finally {
             setCreating(false);
         }
@@ -571,7 +582,7 @@ export function RegisterUserForm() {
                         className="input-desktop"
                         placeholder="EMAIL *"
                         value={form.email}
-                        onChange={(e) => patchForm({ email: e.target.value })}
+                        onChange={(t_e) => patchForm({ email: t_e.target.value })}
                         required
                     />
                     <input
@@ -579,7 +590,7 @@ export function RegisterUserForm() {
                         placeholder="PASSWORD (min 12 chars) *"
                         type="password"
                         value={form.password}
-                        onChange={(e) => patchForm({ password: e.target.value })}
+                        onChange={(t_e) => patchForm({ password: t_e.target.value })}
                         required
                     />
                 </div>
@@ -588,21 +599,21 @@ export function RegisterUserForm() {
                         className="input-desktop"
                         placeholder="ORGANISATION *"
                         value={form.organisation}
-                        onChange={(e) => patchForm({ organisation: e.target.value })}
+                        onChange={(t_e) => patchForm({ organisation: t_e.target.value })}
                         required
                     />
                     <input
                         className="input-desktop"
                         placeholder="FIRST NAME *"
                         value={form.first_name}
-                        onChange={(e) => patchForm({ first_name: e.target.value })}
+                        onChange={(t_e) => patchForm({ first_name: t_e.target.value })}
                         required
                     />
                     <input
                         className="input-desktop"
                         placeholder="FAMILY NAME *"
                         value={form.family_name}
-                        onChange={(e) => patchForm({ family_name: e.target.value })}
+                        onChange={(t_e) => patchForm({ family_name: t_e.target.value })}
                         required
                     />
                 </div>

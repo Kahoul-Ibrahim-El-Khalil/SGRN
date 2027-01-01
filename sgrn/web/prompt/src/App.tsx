@@ -28,7 +28,7 @@ import {
 import { createInitialPromptState, promptReducer } from "./state";
 import type { ChatEvent, Proposal } from "./types";
 
-const themeKey = "theme";
+const theme_key = "theme";
 const THEMES = [
   { id: "light", name: "Light" },
   { id: "dark", name: "Dark" },
@@ -43,20 +43,20 @@ const THEMES = [
 ] as const;
 
 type ThemeId = (typeof THEMES)[number]["id"];
-const THEME_IDS: string[] = THEMES.map((t) => t.id);
+const THEME_IDS: string[] = THEMES.map((t_t) => t_t.id);
 
 function readTheme(): ThemeId {
-  const saved = localStorage.getItem(themeKey);
+  const saved = localStorage.getItem(theme_key);
   return saved && THEME_IDS.includes(saved) ? (saved as ThemeId) : "light";
 }
 
-function applyTheme(theme: ThemeId) {
+function applyTheme(t_theme: ThemeId) {
   const root = document.documentElement;
   for (const id of THEME_IDS) root.classList.remove(id);
-  root.classList.add(theme);
-  root.dataset.theme = theme;
-  root.style.colorScheme = theme === "light" ? "light" : "dark";
-  localStorage.setItem(themeKey, theme);
+  root.classList.add(t_theme);
+  root.dataset.theme = t_theme;
+  root.style.colorScheme = t_theme === "light" ? "light" : "dark";
+  localStorage.setItem(theme_key, t_theme);
 }
 
 applyTheme(readTheme());
@@ -67,13 +67,13 @@ function useClock() {
     const id = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(id);
   }, []);
-  const timeStr = now.toLocaleTimeString([], {
+  const time_str = now.toLocaleTimeString([], {
     hour12: false,
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
   });
-  const dateStr = now
+  const date_str = now
     .toLocaleDateString([], {
       weekday: "long",
       day: "2-digit",
@@ -81,12 +81,12 @@ function useClock() {
       year: "numeric",
     })
     .toUpperCase();
-  return { timeStr, dateStr };
+  return { timeStr: time_str, dateStr: date_str };
 }
 
 function ThemeSelect({
-  theme,
-  onChange,
+  theme: t_theme,
+  onChange: t_on_change,
 }: {
   theme: ThemeId;
   onChange: (next: ThemeId) => void;
@@ -95,23 +95,23 @@ function ThemeSelect({
     <select
       aria-label="Theme"
       className="sgrn-theme-select"
-      value={theme}
-      onChange={(e) => onChange(e.target.value as ThemeId)}
+      value={t_theme}
+      onChange={(t_e) => t_on_change(t_e.target.value as ThemeId)}
     >
-      {THEMES.map((item) => (
-        <option key={item.id} value={item.id}>
-          {item.name}
+      {THEMES.map((t_item) => (
+        <option key={t_item.id} value={t_item.id}>
+          {t_item.name}
         </option>
       ))}
     </select>
   );
 }
 
-function formatTime(timestamp: number): string {
+function formatTime(t_timestamp: number): string {
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
-  }).format(timestamp * 1000);
+  }).format(t_timestamp * 1000);
 }
 
 function readUserLabel(): string {
@@ -128,31 +128,34 @@ function readUserLabel(): string {
 }
 
 function useCapabilities(
-  token: string,
-  intervalMs = 15_000,
+  t_token: string,
+  t_interval_ms = 15_000,
 ): PlatformCapabilities | null {
   const [capabilities, setCapabilities] = useState<PlatformCapabilities | null>(
     null,
   );
   useEffect(() => {
-    if (!token) {
+    if (!t_token) {
       setCapabilities(null);
       return;
     }
     const controller = new AbortController();
     let active = true;
     const load = async () => {
-      const next = await fetchCapabilities(token, controller.signal);
+      const next = await fetchCapabilities(t_token, controller.signal);
       if (active && next) setCapabilities(next);
     };
     void load();
-    const id = window.setInterval(() => void load(), intervalMs);
+    const id = window.setInterval(() => {
+      // Skip polling while the tab is in the background.
+      if (!document.hidden) void load();
+    }, t_interval_ms);
     return () => {
       active = false;
       controller.abort();
       window.clearInterval(id);
     };
-  }, [token, intervalMs]);
+  }, [t_token, t_interval_ms]);
   return capabilities;
 }
 
@@ -167,35 +170,40 @@ function App() {
   const { theme, auth, runtime, chat, proposals } = state;
   const {
     token,
-    userLabel,
+    userLabel: user_label,
     email,
     password,
-    busy: loginBusy,
-    error: loginError,
+    busy: login_busy,
+    error: login_error,
   } = auth;
-  const { health, healthError, llmBusy, llmMessage } = runtime;
+  const {
+    health,
+    healthError: health_error,
+    llmBusy: llm_busy,
+    llmMessage: llm_message,
+  } = runtime;
   const { messages, events, input, busy, error } = chat;
-  const abortRef = useRef<AbortController | null>(null);
-  const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const abort_ref = useRef<AbortController | null>(null);
+  const transcript_end_ref = useRef<HTMLDivElement>(null);
   const capabilities = useCapabilities(token);
-  const promptingDisabled = capabilities?.prompting.enabled === false;
-  const promptUnavailable = promptingDisabled || Boolean(healthError);
+  const prompting_disabled = capabilities?.prompting.enabled === false;
+  const prompt_unavailable = prompting_disabled || Boolean(health_error);
 
-  function handleThemeChange(next: ThemeId) {
-    dispatch({ type: "theme/set", theme: next });
-    applyTheme(next);
+  function handleThemeChange(t_next: ThemeId) {
+    dispatch({ type: "theme/set", theme: t_next });
+    applyTheme(t_next);
   }
 
   const refresh = useCallback(async () => {
     try {
-      const nextHealth = await getHealth();
-      const nextProposals = token
+      const next_health = await getHealth();
+      const next_proposals = token
         ? (await listProposals(token)).proposals
         : undefined;
       dispatch({
         type: "runtime/health",
-        health: nextHealth,
-        proposals: nextProposals,
+        health: next_health,
+        proposals: next_proposals,
       });
     } catch (cause) {
       dispatch({
@@ -208,28 +216,31 @@ function App() {
 
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 30_000);
+    const timer = window.setInterval(() => {
+      // Skip polling while the tab is in the background.
+      if (!document.hidden) void refresh();
+    }, 30_000);
     return () => window.clearInterval(timer);
   }, [refresh]);
 
   useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView({
+    transcript_end_ref.current?.scrollIntoView({
       behavior: "smooth",
       block: "end",
     });
   }, [messages, events]);
 
-  const currentTrace = useMemo(
+  const current_trace = useMemo(
     () =>
       events.filter(
-        (event): event is Exclude<ChatEvent, { type: "done" }> =>
-          event.type !== "done",
+        (t_event): t_event is Exclude<ChatEvent, { type: "done" }> =>
+          t_event.type !== "done",
       ),
     [events],
   );
 
-  async function handleLogin(event: FormEvent) {
-    event.preventDefault();
+  async function handleLogin(t_event: FormEvent) {
+    t_event.preventDefault();
     dispatch({ type: "auth/start" });
     try {
       const result = await signIn(email.trim(), password);
@@ -254,23 +265,23 @@ function App() {
     dispatch({ type: "auth/signOut" });
   }
 
-  async function sendMessage(event: FormEvent) {
-    event.preventDefault();
+  async function sendMessage(t_event: FormEvent) {
+    t_event.preventDefault();
     const content = input.trim();
     if (!content || !token || busy) return;
     const history = [...messages, { role: "user" as const, content }];
     dispatch({ type: "chat/start", history });
-    abortRef.current = new AbortController();
+    abort_ref.current = new AbortController();
     let answer = "";
     try {
       await streamChat(
         token,
         history,
-        (next) => {
-          dispatch({ type: "chat/event", event: next });
-          if (next.type === "message") answer += next.content;
+        (t_next) => {
+          dispatch({ type: "chat/event", event: t_next });
+          if (t_next.type === "message") answer += t_next.content;
         },
-        abortRef.current.signal,
+        abort_ref.current.signal,
       );
       if (answer) {
         dispatch({ type: "chat/assistantMessage", content: answer });
@@ -284,12 +295,12 @@ function App() {
       }
     } finally {
       dispatch({ type: "chat/finish" });
-      abortRef.current = null;
+      abort_ref.current = null;
     }
   }
 
   function stopMessage() {
-    abortRef.current?.abort();
+    abort_ref.current?.abort();
   }
 
   async function handleLoadLlm() {
@@ -305,12 +316,12 @@ function App() {
     }
   }
 
-  async function decide(id: string, decision: "approve" | "reject") {
-    dispatch({ type: "proposals/busy", id });
+  async function decide(t_id: string, t_decision: "approve" | "reject") {
+    dispatch({ type: "proposals/busy", id: t_id });
     dispatch({ type: "chat/error", error: null });
     try {
-      await decideProposal(token, id, decision);
-      dispatch({ type: "proposals/remove", id });
+      await decideProposal(token, t_id, t_decision);
+      dispatch({ type: "proposals/remove", id: t_id });
     } catch (cause) {
       dispatch({
         type: "chat/error",
@@ -329,13 +340,13 @@ function App() {
         onThemeChange={handleThemeChange}
         email={email}
         password={password}
-        busy={loginBusy}
-        error={loginError}
-        onEmail={(value) =>
-          dispatch({ type: "auth/field", field: "email", value })
+        busy={login_busy}
+        error={login_error}
+        onEmail={(t_value) =>
+          dispatch({ type: "auth/field", field: "email", value: t_value })
         }
-        onPassword={(value) =>
-          dispatch({ type: "auth/field", field: "password", value })
+        onPassword={(t_value) =>
+          dispatch({ type: "auth/field", field: "password", value: t_value })
         }
         onSubmit={handleLogin}
       />
@@ -370,7 +381,7 @@ function App() {
           <ThemeSelect theme={theme} onChange={handleThemeChange} />
           <div className="sgrn-topbar-sep" aria-hidden="true" />
           <div className="sgrn-topbar-user">
-            <span className="sgrn-topbar-user-name">{userLabel}</span>
+            <span className="sgrn-topbar-user-name">{user_label}</span>
             <span className="sgrn-topbar-user-role">Operator</span>
           </div>
           <button type="button" className="sgrn-btn" onClick={signOut}>
@@ -388,21 +399,21 @@ function App() {
             </p>
           </div>
           <div className="runtime-bar">
-            {llmMessage && <span className="muted">{llmMessage}</span>}
+            {llm_message && <span className="muted">{llm_message}</span>}
             <button
               type="button"
               className="sgrn-btn"
               onClick={handleLoadLlm}
-              disabled={llmBusy || !token || promptUnavailable}
+              disabled={llm_busy || !token || prompt_unavailable}
             >
-              {llmBusy ? "Loading model…" : "Load model"}
+              {llm_busy ? "Loading model…" : "Load model"}
             </button>
           </div>
         </section>
 
         <section className="prompt-status-strip" aria-label="Service health">
           <div className="health-strip">
-            <HealthPill label="Prompt" active={!healthError} />
+            <HealthPill label="Prompt" active={!health_error} />
             <HealthPill
               label="Knowledge"
               active={health?.knowledge_base === true}
@@ -411,8 +422,8 @@ function App() {
             <HealthPill label="Datastore" active={health?.datastore === true} />
           </div>
           <div className="runtime-note">
-            {healthError ? (
-              <span className="status-bad">{healthError}</span>
+            {health_error ? (
+              <span className="status-bad">{health_error}</span>
             ) : health ? (
               `Execution ${health.execution_enabled ? "enabled" : "read-only"}`
             ) : (
@@ -421,7 +432,7 @@ function App() {
           </div>
         </section>
 
-        {promptingDisabled && (
+        {prompting_disabled && (
           <div
             className="sgrn-panel"
             role="status"
@@ -460,18 +471,20 @@ function App() {
                   </p>
                 </div>
               )}
-              {messages.map((message, index) => (
+              {messages.map((t_message, t_index) => (
                 <article
-                  className={`message message-${message.role}`}
-                  key={`${message.role}-${index}`}
+                  className={`message message-${t_message.role}`}
+                  key={`${t_message.role}-${t_index}`}
                 >
                   <div className="message-header">
                     <span>
-                      {message.role === "user" ? "Operator" : "SGRN Assistant"}
+                      {t_message.role === "user"
+                        ? "Operator"
+                        : "SGRN Assistant"}
                     </span>
-                    <span>{message.role === "user" ? "YOU" : "AI"}</span>
+                    <span>{t_message.role === "user" ? "YOU" : "AI"}</span>
                   </div>
-                  <p>{message.content}</p>
+                  <p>{t_message.content}</p>
                 </article>
               ))}
               {busy && (
@@ -479,7 +492,7 @@ function App() {
                   <span /> <span /> <span /> Consulting connected systems…
                 </div>
               )}
-              <div ref={transcriptEndRef} />
+              <div ref={transcript_end_ref} />
             </div>
             <form className="composer" onSubmit={sendMessage}>
               <label className="visually-hidden" htmlFor="question">
@@ -489,31 +502,31 @@ function App() {
                 id="question"
                 className="sgrn-input"
                 value={input}
-                onChange={(event) =>
-                  dispatch({ type: "chat/input", value: event.target.value })
+                onChange={(t_event) =>
+                  dispatch({ type: "chat/input", value: t_event.target.value })
                 }
-                onKeyDown={(event) => {
+                onKeyDown={(t_event) => {
                   if (
-                    event.key === "Enter" &&
-                    !event.shiftKey &&
-                    !event.nativeEvent.isComposing
+                    t_event.key === "Enter" &&
+                    !t_event.shiftKey &&
+                    !t_event.nativeEvent.isComposing
                   ) {
-                    event.preventDefault();
-                    if (token && input.trim() && !busy && !promptUnavailable) {
-                      event.currentTarget.form?.requestSubmit();
+                    t_event.preventDefault();
+                    if (token && input.trim() && !busy && !prompt_unavailable) {
+                      t_event.currentTarget.form?.requestSubmit();
                     }
                   }
                 }}
                 placeholder={
-                  promptingDisabled
+                  prompting_disabled
                     ? "Prompt service is currently turned off…"
-                    : healthError
+                    : health_error
                       ? "Prompt service is unavailable…"
                       : token
                         ? "Ask a question about the plant…"
                         : "Connect a token to begin…"
                 }
-                disabled={!token || busy || promptUnavailable}
+                disabled={!token || busy || prompt_unavailable}
                 rows={3}
               />
               <div className="composer-footer">
@@ -522,7 +535,7 @@ function App() {
                   className="sgrn-btn sgrn-btn-primary"
                   type="submit"
                   disabled={
-                    !token || !input.trim() || busy || promptUnavailable
+                    !token || !input.trim() || busy || prompt_unavailable
                   }
                 >
                   Send question
@@ -535,16 +548,19 @@ function App() {
             <section className="sgrn-panel">
               <div className="sgrn-panel-header">
                 <h2 className="sgrn-panel-title">Connected Evidence</h2>
-                <span className="count-badge">{currentTrace.length}</span>
+                <span className="count-badge">{current_trace.length}</span>
               </div>
-              {currentTrace.length === 0 ? (
+              {current_trace.length === 0 ? (
                 <p className="side-empty">
                   Tool calls and retrieval evidence will appear here.
                 </p>
               ) : (
                 <div className="trace-list">
-                  {currentTrace.map((event, index) => (
-                    <TraceItem event={event} key={`${event.type}-${index}`} />
+                  {current_trace.map((t_event, t_index) => (
+                    <TraceItem
+                      event={t_event}
+                      key={`${t_event.type}-${t_index}`}
+                    />
                   ))}
                 </div>
               )}
@@ -558,11 +574,11 @@ function App() {
                 <p className="side-empty">No pending plant actions.</p>
               ) : (
                 <div className="proposal-list">
-                  {proposals.items.map((proposal) => (
+                  {proposals.items.map((t_proposal) => (
                     <ProposalCard
-                      key={proposal.id}
-                      proposal={proposal}
-                      busy={proposals.busyId === proposal.id}
+                      key={t_proposal.id}
+                      proposal={t_proposal}
+                      busy={proposals.busyId === t_proposal.id}
                       onDecide={decide}
                     />
                   ))}
@@ -588,15 +604,15 @@ function App() {
 }
 
 function LoginScreen({
-  theme,
-  onThemeChange,
-  email,
-  password,
-  busy,
-  error,
-  onEmail,
-  onPassword,
-  onSubmit,
+  theme: t_theme,
+  onThemeChange: t_on_theme_change,
+  email: t_email,
+  password: t_password,
+  busy: t_busy,
+  error: t_error,
+  onEmail: t_on_email,
+  onPassword: t_on_password,
+  onSubmit: t_on_submit,
 }: {
   theme: ThemeId;
   onThemeChange: (next: ThemeId) => void;
@@ -608,7 +624,7 @@ function LoginScreen({
   onPassword: (value: string) => void;
   onSubmit: (event: FormEvent) => void;
 }) {
-  const { timeStr, dateStr } = useClock();
+  const { timeStr: time_str, dateStr: date_str } = useClock();
 
   return (
     <div className="sgrn-signin-root">
@@ -618,14 +634,14 @@ function LoginScreen({
             <span className="sgrn-topbar-brand-mark">S</span>
             SGRN — Operator Sign In
           </span>
-          <ThemeSelect theme={theme} onChange={onThemeChange} />
+          <ThemeSelect theme={t_theme} onChange={t_on_theme_change} />
         </div>
         <div className="sgrn-signin-body">
           <h1 className="sgrn-signin-brand-title">Sign in</h1>
           <p className="sgrn-signin-brand-desc">
             Access Prompt, Datastore, and Platform with one account.
           </p>
-          <form className="sgrn-signin-form" onSubmit={onSubmit}>
+          <form className="sgrn-signin-form" onSubmit={t_on_submit}>
             <div className="sgrn-signin-field">
               <label className="sgrn-signin-label" htmlFor="login-email">
                 Email address
@@ -635,10 +651,10 @@ function LoginScreen({
                 className="sgrn-input"
                 type="email"
                 placeholder="operator@domain.com"
-                value={email}
-                onChange={(event) => onEmail(event.target.value)}
+                value={t_email}
+                onChange={(t_event) => t_on_email(t_event.target.value)}
                 autoComplete="username"
-                disabled={busy}
+                disabled={t_busy}
                 required
               />
             </div>
@@ -651,24 +667,24 @@ function LoginScreen({
                 className="sgrn-input"
                 type="password"
                 placeholder="••••••••••••"
-                value={password}
-                onChange={(event) => onPassword(event.target.value)}
+                value={t_password}
+                onChange={(t_event) => t_on_password(t_event.target.value)}
                 autoComplete="current-password"
-                disabled={busy}
+                disabled={t_busy}
                 required
               />
             </div>
-            {error && (
+            {t_error && (
               <p className="sgrn-signin-error" role="alert">
-                {error}
+                {t_error}
               </p>
             )}
             <button
               className="sgrn-btn sgrn-btn-primary sgrn-signin-submit"
               type="submit"
-              disabled={busy}
+              disabled={t_busy}
             >
-              {busy ? "Signing in…" : "Sign in"}
+              {t_busy ? "Signing in…" : "Sign in"}
             </button>
           </form>
           <small className="sgrn-signin-note">
@@ -682,7 +698,7 @@ function LoginScreen({
             SYSTEM ONLINE
           </span>
           <span>
-            {timeStr} · {dateStr}
+            {time_str} · {date_str}
           </span>
         </div>
       </div>
@@ -690,45 +706,55 @@ function LoginScreen({
   );
 }
 
-function HealthPill({ label, active }: { label: string; active: boolean }) {
+function HealthPill({
+  label: t_label,
+  active: t_active,
+}: {
+  label: string;
+  active: boolean;
+}) {
   return (
-    <span className={`sgrn-badge ${active ? "sgrn-badge-ok" : ""}`}>
-      {label}
+    <span className={`sgrn-badge ${t_active ? "sgrn-badge-ok" : ""}`}>
+      {t_label}
     </span>
   );
 }
 
-function TraceItem({ event }: { event: Exclude<ChatEvent, { type: "done" }> }) {
-  if (event.type === "tool_call")
+function TraceItem({
+  event: t_event,
+}: {
+  event: Exclude<ChatEvent, { type: "done" }>;
+}) {
+  if (t_event.type === "tool_call")
     return (
       <div className="trace-item">
         <span className="trace-kind">CALL</span>
-        <strong>{event.name}</strong>
-        <code>{JSON.stringify(event.args)}</code>
+        <strong>{t_event.name}</strong>
+        <code>{JSON.stringify(t_event.args)}</code>
       </div>
     );
-  if (event.type === "tool_result")
+  if (t_event.type === "tool_result")
     return (
       <div className="trace-item">
         <span className="trace-kind trace-result">RESULT</span>
-        <strong>{event.name}</strong>
-        <p>{event.content}</p>
+        <strong>{t_event.name}</strong>
+        <p>{t_event.content}</p>
       </div>
     );
-  if (event.type === "error")
+  if (t_event.type === "error")
     return (
       <div className="trace-item trace-error">
         <span className="trace-kind">ERROR</span>
-        <p>{event.message}</p>
+        <p>{t_event.message}</p>
       </div>
     );
   return null;
 }
 
 function ProposalCard({
-  proposal,
-  busy,
-  onDecide,
+  proposal: t_proposal,
+  busy: t_busy,
+  onDecide: t_on_decide,
 }: {
   proposal: Proposal;
   busy: boolean;
@@ -738,35 +764,35 @@ function ProposalCard({
     <article className="proposal-card">
       <div className="proposal-top">
         <span className="proposal-status">PENDING</span>
-        <time dateTime={new Date(proposal.created_at * 1000).toISOString()}>
-          {formatTime(proposal.created_at)}
+        <time dateTime={new Date(t_proposal.created_at * 1000).toISOString()}>
+          {formatTime(t_proposal.created_at)}
         </time>
       </div>
-      <h3>{proposal.tag}</h3>
+      <h3>{t_proposal.tag}</h3>
       <dl>
         <div>
           <dt>Observed</dt>
-          <dd>{String(proposal.observed)}</dd>
+          <dd>{String(t_proposal.observed)}</dd>
         </div>
         <div>
           <dt>Proposed</dt>
-          <dd>{String(proposal.value)}</dd>
+          <dd>{String(t_proposal.value)}</dd>
         </div>
       </dl>
-      <p>{proposal.reason}</p>
-      <small>By {proposal.created_by}</small>
+      <p>{t_proposal.reason}</p>
+      <small>By {t_proposal.created_by}</small>
       <div className="proposal-actions">
         <button
           className="sgrn-btn sgrn-btn-danger"
-          disabled={busy}
-          onClick={() => onDecide(proposal.id, "reject")}
+          disabled={t_busy}
+          onClick={() => t_on_decide(t_proposal.id, "reject")}
         >
           Reject
         </button>
         <button
           className="sgrn-btn sgrn-btn-primary"
-          disabled={busy}
-          onClick={() => onDecide(proposal.id, "approve")}
+          disabled={t_busy}
+          onClick={() => t_on_decide(t_proposal.id, "approve")}
         >
           Approve
         </button>

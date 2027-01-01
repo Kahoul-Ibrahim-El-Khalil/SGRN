@@ -51,7 +51,7 @@ function lookupPath(t_root: unknown, t_dotted: string): unknown {
 
 function assignPath(t_root: SystemConfigValues, t_dotted: string, t_value: unknown): void {
     const parts = t_dotted.split(".");
-    if (parts.some((p) => FORBIDDEN_KEYS.has(p))) {
+    if (parts.some((t_p) => FORBIDDEN_KEYS.has(t_p))) {
         return;
     }
     let node = t_root;

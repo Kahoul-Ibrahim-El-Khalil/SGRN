@@ -20,60 +20,63 @@ const INITIAL_NEW_FORMAT: NewFormatForm = {
 };
 
 export function FormatsPanel() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const [formats, setFormats] = useState<StorageFormat[]>([]);
     const [search, setSearch] = useState("");
-    const [allowedFilter, setAllowedFilter] = useState("");
+    const [allowed_filter, setAllowedFilter] = useState("");
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
-    const [armingDelete, setArmingDelete] = useState<string | null>(null);
+    const [arming_delete, setArmingDelete] = useState<string | null>(null);
 
-    const [newFormat, setNewFormat] = useState<NewFormatForm>(INITIAL_NEW_FORMAT);
-    const patchNewFormat = useCallback((t_patch: Partial<NewFormatForm>) => setNewFormat((prev) => ({ ...prev, ...t_patch })), []);
+    const [new_format, setNewFormat] = useState<NewFormatForm>(INITIAL_NEW_FORMAT);
+    const patchNewFormat = useCallback((t_patch: Partial<NewFormatForm>) => setNewFormat((t_prev) => ({ ...t_prev, ...t_patch })), []);
 
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const result = await fetchFormats(search, allowedFilter);
+            const result = await fetchFormats(search, allowed_filter);
             if (result.error || !result.data) {
                 throw new Error(result.error || "Failed to load formats");
             }
             setFormats(result.data.formats);
         } catch (error) {
             console.error("Failed to fetch formats:", error);
-            showEvent("error", "Unable to load formats registry");
+            show_event("error", "Unable to load formats registry");
         } finally {
             setLoading(false);
         }
-    }, [search, allowedFilter, showEvent]);
+    }, [search, allowed_filter, show_event]);
 
     const handleAdd = useCallback(async () => {
-        if (!newFormat.extension.trim() || !newFormat.mime_type.trim()) {
-            showEvent("error", "Extension and MIME type are required");
+        if (!new_format.extension.trim() || !new_format.mime_type.trim()) {
+            show_event("error", "Extension and MIME type are required");
             return;
         }
         setSaving(true);
         try {
             const result = await upsertFormat({
-                extension: newFormat.extension.trim().toLowerCase(),
-                mime_type: newFormat.mime_type.trim(),
-                is_compressed: newFormat.is_compressed,
-                is_allowed: newFormat.is_allowed,
-                description: newFormat.description.trim() || undefined,
+                extension: new_format.extension.trim().toLowerCase(),
+                mime_type: new_format.mime_type.trim(),
+                is_compressed: new_format.is_compressed,
+                is_allowed: new_format.is_allowed,
+                description: new_format.description.trim() || undefined,
             });
             if (result.error || !result.data) {
                 throw new Error(result.error || "Failed to save format");
             }
-            showEvent("success", result.data.created ? `Format ${result.data.extension} added` : `Format ${result.data.extension} updated`);
-            setNewFormat((prev) => ({ ...INITIAL_NEW_FORMAT, is_compressed: prev.is_compressed, is_allowed: prev.is_allowed }));
+            show_event(
+                "success",
+                result.data.created ? `Format ${result.data.extension} added` : `Format ${result.data.extension} updated`,
+            );
+            setNewFormat((t_prev) => ({ ...INITIAL_NEW_FORMAT, is_compressed: t_prev.is_compressed, is_allowed: t_prev.is_allowed }));
             await load();
         } catch (error) {
             console.error("Format save failed:", error);
-            showEvent("error", error instanceof Error ? error.message : "Format save failed");
+            show_event("error", error instanceof Error ? error.message : "Format save failed");
         } finally {
             setSaving(false);
         }
-    }, [newFormat, load, showEvent]);
+    }, [new_format, load, show_event]);
 
     const handleToggleAllowed = useCallback(
         async (t_format: StorageFormat) => {
@@ -87,18 +90,18 @@ export function FormatsPanel() {
                 if (result.error) {
                     throw new Error(result.error);
                 }
-                showEvent("success", `${t_format.extension} ${!t_format.is_allowed ? "allowed" : "blocked"}`);
+                show_event("success", `${t_format.extension} ${!t_format.is_allowed ? "allowed" : "blocked"}`);
                 await load();
             } catch (error) {
-                showEvent("error", error instanceof Error ? error.message : "Toggle failed");
+                show_event("error", error instanceof Error ? error.message : "Toggle failed");
             }
         },
-        [load, showEvent],
+        [load, show_event],
     );
 
     const handleDelete = useCallback(
         async (t_ext: string) => {
-            if (armingDelete !== t_ext) {
+            if (arming_delete !== t_ext) {
                 setArmingDelete(t_ext);
                 return;
             }
@@ -108,13 +111,13 @@ export function FormatsPanel() {
                 if (result.error) {
                     throw new Error(result.error);
                 }
-                showEvent("success", `Format ${t_ext} removed`);
+                show_event("success", `Format ${t_ext} removed`);
                 await load();
             } catch (error) {
-                showEvent("error", error instanceof Error ? error.message : "Delete failed");
+                show_event("error", error instanceof Error ? error.message : "Delete failed");
             }
         },
-        [armingDelete, load, showEvent],
+        [arming_delete, load, show_event],
     );
 
     return (
@@ -125,12 +128,12 @@ export function FormatsPanel() {
                         className="input-desktop flex-1"
                         placeholder="SEARCH EXTENSION OR MIME"
                         value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter") load();
+                        onChange={(t_e) => setSearch(t_e.target.value)}
+                        onKeyDown={(t_e) => {
+                            if (t_e.key === "Enter") load();
                         }}
                     />
-                    <select className="input-desktop w-64" value={allowedFilter} onChange={(e) => setAllowedFilter(e.target.value)}>
+                    <select className="input-desktop w-64" value={allowed_filter} onChange={(t_e) => setAllowedFilter(t_e.target.value)}>
                         <option value="">ALLOWED: ANY</option>
                         <option value="true">ALLOWED ONLY</option>
                         <option value="false">BLOCKED ONLY</option>
@@ -158,13 +161,13 @@ export function FormatsPanel() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {formats.map((f) => (
-                                    <tr key={f.extension}>
-                                        <td className="admin-cell-primary">{f.extension}</td>
-                                        <td>{f.mime_type}</td>
-                                        <td>{f.is_compressed ? "YES" : "NO"}</td>
+                                {formats.map((t_f) => (
+                                    <tr key={t_f.extension}>
+                                        <td className="admin-cell-primary">{t_f.extension}</td>
+                                        <td>{t_f.mime_type}</td>
+                                        <td>{t_f.is_compressed ? "YES" : "NO"}</td>
                                         <td>
-                                            {f.is_allowed ? (
+                                            {t_f.is_allowed ? (
                                                 <span className="badge-status badge-status--active">ALLOWED</span>
                                             ) : (
                                                 <span className="badge-status">BLOCKED</span>
@@ -172,14 +175,14 @@ export function FormatsPanel() {
                                         </td>
                                         <td>
                                             <div className="admin-actions-right">
-                                                <button className="btn-desktop h-7 px-3" onClick={() => handleToggleAllowed(f)}>
-                                                    {f.is_allowed ? "BLOCK" : "ALLOW"}
+                                                <button className="btn-desktop h-7 px-3" onClick={() => handleToggleAllowed(t_f)}>
+                                                    {t_f.is_allowed ? "BLOCK" : "ALLOW"}
                                                 </button>
                                                 <button
-                                                    className={`btn-desktop h-7 px-3 ${armingDelete === f.extension ? "btn-desktop-primary" : ""}`}
-                                                    onClick={() => handleDelete(f.extension)}
+                                                    className={`btn-desktop h-7 px-3 ${arming_delete === t_f.extension ? "btn-desktop-primary" : ""}`}
+                                                    onClick={() => handleDelete(t_f.extension)}
                                                 >
-                                                    {armingDelete === f.extension ? "CONFIRM" : <Trash2 size={14} />}
+                                                    {arming_delete === t_f.extension ? "CONFIRM" : <Trash2 size={14} />}
                                                 </button>
                                             </div>
                                         </td>
@@ -197,30 +200,30 @@ export function FormatsPanel() {
                     <input
                         className="input-desktop w-64"
                         placeholder="EXTENSION (e.g. parquet)"
-                        value={newFormat.extension}
-                        onChange={(e) => patchNewFormat({ extension: e.target.value })}
+                        value={new_format.extension}
+                        onChange={(t_e) => patchNewFormat({ extension: t_e.target.value })}
                         maxLength={15}
                     />
                     <input
                         className="input-desktop flex-1"
                         placeholder="MIME TYPE (e.g. application/vnd.apache.parquet)"
-                        value={newFormat.mime_type}
-                        onChange={(e) => patchNewFormat({ mime_type: e.target.value })}
+                        value={new_format.mime_type}
+                        onChange={(t_e) => patchNewFormat({ mime_type: t_e.target.value })}
                         maxLength={128}
                     />
                     <label className="admin-config-check">
                         <input
                             type="checkbox"
-                            checked={newFormat.is_compressed}
-                            onChange={(e) => patchNewFormat({ is_compressed: e.target.checked })}
+                            checked={new_format.is_compressed}
+                            onChange={(t_e) => patchNewFormat({ is_compressed: t_e.target.checked })}
                         />
                         <span>COMPRESSED</span>
                     </label>
                     <label className="admin-config-check">
                         <input
                             type="checkbox"
-                            checked={newFormat.is_allowed}
-                            onChange={(e) => patchNewFormat({ is_allowed: e.target.checked })}
+                            checked={new_format.is_allowed}
+                            onChange={(t_e) => patchNewFormat({ is_allowed: t_e.target.checked })}
                         />
                         <span>ALLOWED</span>
                     </label>
@@ -233,8 +236,8 @@ export function FormatsPanel() {
                     <input
                         className="input-desktop flex-1"
                         placeholder="DESCRIPTION (optional)"
-                        value={newFormat.description}
-                        onChange={(e) => patchNewFormat({ description: e.target.value })}
+                        value={new_format.description}
+                        onChange={(t_e) => patchNewFormat({ description: t_e.target.value })}
                     />
                 </div>
             </div>

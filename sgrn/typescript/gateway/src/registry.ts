@@ -18,7 +18,7 @@ function resolveChildren(
   let children = t_field.children;
   if (!children && (t_field.type.startsWith("UDT") || t_field.udt_name)) {
     const udt = t_registry.udts?.find(
-      (u) => u.name === (t_field.udt_name || t_field.type),
+      (t_u) => t_u.name === (t_field.udt_name || t_field.type),
     );
     if (udt) {
       children = udt.fields;
@@ -204,21 +204,21 @@ export function filterDbs(t_dbs: DbSchema[], t_term: string): DbSchema[] {
 
 export function filterUdts(t_udts: UdtSchema[], t_term: string): UdtSchema[] {
   if (!t_term) return t_udts;
-  return t_udts.filter((udt) => udt.name.toLowerCase().includes(t_term));
+  return t_udts.filter((t_udt) => t_udt.name.toLowerCase().includes(t_term));
 }
 
 export function filterTags(t_tags: SymbolTag[], t_term: string): SymbolTag[] {
   if (!t_term) return t_tags;
   return t_tags.filter(
-    (tag) =>
-      tag.name.toLowerCase().includes(t_term) ||
-      tag.address.toLowerCase().includes(t_term) ||
-      tag.type.toLowerCase().includes(t_term),
+    (t_tag) =>
+      t_tag.name.toLowerCase().includes(t_term) ||
+      t_tag.address.toLowerCase().includes(t_term) ||
+      t_tag.type.toLowerCase().includes(t_term),
   );
 }
 
-export function getCipType(s7Type: string): string {
-  const t = s7Type.toUpperCase();
+export function getCipType(t_s7_type: string): string {
+  const t = t_s7_type.toUpperCase();
   if (t === "BOOL") return "BOOL (0xC1)";
   if (t === "BYTE" || t === "USINT" || t === "CHAR") return "USINT (0xC6)";
   if (t === "SINT") return "SINT (0xC2)";
@@ -242,7 +242,7 @@ export function buildEipProjection(
   for (const db of t_registry.dbs ?? []) {
     let attr = 1;
     for (const field of db.fields ?? []) {
-      const isComposite =
+      const is_composite =
         field.count > 1 ||
         (field.children && field.children.length > 0) ||
         field.type.includes("String");
@@ -251,7 +251,7 @@ export function buildEipProjection(
         instance: db.number,
         attr: attr++,
         field: field.name,
-        cipType: isComposite ? "BYTE_ARRAY (0xD3)" : getCipType(field.type),
+        cipType: is_composite ? "BYTE_ARRAY (0xD3)" : getCipType(field.type),
       });
     }
   }

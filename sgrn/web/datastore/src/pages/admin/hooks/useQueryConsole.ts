@@ -22,10 +22,10 @@ function endpointFor(t_table: string): string {
 }
 
 export function useQueryConsole() {
-    const { showEvent } = useEvent();
+    const { showEvent: show_event } = useEvent();
     const form = useFormState({ table: "automated-services", params: "" });
     // Whatever the server returned — a row array, or an error document. Shown as pretty JSON.
-    const [queryResult, setQueryResult] = useState<unknown>(null);
+    const [query_result, setQueryResult] = useState<unknown>(null);
     const running = usePending();
 
     const executeQuery = () =>
@@ -40,13 +40,13 @@ export function useQueryConsole() {
                 const data = await readBody<{ message?: string }>(response);
                 setQueryResult(data);
                 if (!response.ok) {
-                    showEvent("error", `Query failed: ${data.message || response.statusText}`);
+                    show_event("error", `Query failed: ${data.message || response.statusText}`);
                 } else {
-                    showEvent("success", "Query executed successfully");
+                    show_event("success", "Query executed successfully");
                 }
             } catch (error) {
                 console.error("Query failed:", error);
-                showEvent("error", errorMessage(error, "Failed to execute query."));
+                show_event("error", errorMessage(error, "Failed to execute query."));
             }
         });
 
@@ -55,7 +55,7 @@ export function useQueryConsole() {
         setQueryTable: (t_table: string) => form.setField("table", t_table),
         queryParams: form.values.params,
         setQueryParams: (t_params: string) => form.setField("params", t_params),
-        queryResult,
+        queryResult: query_result,
         queryLoading: running.pending,
         executeQuery,
     };

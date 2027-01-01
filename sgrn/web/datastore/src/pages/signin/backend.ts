@@ -74,9 +74,9 @@ export async function doSignIn(t_signin_payload: SignInPayload): Promise<SgrnRes
             localStorage.setItem("SGRN-TOKEN", data.token);
         }
         if (data.user) {
-            const userStr = JSON.stringify(data.user);
-            sessionStorage.setItem("user_info", userStr);
-            localStorage.setItem("user_info", userStr);
+            const user_str = JSON.stringify(data.user);
+            sessionStorage.setItem("user_info", user_str);
+            localStorage.setItem("user_info", user_str);
         }
     }
 

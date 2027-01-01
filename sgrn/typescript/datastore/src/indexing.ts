@@ -192,9 +192,10 @@ export function indexPending(t_limit = 25) {
 export function fetchIndexingStatus(
   t_fileId?: number,
 ): Promise<SgrnResult<IndexingStatusResponse>> {
-  const query = t_fileId
-    ? `?file_id=${encodeURIComponent(String(t_fileId))}`
-    : "";
+  const query =
+    t_fileId !== undefined
+      ? `?file_id=${encodeURIComponent(String(t_fileId))}`
+      : "";
   return request<IndexingStatusResponse>(
     `${StorageBackendApiEndpoints.INDEXING_STATUS}${query}`,
   );
@@ -255,9 +256,12 @@ export async function searchHybridDocuments(t_params: {
     ["semantic_vector", semantic],
   ] as const) {
     if (!result.data) continue;
-    const maxRank = Math.max(...result.data.hits.map((t_hit) => t_hit.rank), 1);
+    const max_rank = Math.max(
+      ...result.data.hits.map((t_hit) => t_hit.rank),
+      1,
+    );
     for (const hit of result.data.hits) {
-      const normalized = hit.rank / maxRank;
+      const normalized = hit.rank / max_rank;
       const weight =
         source === "semantic_vector"
           ? 0.45
@@ -280,7 +284,7 @@ export async function searchHybridDocuments(t_params: {
     }
   }
   const hits = [...merged.values()]
-    .sort((a, b) => b.rank - a.rank)
+    .sort((t_a, t_b) => t_b.rank - t_a.rank)
     .slice(0, t_params.limit ?? 20);
   return {
     data: {

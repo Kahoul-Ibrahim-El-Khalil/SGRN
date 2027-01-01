@@ -88,8 +88,8 @@ END_DATA_BLOCK
 """
 
 
-def _tiny_frame(n=120, seed=3):
-    rng = np.random.default_rng(seed)
+def _tinyFrame(n=120, t_seed=3):
+    rng = np.random.default_rng(t_seed)
     heat = np.array([True] * (n // 2) + [False] * (n - n // 2))
     return {
         "temp": np.where(heat, 50.0 + rng.normal(size=n), 10.0 + rng.normal(size=n)),
@@ -225,7 +225,7 @@ class TestManifoldBundle(unittest.TestCase):
             raise unittest.SkipTest("torch/pandas required")
         from sgrn.ml.pipeline import fitManifoldPipeline
 
-        d = _tiny_frame()
+        d = _tinyFrame()
         df = pd.DataFrame({**{k: v for k, v in d.items() if k != "ts"},
                            "ts": pd.to_datetime(d["ts"], unit="ms")})
         cls.out = fitManifoldPipeline(
@@ -363,7 +363,7 @@ class TestStreaming(unittest.TestCase):
         from sgrn.ml.dataset import JsonlDatasetReader
         from sgrn.ml.pipeline import fitManifoldPipelineStream
 
-        d = _tiny_frame(n=200)
+        d = _tinyFrame(n=200)
         lines = [{"type": "dictionary",
                   "leaves": [{"id": i, "path": k} for i, k in
                              enumerate(["temp", "flow", "heater_on"])]}]
@@ -439,7 +439,7 @@ class TestPipelinePathParity(unittest.TestCase):
         from sgrn.ml.dataset import JsonlDatasetReader
         from sgrn.ml.pipeline import fitManifoldPipeline, fitManifoldPipelineStream
 
-        d = _tiny_frame(n=200)
+        d = _tinyFrame(n=200)
         n = len(d["temp"])
         fit_cfg = {"model": {"epochs": 1, "hidden_dim": 8, "latent_dim": 4, "alpha": 0.5}}
         mh_cfg = {"epochs": 1, "hidden_dim": 8}

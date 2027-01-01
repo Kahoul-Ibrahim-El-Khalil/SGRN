@@ -790,3 +790,30 @@ a:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+
+/* Shared polish for platform and prompt */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+table {
+  font-variant-numeric: tabular-nums;
+}
+tbody tr:hover > td {
+  background-image: linear-gradient(
+    rgb(0 106 150 / 0.08),
+    rgb(0 106 150 / 0.08)
+  );
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

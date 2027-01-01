@@ -40,18 +40,18 @@ const INITIAL_STORAGE_SEARCH: StorageSearchState = {
 
 const STORAGE_VIEWS = ["census", "formats", "quotas", "encryption"] as const;
 
-export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
-    const { showEvent } = useEvent();
-    const [storageView, setStorageView] = useQueryTab<"census" | "formats" | "quotas" | "encryption">("view", "census", STORAGE_VIEWS);
-    const [storageBuckets, setStorageBuckets] = useState<OverviewBucket[]>([]);
-    const [loadingStorageOverview, setLoadingStorageOverview] = useState(false);
-    const [storageSearch, setStorageSearch] = useState<StorageSearchState>(INITIAL_STORAGE_SEARCH);
+export function StorageCensusPanel({ isPlatformAdmin: t_is_platform_admin }: { isPlatformAdmin: boolean }) {
+    const { showEvent: show_event } = useEvent();
+    const [storage_view, setStorageView] = useQueryTab<"census" | "formats" | "quotas" | "encryption">("view", "census", STORAGE_VIEWS);
+    const [storage_buckets, setStorageBuckets] = useState<OverviewBucket[]>([]);
+    const [loading_storage_overview, setLoadingStorageOverview] = useState(false);
+    const [storage_search, setStorageSearch] = useState<StorageSearchState>(INITIAL_STORAGE_SEARCH);
     const patchStorageSearch = useCallback(
-        (t_patch: Partial<StorageSearchState>) => setStorageSearch((prev) => ({ ...prev, ...t_patch })),
+        (t_patch: Partial<StorageSearchState>) => setStorageSearch((t_prev) => ({ ...t_prev, ...t_patch })),
         [],
     );
     const [orphan, setOrphan] = useState<OrphanState>(INITIAL_ORPHAN_STATE);
-    const patchOrphan = useCallback((t_patch: Partial<OrphanState>) => setOrphan((prev) => ({ ...prev, ...t_patch })), []);
+    const patchOrphan = useCallback((t_patch: Partial<OrphanState>) => setOrphan((t_prev) => ({ ...t_prev, ...t_patch })), []);
 
     const fetchStorageOverview = useCallback(async () => {
         setLoadingStorageOverview(true);
@@ -64,16 +64,16 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
             setStorageBuckets(Array.isArray(payload.buckets) ? payload.buckets : []);
         } catch (error) {
             console.error("Failed to fetch storage overview:", error);
-            showEvent("error", "Unable to load storage census");
+            show_event("error", "Unable to load storage census");
         } finally {
             setLoadingStorageOverview(false);
         }
-    }, [showEvent]);
+    }, [show_event]);
 
     const searchStorageByHash = useCallback(async () => {
-        const hash = storageSearch.input.trim();
+        const hash = storage_search.input.trim();
         if (!hash) {
-            showEvent("error", "Enter an object hash (content key) first");
+            show_event("error", "Enter an object hash (content key) first");
             return;
         }
         patchStorageSearch({ searching: true });
@@ -86,11 +86,11 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
             patchStorageSearch({ result: payload });
         } catch (error) {
             console.error("Storage search failed:", error);
-            showEvent("error", "Storage search failed");
+            show_event("error", "Storage search failed");
         } finally {
             patchStorageSearch({ searching: false });
         }
-    }, [storageSearch.input, patchStorageSearch, showEvent]);
+    }, [storage_search.input, patchStorageSearch, show_event]);
 
     const scanStorageOrphans = useCallback(async () => {
         patchOrphan({ scanning: true, purgeResult: null });
@@ -107,19 +107,19 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
             patchOrphan({ report: payload });
         } catch (error) {
             console.error("Orphan scan failed:", error);
-            showEvent("error", "Orphan scan failed");
+            show_event("error", "Orphan scan failed");
         } finally {
             patchOrphan({ scanning: false });
         }
-    }, [orphan.bucket, orphan.prefix, patchOrphan, showEvent]);
+    }, [orphan.bucket, orphan.prefix, patchOrphan, show_event]);
 
     const purgeStorageOrphans = useCallback(
-        async (dryRun: boolean) => {
+        async (t_dry_run: boolean) => {
             if (!orphan.report) return;
             // Send exactly the keys shown in the report; an empty prefix is refused server-side.
-            const keys = orphan.report.garage_only.map((k) => k.key);
+            const keys = orphan.report.garage_only.map((t_k) => t_k.key);
             if (keys.length === 0) {
-                showEvent("info", "No garage-only keys to purge.");
+                show_event("info", "No garage-only keys to purge.");
                 return;
             }
             patchOrphan({ purging: true });
@@ -130,7 +130,7 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
                         bucket: orphan.report.bucket,
                         keys,
                         limit: keys.length,
-                        dry_run: dryRun,
+                        dry_run: t_dry_run,
                     }),
                 });
                 const payload = await readBody<{ error?: string; deleted?: unknown[]; errors?: unknown[]; skipped?: unknown[] }>(response);
@@ -138,21 +138,21 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
                     throw new Error(payload.error || "Purge failed");
                 }
                 patchOrphan({ purgeResult: payload });
-                if (!dryRun) {
+                if (!t_dry_run) {
                     const deleted = payload.deleted?.length ?? 0;
                     const failed = payload.errors?.length ?? 0;
                     const skipped = payload.skipped?.length ?? 0;
-                    showEvent(failed > 0 ? "error" : "success", `Purged ${deleted} key(s), ${skipped} skipped, ${failed} failed`);
+                    show_event(failed > 0 ? "error" : "success", `Purged ${deleted} key(s), ${skipped} skipped, ${failed} failed`);
                     scanStorageOrphans();
                 }
             } catch (error) {
                 console.error("Purge failed:", error);
-                showEvent("error", error instanceof Error ? error.message : "Orphan purge failed");
+                show_event("error", error instanceof Error ? error.message : "Orphan purge failed");
             } finally {
                 patchOrphan({ purging: false });
             }
         },
-        [orphan.report, patchOrphan, scanStorageOrphans, showEvent],
+        [orphan.report, patchOrphan, scanStorageOrphans, show_event],
     );
 
     return (
@@ -160,30 +160,30 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
             <div className="query-controls">
                 <div className="query-controls-row">
                     <button
-                        className={`admin-mode-btn ${storageView === "census" ? "admin-mode-btn-active" : ""}`}
+                        className={`admin-mode-btn ${storage_view === "census" ? "admin-mode-btn-active" : ""}`}
                         onClick={() => setStorageView("census")}
                     >
                         <Database size={16} /> <span>Census & Garbage</span>
                     </button>
                     <button
-                        className={`admin-mode-btn ${storageView === "formats" ? "admin-mode-btn-active" : ""}`}
+                        className={`admin-mode-btn ${storage_view === "formats" ? "admin-mode-btn-active" : ""}`}
                         onClick={() => setStorageView("formats")}
                     >
                         <span>Formats</span>
                     </button>
                     <button
-                        className={`admin-mode-btn ${storageView === "quotas" ? "admin-mode-btn-active" : ""}`}
+                        className={`admin-mode-btn ${storage_view === "quotas" ? "admin-mode-btn-active" : ""}`}
                         onClick={() => setStorageView("quotas")}
                     >
                         <span>Quotas</span>
                     </button>
                     <button
-                        className={`admin-mode-btn ${storageView === "encryption" ? "admin-mode-btn-active" : ""}`}
+                        className={`admin-mode-btn ${storage_view === "encryption" ? "admin-mode-btn-active" : ""}`}
                         onClick={() => setStorageView("encryption")}
                     >
                         <span>Encryption</span>
                     </button>
-                    {isPlatformAdmin && (
+                    {t_is_platform_admin && (
                         <a
                             href="/api/v1/admin/garage/ui/"
                             target="_blank"
@@ -196,18 +196,18 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
                     )}
                 </div>
             </div>
-            {storageView === "census" && (
+            {storage_view === "census" && (
                 <>
                     <div className="query-controls">
                         <div className="query-controls-row">
-                            <button className="btn-desktop-primary" onClick={fetchStorageOverview} disabled={loadingStorageOverview}>
-                                {loadingStorageOverview ? <Loader2 className="animate-spin" size={18} /> : <RefreshCw size={18} />}
+                            <button className="btn-desktop-primary" onClick={fetchStorageOverview} disabled={loading_storage_overview}>
+                                {loading_storage_overview ? <Loader2 className="animate-spin" size={18} /> : <RefreshCw size={18} />}
                                 <span>&nbsp;Load Census</span>
                             </button>
                         </div>
                     </div>
 
-                    {storageBuckets.length > 0 && (
+                    {storage_buckets.length > 0 && (
                         <div className="roster-card">
                             <div className="roster-title">Bucket Census — Garage vs Database</div>
                             <div className="datagrid-wrapper">
@@ -223,17 +223,17 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {storageBuckets.map((b) => (
-                                            <tr key={b.name}>
-                                                <td className="admin-cell-primary">{b.name}</td>
+                                        {storage_buckets.map((t_b) => (
+                                            <tr key={t_b.name}>
+                                                <td className="admin-cell-primary">{t_b.name}</td>
                                                 <td>
-                                                    {b.garage?.objects}
-                                                    {b.garage?.truncated ? "+" : ""}
+                                                    {t_b.garage?.objects}
+                                                    {t_b.garage?.truncated ? "+" : ""}
                                                 </td>
-                                                <td>{b.garage?.bytes}</td>
-                                                <td>{b.db?.objects}</td>
-                                                <td>{b.db?.bytes}</td>
-                                                <td>{b.db?.files}</td>
+                                                <td>{t_b.garage?.bytes}</td>
+                                                <td>{t_b.db?.objects}</td>
+                                                <td>{t_b.db?.bytes}</td>
+                                                <td>{t_b.db?.files}</td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -247,19 +247,19 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
                             <input
                                 className="input-desktop flex-1"
                                 placeholder="Object hash (content key, base64url sha512)"
-                                value={storageSearch.input}
-                                onChange={(e) => patchStorageSearch({ input: e.target.value })}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter") searchStorageByHash();
+                                value={storage_search.input}
+                                onChange={(t_e) => patchStorageSearch({ input: t_e.target.value })}
+                                onKeyDown={(t_e) => {
+                                    if (t_e.key === "Enter") searchStorageByHash();
                                 }}
                             />
-                            <button className="btn-desktop-primary w-12" onClick={searchStorageByHash} disabled={storageSearch.searching}>
-                                {storageSearch.searching ? <Loader2 className="animate-spin" size={18} /> : <Search size={18} />}
+                            <button className="btn-desktop-primary w-12" onClick={searchStorageByHash} disabled={storage_search.searching}>
+                                {storage_search.searching ? <Loader2 className="animate-spin" size={18} /> : <Search size={18} />}
                             </button>
                         </div>
                     </div>
 
-                    {storageSearch.result != null && (
+                    {storage_search.result != null && (
                         <div className="json-explorer">
                             <div className="explorer-header">
                                 <div className="explorer-header-left">
@@ -268,7 +268,7 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
                                 </div>
                             </div>
                             <div className="explorer-body">
-                                <pre>{JSON.stringify(storageSearch.result, null, 2)}</pre>
+                                <pre>{JSON.stringify(storage_search.result, null, 2)}</pre>
                             </div>
                         </div>
                     )}
@@ -279,13 +279,13 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
                                 className="input-desktop w-64"
                                 placeholder="Bucket (default)"
                                 value={orphan.bucket}
-                                onChange={(e) => patchOrphan({ bucket: e.target.value })}
+                                onChange={(t_e) => patchOrphan({ bucket: t_e.target.value })}
                             />
                             <input
                                 className="input-desktop flex-1"
                                 placeholder="Key prefix filter (optional)"
                                 value={orphan.prefix}
-                                onChange={(e) => patchOrphan({ prefix: e.target.value })}
+                                onChange={(t_e) => patchOrphan({ prefix: t_e.target.value })}
                             />
                             <button className="btn-desktop-primary" onClick={scanStorageOrphans} disabled={orphan.scanning}>
                                 {orphan.scanning ? <Loader2 className="animate-spin" size={18} /> : <Search size={18} />}
@@ -312,11 +312,11 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {orphan.report.garage_only.map((k) => (
-                                                <tr key={k.key}>
-                                                    <td className="admin-cell-primary">{k.key}</td>
-                                                    <td>{k.size}</td>
-                                                    <td>{k.etag}</td>
+                                            {orphan.report.garage_only.map((t_k) => (
+                                                <tr key={t_k.key}>
+                                                    <td className="admin-cell-primary">{t_k.key}</td>
+                                                    <td>{t_k.size}</td>
+                                                    <td>{t_k.etag}</td>
                                                 </tr>
                                             ))}
                                         </tbody>
@@ -333,17 +333,17 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {orphan.report.db_missing.map((k) => (
-                                                <tr key={k.key}>
-                                                    <td className="admin-cell-primary">{k.key}</td>
-                                                    <td>{k.size}</td>
+                                            {orphan.report.db_missing.map((t_k) => (
+                                                <tr key={t_k.key}>
+                                                    <td className="admin-cell-primary">{t_k.key}</td>
+                                                    <td>{t_k.size}</td>
                                                 </tr>
                                             ))}
                                         </tbody>
                                     </table>
                                 </div>
                             )}
-                            {isPlatformAdmin ? (
+                            {t_is_platform_admin ? (
                                 <div className="query-controls-row">
                                     <button className="btn-desktop" onClick={() => purgeStorageOrphans(true)} disabled={orphan.purging}>
                                         Dry-Run Purge
@@ -379,9 +379,9 @@ export function StorageCensusPanel({ isPlatformAdmin }: { isPlatformAdmin: boole
                     </div>
                 </>
             )}
-            {storageView === "formats" && <FormatsPanel />}
-            {storageView === "quotas" && <QuotasPanel />}
-            {storageView === "encryption" && <EncryptionPoliciesPanel />}
+            {storage_view === "formats" && <FormatsPanel />}
+            {storage_view === "quotas" && <QuotasPanel />}
+            {storage_view === "encryption" && <EncryptionPoliciesPanel />}
         </div>
     );
 }

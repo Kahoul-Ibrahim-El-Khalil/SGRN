@@ -118,12 +118,12 @@ class Gateway:
         if t_origin:
             self.headers.setdefault("Origin", t_origin)
         self._verify = t_verify
-        self.ws_url = t_ws_url or self._default_ws_url()
+        self.ws_url = t_ws_url or self._defaultWsUrl()
         self._registry_cache: Optional[RegistryResponse] = None
 
     # ── Internals ─────────────────────────────────────────────────────────────
 
-    def _default_ws_url(self) -> str:
+    def _defaultWsUrl(self) -> str:
         parsed = urllib.parse.urlsplit(self.base_url)
         scheme = "wss" if parsed.scheme == "https" else "ws"
         host = parsed.hostname or "localhost"
@@ -137,7 +137,7 @@ class Gateway:
         base_path = (parsed.path or "").rstrip("/")
         return urllib.parse.urlunsplit((scheme, f"{host}:{port}", f"{base_path}/ws", "", ""))
 
-    def _build_ssl_ctx(self) -> Optional[ssl.SSLContext]:
+    def _buildSslCtx(self) -> Optional[ssl.SSLContext]:
         if self._verify is False:
             ctx = ssl.create_default_context()
             ctx.check_hostname = False
@@ -147,7 +147,7 @@ class Gateway:
             return ssl.create_default_context(cafile=self._verify)
         return None
 
-    def _build_url(self, t_path: str, t_params: Optional[Dict[str, Any]]) -> str:
+    def _buildUrl(self, t_path: str, t_params: Optional[Dict[str, Any]]) -> str:
         query = ""
         if t_params:
             qs: List[str] = []
@@ -173,7 +173,7 @@ class Gateway:
         t_headers: Optional[Dict[str, str]] = None,
         t_as_json: bool = True,
     ) -> Any:
-        url = self._build_url(t_path, t_params)
+        url = self._buildUrl(t_path, t_params)
 
         hdrs = dict(self.headers)
         if t_headers:
@@ -191,7 +191,7 @@ class Gateway:
 
         req = urllib.request.Request(url, data=body, method=t_method, headers=hdrs)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout, context=self._build_ssl_ctx()) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=self._buildSslCtx()) as resp:
                 payload = resp.read()
                 if payload and t_as_json:
                     return json.loads(payload.decode("utf-8"))

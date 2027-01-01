@@ -31,32 +31,32 @@ interface VersionHistoryProps {
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
 /** Badge text for how a non-current version is stored, or null for the current one. */
-function storageKindLabel(version: FileVersion): string | null {
-    if (version.is_current) return null;
-    if (version.storage_kind === "delta") return "DELTA";
-    return version.is_checkpoint ? "CHECKPOINT" : "FULL";
+function storageKindLabel(t_version: FileVersion): string | null {
+    if (t_version.is_current) return null;
+    if (t_version.storage_kind === "delta") return "DELTA";
+    return t_version.is_checkpoint ? "CHECKPOINT" : "FULL";
 }
 
 /** "Nov 19, 2026 · 1.4 KB · stored as 200 B delta · encrypted" */
-function describeVersion(version: FileVersion): string {
-    const parts = [formatDate(version.created_at), formatFileSize(version.original_size)];
-    if (version.storage_kind === "delta") parts.push(`stored as ${formatFileSize(version.stored_size)} delta`);
-    if (version.is_encrypted) parts.push("encrypted");
+function describeVersion(t_version: FileVersion): string {
+    const parts = [formatDate(t_version.created_at), formatFileSize(t_version.original_size)];
+    if (t_version.storage_kind === "delta") parts.push(`stored as ${formatFileSize(t_version.stored_size)} delta`);
+    if (t_version.is_encrypted) parts.push("encrypted");
     return parts.join(" · ");
 }
 
-function isValidKeepCount(text: string): boolean {
-    const value = Number(text);
-    return text.trim() !== "" && Number.isInteger(value) && value >= 1;
+function isValidKeepCount(t_text: string): boolean {
+    const value = Number(t_text);
+    return t_text.trim() !== "" && Number.isInteger(value) && value >= 1;
 }
 
 // ─── small presentational pieces ─────────────────────────────────────────────
 
 function IconButton({
-    title,
-    disabled = false,
-    onClick,
-    children,
+    title: t_title,
+    disabled: t_disabled = false,
+    onClick: t_on_click,
+    children: t_children,
 }: {
     title: string;
     disabled?: boolean;
@@ -64,18 +64,18 @@ function IconButton({
     children: ReactNode;
 }) {
     return (
-        <button type="button" title={title} aria-label={title} disabled={disabled} onClick={onClick} className="version-icon-btn">
-            {children}
+        <button type="button" title={t_title} aria-label={t_title} disabled={t_disabled} onClick={t_on_click} className="version-icon-btn">
+            {t_children}
         </button>
     );
 }
 
-function VersionBadge({ children, current = false }: { children: ReactNode; current?: boolean }) {
+function VersionBadge({ children: t_children, current: t_current = false }: { children: ReactNode; current?: boolean }) {
     return (
         <span
-            className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono tracking-wide border ${current ? "version-badge--current" : "version-badge"}`}
+            className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono tracking-wide border ${t_current ? "version-badge--current" : "version-badge"}`}
         >
-            {children}
+            {t_children}
         </span>
     );
 }
@@ -88,48 +88,62 @@ interface VersionRowProps {
     onRestore: (version: FileVersion) => void;
 }
 
-function VersionRow({ version, busy, canWrite, onDownload, onRestore }: VersionRowProps) {
-    const kindLabel = storageKindLabel(version);
+function VersionRow({
+    version: t_version,
+    busy: t_busy,
+    canWrite: t_can_write,
+    onDownload: t_on_download,
+    onRestore: t_on_restore,
+}: VersionRowProps) {
+    const kind_label = storageKindLabel(t_version);
 
     return (
-        <article className={`version-row${version.is_current ? " version-row--current" : ""}`}>
+        <article className={`version-row${t_version.is_current ? " version-row--current" : ""}`}>
             <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 flex-wrap">
-                    <strong>v{version.version_no}</strong>
-                    {version.is_current && <VersionBadge current>CURRENT</VersionBadge>}
-                    {kindLabel && <VersionBadge>{kindLabel}</VersionBadge>}
-                    {version.restored_from_version_id !== null && <VersionBadge>RESTORE</VersionBadge>}
+                    <strong>v{t_version.version_no}</strong>
+                    {t_version.is_current && <VersionBadge current>CURRENT</VersionBadge>}
+                    {kind_label && <VersionBadge>{kind_label}</VersionBadge>}
+                    {t_version.restored_from_version_id !== null && <VersionBadge>RESTORE</VersionBadge>}
                 </div>
                 <div className="flex items-center gap-1">
-                    <IconButton title={`Download version ${version.version_no}`} disabled={busy} onClick={() => onDownload(version)}>
+                    <IconButton
+                        title={`Download version ${t_version.version_no}`}
+                        disabled={t_busy}
+                        onClick={() => t_on_download(t_version)}
+                    >
                         <Download size={15} />
                     </IconButton>
-                    {canWrite && !version.is_current && (
-                        <IconButton title={`Restore version ${version.version_no}`} disabled={busy} onClick={() => onRestore(version)}>
+                    {t_can_write && !t_version.is_current && (
+                        <IconButton
+                            title={`Restore version ${t_version.version_no}`}
+                            disabled={t_busy}
+                            onClick={() => t_on_restore(t_version)}
+                        >
                             <RotateCcw size={15} />
                         </IconButton>
                     )}
                 </div>
             </div>
-            <div className="mt-1 text-xs text-muted-foreground">{describeVersion(version)}</div>
-            {version.comment && <p className="mt-1 text-sm break-words">{version.comment}</p>}
+            <div className="mt-1 text-xs text-muted-foreground">{describeVersion(t_version)}</div>
+            {t_version.comment && <p className="mt-1 text-sm break-words">{t_version.comment}</p>}
         </article>
     );
 }
 
-function StorageSavings({ versions }: { versions: FileVersion[] }) {
-    if (versions.length < 2) return null;
+function StorageSavings({ versions: t_versions }: { versions: FileVersion[] }) {
+    if (t_versions.length < 2) return null;
 
-    const storedBytes = versions.reduce((total, version) => total + version.stored_size, 0);
-    const logicalBytes = versions.reduce((total, version) => total + version.original_size, 0);
-    const savedPercent = logicalBytes > storedBytes ? Math.round((1 - storedBytes / logicalBytes) * 100) : 0;
+    const stored_bytes = t_versions.reduce((t_total, t_version) => t_total + t_version.stored_size, 0);
+    const logical_bytes = t_versions.reduce((t_total, t_version) => t_total + t_version.original_size, 0);
+    const saved_percent = logical_bytes > stored_bytes ? Math.round((1 - stored_bytes / logical_bytes) * 100) : 0;
 
     return (
         <div className="flex items-start gap-2 text-xs text-muted-foreground mb-3">
             <Layers size={13} className="mt-0.5 shrink-0" />
             <span>
-                {formatFileSize(storedBytes)} stored for {formatFileSize(logicalBytes)} of history
-                {savedPercent > 0 ? ` (${savedPercent}% saved by deltas)` : ""}
+                {formatFileSize(stored_bytes)} stored for {formatFileSize(logical_bytes)} of history
+                {saved_percent > 0 ? ` (${saved_percent}% saved by deltas)` : ""}
             </span>
         </div>
     );
@@ -147,31 +161,36 @@ interface RetentionControlProps {
  * valid whole number >= 1 is pushed to the hook, and the prune button is
  * disabled for anything else.
  */
-function RetentionControl({ keepInput, busy, onKeepChange, onPrune }: RetentionControlProps) {
-    const inputId = useId();
-    const [text, setText] = useState(String(keepInput));
+function RetentionControl({
+    keepInput: t_keep_input,
+    busy: t_busy,
+    onKeepChange: t_on_keep_change,
+    onPrune: t_on_prune,
+}: RetentionControlProps) {
+    const input_id = useId();
+    const [text, setText] = useState(String(t_keep_input));
 
-    const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
-        const next = event.currentTarget.value;
+    const handleChange = (t_event: ChangeEvent<HTMLInputElement>) => {
+        const next = t_event.currentTarget.value;
         setText(next);
-        if (isValidKeepCount(next)) onKeepChange(Number(next));
+        if (isValidKeepCount(next)) t_on_keep_change(Number(next));
     };
 
     return (
         <div className="version-retention">
-            <label htmlFor={inputId}>Keep newest</label>
+            <label htmlFor={input_id}>Keep newest</label>
             <input
-                id={inputId}
+                id={input_id}
                 type="number"
                 min={1}
                 step={1}
                 inputMode="numeric"
                 value={text}
-                disabled={busy}
+                disabled={t_busy}
                 onChange={handleChange}
                 className="version-retention-input"
             />
-            <IconButton title="Delete older versions" disabled={busy || !isValidKeepCount(text)} onClick={onPrune}>
+            <IconButton title="Delete older versions" disabled={t_busy || !isValidKeepCount(text)} onClick={t_on_prune}>
                 <Trash2 size={15} />
             </IconButton>
         </div>
@@ -180,18 +199,28 @@ function RetentionControl({ keepInput, busy, onKeepChange, onPrune }: RetentionC
 
 // ─── panel (data + actions) ──────────────────────────────────────────────────
 
-function VersionHistoryPanel({ file, scope, onChanged, canWrite, canDelete }: Required<VersionHistoryProps>) {
-    const { state, restore, download, prune, setKeepInput } = useFileVersionHistory({ file, scope, onChanged });
-    const { versions, loading, busyVersionNo, error, keepInput } = state;
-    const busy = busyVersionNo !== null;
+function VersionHistoryPanel({
+    file: t_file,
+    scope: t_scope,
+    onChanged: t_on_changed,
+    canWrite: t_can_write,
+    canDelete: t_can_delete,
+}: Required<VersionHistoryProps>) {
+    const { state, restore, download, prune, setKeepInput } = useFileVersionHistory({
+        file: t_file,
+        scope: t_scope,
+        onChanged: t_on_changed,
+    });
+    const { versions, loading, busyVersionNo: busy_version_no, error, keepInput: keep_input } = state;
+    const busy = busy_version_no !== null;
 
-    const handleRestore = (version: FileVersion) => {
-        const confirmed = window.confirm(`Restore version ${version.version_no}? It becomes a new current version; nothing is lost.`);
-        if (confirmed) void restore(version);
+    const handleRestore = (t_version: FileVersion) => {
+        const confirmed = window.confirm(`Restore version ${t_version.version_no}? It becomes a new current version; nothing is lost.`);
+        if (confirmed) void restore(t_version);
     };
 
     const handlePrune = () => {
-        const keep = normalizeKeepCount(keepInput);
+        const keep = normalizeKeepCount(keep_input);
         const confirmed = window.confirm(`Permanently delete all but the newest ${keep} versions? This cannot be undone.`);
         if (confirmed) void prune();
     };
@@ -214,21 +243,21 @@ function VersionHistoryPanel({ file, scope, onChanged, canWrite, canDelete }: Re
 
             {versions.length > 0 && (
                 <div className="flex flex-col gap-2">
-                    {versions.map((version) => (
+                    {versions.map((t_version) => (
                         <VersionRow
-                            key={version.version_id}
-                            version={version}
+                            key={t_version.version_id}
+                            version={t_version}
                             busy={busy}
-                            canWrite={canWrite}
-                            onDownload={(item) => void download(item)}
+                            canWrite={t_can_write}
+                            onDownload={(t_item) => void download(t_item)}
                             onRestore={handleRestore}
                         />
                     ))}
                 </div>
             )}
 
-            {canDelete && versions.length > 1 && (
-                <RetentionControl keepInput={keepInput} busy={busy} onKeepChange={setKeepInput} onPrune={handlePrune} />
+            {t_can_delete && versions.length > 1 && (
+                <RetentionControl keepInput={keep_input} busy={busy} onKeepChange={setKeepInput} onPrune={handlePrune} />
             )}
         </>
     );
@@ -236,9 +265,15 @@ function VersionHistoryPanel({ file, scope, onChanged, canWrite, canDelete }: Re
 
 // ─── public entry: button + dropdown ─────────────────────────────────────────
 
-export function VersionHistory({ file, scope = "personal", onChanged, canWrite = true, canDelete = true }: VersionHistoryProps) {
+export function VersionHistory({
+    file: t_file,
+    scope: t_scope = "personal",
+    onChanged: t_on_changed,
+    canWrite: t_can_write = true,
+    canDelete: t_can_delete = true,
+}: VersionHistoryProps) {
     const [open, setOpen] = useState(false);
-    const regionId = useId();
+    const region_id = useId();
 
     return (
         <section className="version-history" aria-label="File version history">
@@ -246,8 +281,8 @@ export function VersionHistory({ file, scope = "personal", onChanged, canWrite =
                 type="button"
                 className={`version-toggle${open ? " version-toggle--open" : ""}`}
                 aria-expanded={open}
-                aria-controls={regionId}
-                onClick={() => setOpen((prev) => !prev)}
+                aria-controls={region_id}
+                onClick={() => setOpen((t_prev) => !t_prev)}
             >
                 <History size={16} />
                 <span className="version-toggle-label">Version history</span>
@@ -255,16 +290,16 @@ export function VersionHistory({ file, scope = "personal", onChanged, canWrite =
             </button>
 
             {open && (
-                <div id={regionId} className="version-dropdown">
+                <div id={region_id} className="version-dropdown">
                     <div className="flex justify-end mb-2">
                         <HelpLink topic="versionHistory" label="Versioning guide" compact={false} />
                     </div>
                     <VersionHistoryPanel
-                        file={file}
-                        scope={scope}
-                        onChanged={onChanged ?? noop}
-                        canWrite={canWrite}
-                        canDelete={canDelete}
+                        file={t_file}
+                        scope={t_scope}
+                        onChanged={t_on_changed ?? noop}
+                        canWrite={t_can_write}
+                        canDelete={t_can_delete}
                     />
                 </div>
             )}
